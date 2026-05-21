@@ -1,0 +1,354 @@
+"""
+Visualisuerung_komplett.py
+===========================================
+Zeigt alle Bilder aus dem Output-Ordner als Video
+mit der detektierten Ellipse als Overlay.
+
+Liest:
+  Output/Output_{name}/preprocessed/*.npz   ← Bilder
+  Output/Output_{name}/{name}_ergebnisse.csv ← Ellipsenparameter
+
+Keyboard-Controls
+-----------------
+  Space       Pause / Weiter
+  →           Nächstes Bild (auch im Pause-Modus)
+  ←           Vorheriges Bild (auch im Pause-Modus)
+  +  /  =     Schneller (−10ms)
+  -           Langsamer (+10ms)
+  R           Neustart (erstes Bild)
+  S           Screenshot speichern
+  Q / ESC     Beenden
+
+Aufruf:
+  python visualize_video.py --output Output/Output_Bilder
+  python visualize_video.py           # → Finder öffnet sich
+"""
+
+import sys
+import os
+import argparse
+import tkinter as tk
+from tkinter import filedialog
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pandas as pd
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Konfiguration
+# ─────────────────────────────────────────────────────────────────────────────
+
+DEFAULT_WAIT_MS  = 50     # 20 fps – guter Kompromiss für Käfigdynamik
+MIN_WAIT_MS      = 10     # max ~100 fps
+MAX_WAIT_MS      = 2000   # 0.5 fps (Einzelbild-Analyse)
+STEP_MS          = 10     # Schrittweite pro +/- Tastendruck
+
+# Farben (BGR)
+C_ELLIPSE  = ( 50, 150, 255)   # Orange
+C_CENTER   = ( 50,  75, 226)   # Rot
+C_TEXT_BG  = ( 20,  20,  20)
+C_TEXT_FG  = (220, 220, 220)
+C_PAUSE    = ( 30, 210, 210)   # Cyan bei Pause
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Laden
+# ─────────────────────────────────────────────────────────────────────────────
+
+def find_output_folder() -> Path:
+    """Öffnet Finder zur Auswahl des Output-Ordners."""
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes('-topmost', True)
+    folder = filedialog.askdirectory(
+        title="Output-Ordner auswählen (Output_XXX)",
+        mustexist=True,
+    )
+    root.destroy()
+    if not folder:
+        print("Kein Ordner ausgewählt.")
+        sys.exit(0)
+    return Path(folder)
+
+
+def load_data(out_dir: Path) -> tuple[list, pd.DataFrame]:
+    """
+    Lädt NPZ-Dateien und CSV aus dem Output-Ordner.
+
+    Returns
+    -------
+    npz_paths : sortierte Liste der .npz-Dateipfade
+    df        : DataFrame mit Ellipsenparametern
+
+
+    """
+
+    pre_dir = out_dir / "preprocessed"
+
+    if not pre_dir.exists():
+        raise FileNotFoundError(f"Kein preprocessed/-Ordner in {out_dir}")
+
+    # CSV finden
+    csv_files = list(out_dir.glob("*_ergebnisse.csv"))
+    if not csv_files:
+        raise FileNotFoundError(f"Keine *_ergebnisse.csv in {out_dir}")
+    csv_path = csv_files[0]
+
+    df = pd.read_csv(csv_path)
+
+    df.reset_index(drop=True, inplace=True)
+
+    # NPZ-Pfade (sortiert nach frame_nr)
+    npz_paths = []
+    for _, row in df.iterrows():
+        stem = row['filename'].replace('.tif', '').replace(' ', '_')
+        p = pre_dir / f"{stem}.npz"
+        if p.exists():
+            npz_paths.append(p)
+        else:
+            npz_paths.append(None)   # fehlende Datei → None
+
+    print(f"  CSV:    {csv_path.name}  ({len(df)} Einträge)")
+    print(f"  NPZ:    {sum(p is not None for p in npz_paths)} Dateien gefunden")
+
+    # Coarse-Mask für Bbox-Offset
+    coarse_path = pre_dir / "coarse_mask.npy"
+    if coarse_path.exists():
+        coarse_mask = np.load(str(coarse_path))
+    else:
+        coarse_mask = None
+
+    return npz_paths, df, coarse_mask
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Frame-Rendering
+# ─────────────────────────────────────────────────────────────────────────────
+
+def render_frame(npz_path: Path,
+                 row: pd.Series,
+                 frame_idx: int,
+                 n_frames: int,
+                 wait_ms: int,
+                 paused: bool,
+                 show_full: bool = False) -> np.ndarray:
+    """
+    Lädt ein NPZ-Bild und zeichnet Ellipse + Info-Overlay.
+    """
+    # ── Bild laden ────────────────────────────────────────────────────────────
+    if npz_path is None or not npz_path.exists():
+        vis = np.zeros((400, 600, 3), dtype=np.uint8)
+        cv2.putText(vis, "Datei fehlt", (20, 200),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0,0,200), 2)
+        return vis
+
+    data = np.load(str(npz_path))
+    crop = data['crop']                        # (H, W) uint8
+    bbox = data['bbox']                        # (x, y, w, h) im Originalbild
+    x0, y0 = int(bbox[0]), int(bbox[1])
+
+    vis = cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
+
+    # ── Ellipse zeichnen (Koordinaten in Crop-System) ─────────────────────────
+    if row['status'] == 'ok':
+        # CSV hat Originalkoordinaten → in Crop-Koordinaten umrechnen
+        cx = float(row['x_center']) - x0
+        cy = float(row['y_center']) - y0
+        a  = float(row['a'])
+        b  = float(row['b'])
+        ang = float(row['angle_deg'])
+
+        ####
+        cx_i, cy_i = int(round(cx)), int(round(cy))
+        a_i,  b_i  = int(round(a)),  int(round(b))
+
+        # Ellipse
+        if a_i > 0 and b_i > 0:
+            cv2.ellipse(vis, (cx_i, cy_i), (a_i, b_i),
+                        ang, 0, 360, C_ELLIPSE, 2, cv2.LINE_AA)
+
+        # Mittelpunkt-Fadenkreuz
+        cv2.line(vis, (cx_i-12, cy_i), (cx_i+12, cy_i),
+                 C_CENTER, 2, cv2.LINE_AA)
+        cv2.line(vis, (cx_i, cy_i-12), (cx_i, cy_i+12),
+                 C_CENTER, 2, cv2.LINE_AA)
+        cv2.circle(vis, (cx_i, cy_i), 3, C_CENTER, -1, cv2.LINE_AA)
+    else:
+        # Fehler-Frame: roten Rand
+        cv2.rectangle(vis, (2, 2), (vis.shape[1]-2, vis.shape[0]-2),
+                      (0, 0, 200), 3)
+
+    # ── Info-Overlay oben links ───────────────────────────────────────────────
+    fps_disp = 1000.0 / wait_ms if wait_ms > 0 else 0
+    status_col = C_PAUSE if paused else (80, 230, 80)
+
+    lines = [
+        f"{'PAUSE' if paused else 'PLAY '}  {fps_disp:.0f} fps ({wait_ms}ms)",
+        f"Frame {frame_idx+1:>5} / {n_frames}   "
+        f"({row['filename']})",
+    ]
+    if row['status'] == 'ok':
+        lines += [
+            f"x_M = {row['x_center']:.2f} px    "
+            f"y_M = {row['y_center']:.2f} px",
+            f"a   = {row['a']:.2f} px    "
+            f"b   = {row['b']:.2f} px    "
+            f"θ   = {row['angle_deg']:.2f}°",
+        ]
+    else:
+        lines.append(f"FEHLER: {row['error_msg']}")
+
+    _draw_info(vis, lines, status_col)
+
+    # ── Fortschrittsbalken unten ──────────────────────────────────────────────
+    _draw_progress(vis, frame_idx, n_frames)
+
+    return vis
+
+
+def _draw_info(img, lines, status_col):
+    font  = cv2.FONT_HERSHEY_SIMPLEX
+    lh    = 18
+    h_box = len(lines) * lh + 10
+    ov    = img.copy()
+    cv2.rectangle(ov, (2, 2), (img.shape[1]-2, h_box+4), C_TEXT_BG, -1)
+    cv2.addWeighted(ov, 0.65, img, 0.35, 0, img)
+    for i, line in enumerate(lines):
+        col = status_col if i == 0 else C_TEXT_FG
+        cv2.putText(img, line, (6, 16 + i*lh),
+                    font, 0.40, col, 1, cv2.LINE_AA)
+
+
+def _draw_progress(img, idx, n):
+    h, w = img.shape[:2]
+    bar_y = h - 6
+    bar_w = int((idx + 1) / n * w)
+    cv2.rectangle(img, (0, bar_y), (w, h), (40, 40, 40), -1)
+    cv2.rectangle(img, (0, bar_y), (bar_w, h), (50, 150, 255), -1)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Haupt-Player-Loop
+# ─────────────────────────────────────────────────────────────────────────────
+
+def run_player(out_dir: Path, wait_ms: int = DEFAULT_WAIT_MS) -> None:
+
+    print(f"\nLade Daten aus {out_dir.name}...")
+    npz_paths, df, coarse_mask = load_data(out_dir)
+    n = len(df)
+
+    if n == 0:
+        print("Keine Bilder zum Anzeigen.")
+        return
+
+    win = f"Ouellet – {out_dir.name}  [Space=Pause  +/-=FPS  ←→=Step  Q=Quit]"
+    cv2.namedWindow(win, cv2.WINDOW_NORMAL)
+
+    # Fenstergröße aus erstem Bild
+    if npz_paths[0] is not None:
+        first = np.load(str(npz_paths[0]))
+        fh, fw = first['crop'].shape[:2]
+        max_w, max_h = 1024, 1024
+        s = min(max_w/fw, max_h/fh, 1.0)
+        cv2.resizeWindow(win, int(fw*s), int(fh*s))
+
+    idx    = 0
+    paused = False
+    screenshots = 0
+
+    print(f"\nPlayer gestartet: {n} Frames, {wait_ms}ms/Frame "
+          f"({1000/wait_ms:.0f} fps)")
+    print("  Space=Pause  +/-=FPS  ←→=Schritt  R=Reset  S=Screenshot  Q=Quit\n")
+
+    while True:
+        # Frame rendern
+        frame = render_frame(
+            npz_paths[idx], df.iloc[idx],
+            idx, n, wait_ms, paused
+        )
+        cv2.imshow(win, frame)
+
+        # Warte-Zeit: bei Pause länger warten (spart CPU)
+        effective_wait = wait_ms if not paused else 100
+        key = cv2.waitKey(effective_wait) & 0xFF
+
+        # ── Keyboard-Handling ────────────────────────────────────────────────
+        if key in (ord('q'), 27):                     # Q / ESC → Beenden
+            break
+
+        elif key == ord(' '):                          # Space → Pause toggle
+            paused = not paused
+            print(f"  {'PAUSE' if paused else 'PLAY'}")
+
+        elif key in (83, ord('d')):                    # → / D → nächstes Bild
+            idx = min(idx + 1, n - 1)
+
+        elif key in (81, ord('a')):                    # ← / A → vorheriges Bild
+            idx = max(idx - 1, 0)
+
+        elif key in (ord('+'), ord('='), 43):          # + → schneller
+            wait_ms = max(MIN_WAIT_MS, wait_ms - STEP_MS)
+            print(f"  {wait_ms}ms ({1000/wait_ms:.0f} fps)")
+
+        elif key in (ord('-'), 45):                    # - → langsamer
+            wait_ms = min(MAX_WAIT_MS, wait_ms + STEP_MS)
+            print(f"  {wait_ms}ms ({1000/wait_ms:.0f} fps)")
+
+        elif key == ord('r'):                          # R → Neustart
+            idx = 0
+            print("  Neustart")
+
+        elif key == ord('s'):                          # S → Screenshot
+            screenshots += 1
+            fname = f"screenshot_{out_dir.name}_{idx+1:05d}.png"
+            cv2.imwrite(fname, frame)
+            print(f"  Screenshot: {fname}")
+
+        elif key == 255 or key == -1:                  # kein Tastendruck
+            pass
+
+        # ── Fenster geschlossen ───────────────────────────────────────────────
+        try:
+            if cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
+                break
+        except Exception:
+            break
+
+        # ── Nächstes Frame (wenn nicht pausiert) ──────────────────────────────
+        if not paused:
+            idx = (idx + 1) % n     # Loop
+
+    cv2.destroyAllWindows()
+    print(f"\nPlayer beendet. Screenshots: {screenshots}")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# CLI
+# ─────────────────────────────────────────────────────────────────────────────
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(
+        description='Ellipsen-Video-Player')
+    parser.add_argument('--output', default=None,
+                        help='Output-Ordner (z.B. Output/Output_Bilder). '
+                             'Falls nicht angegeben: Finder öffnet sich.')
+    parser.add_argument('--fps', type=float, default=None,
+                        help=f'Startgeschwindigkeit in fps '
+                             f'(Standard: {1000/DEFAULT_WAIT_MS:.0f} fps)')
+    args = parser.parse_args()
+
+    if args.output:
+        out_dir = Path(args.output)
+        if not out_dir.exists():
+            print(f"Ordner nicht gefunden: {out_dir}")
+            sys.exit(1)
+    else:
+        out_dir = find_output_folder()
+
+    wait_ms = DEFAULT_WAIT_MS
+    if args.fps:
+        wait_ms = max(MIN_WAIT_MS, min(MAX_WAIT_MS, int(1000 / args.fps)))
+
+    run_player(out_dir, wait_ms)
