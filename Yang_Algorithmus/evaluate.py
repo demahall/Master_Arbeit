@@ -18,17 +18,24 @@ Verwendung:
         device     = device,
         pixel_to_mm= 0.02,   # Kalibrierungsfaktor [mm/px]
     )
+     # Für Validierung.py – CSV exportieren
+    from evaluate import export_test_centroids_csv
+    export_test_centroids_csv(model, test_dl, device,
+                              checkpoint_dir=Path("checkpoints/run_01"))
+
 """
 
+import re
+import time
+import csv
 import torch
 import torch.nn as nn
 import numpy as np
 from torch.utils.data import DataLoader
 from pathlib import Path
 from dataclasses import dataclass
-import csv
-import time
 
+from centroid import extract_centroid_from_mask
 
 # ===========================================================================
 # METRIK-BERECHNUNG (Yang et al. Table 3)
@@ -120,6 +127,141 @@ def measure_inference_time(
     elapsed_ms = (time.perf_counter() - t0) * 1000.0 / n_runs
 
     return elapsed_ms
+
+def _parse_frame_nr(image_id: str) -> int:
+    """
+    Extrahiert frame_nr aus image_id wie 'frame_0001.tif' → 1.
+    Fallback: -1 wenn kein Zahlenmuster gefunden.
+    """
+    m = re.search(r'(\d+)', image_id)
+    return int(m.group(1)) if m else -1
+
+
+# ===========================================================================
+# CSV-EXPORT: Mittelpunkte des Testsets (für validierung.py)
+# ===========================================================================
+
+@torch.no_grad()
+def export_test_centroids_csv(
+        model: nn.Module,
+        test_loader: DataLoader,
+        device: torch.device,
+        checkpoint_dir: Path,
+        threshold: float = 0.5,
+        filename: str = "yang_centroids_test.csv",
+) -> Path:
+    """
+    Exportiert Käfig-Mittelpunkte des Testsets als CSV.
+
+    Für jedes Testbild wird gemessen:
+        1. Modell-Inferenz (Forward Pass)             → pred_binary
+        2. Kreisfit auf die Segmentierungsmaske        → (cx, cy)
+        3. Gesamtzeit Schritt 1+2                      → inferenz_zeit_ms
+
+    Die Gesamtzeit entspricht dem, was in der Praxis pro Bild anfällt:
+    Vorverarbeitung (Resize, Normalisierung) ist im DataLoader und
+    wird nicht mitgezählt, da sie für alle Methoden gleich ist.
+
+    CSV-Spalten (kompatibel mit Ouellet-CSV in validierung.py):
+        filename        : image_id (z.B. 'frame_0001.tif')
+        frame_nr        : Framenummer als Integer (aus Dateinamen)
+        x_center        : Vorhergesagter Mittelpunkt x [Netzwerk-px, 0–512]
+        y_center        : Vorhergesagter Mittelpunkt y [Netzwerk-px, 0–512]
+        inferenz_zeit_ms: Inferenz + Kreisfit [ms]
+
+    Eingang
+    -------
+    model          : trainiertes SAMUNet (bereits auf device)
+    test_loader    : DataLoader des Testsets (shuffle=False, kein Augmentation)
+    device         : torch.device
+    checkpoint_dir : Zielordner (CSV wird dort abgelegt)
+    threshold      : Binärisierungsschwelle für Cage-Wahrscheinlichkeit
+    filename       : Ausgabedateiname
+
+    Rückgabe
+    --------
+    Path zur gespeicherten CSV-Datei
+    """
+    model.eval()
+    checkpoint_dir = Path(checkpoint_dir)
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = checkpoint_dir / filename
+
+    n_batches = len(test_loader)
+    print(f"\n{'─' * 55}")
+    print(f"  CSV-Export: Yang-Mittelpunkte (Testset)")
+    print(f"  Batches:   {n_batches}")
+    print(f"  Schwelle:  {threshold}")
+    print(f"  Ziel:      {csv_path}")
+    print(f"{'─' * 55}")
+
+    rows_written = 0
+    rows_skipped = 0  # Bilder ohne gültigen Mittelpunkt (Maske leer)
+
+    with open(csv_path, 'w', newline='', encoding='utf-8') as f:
+        writer = csv.writer(f)
+        writer.writerow(['filename', 'frame_nr', 'x_center', 'y_center', 'inferenz_zeit_ms'])
+
+        for batch_idx, batch in enumerate(test_loader):
+            images = batch['image'].to(device)  # [B, 3, 512, 512]
+            meta_list = batch['meta']  # dict of lists nach DataLoader-Collation
+            image_ids = meta_list['image_id']  # list[str], Länge B
+
+            B = images.shape[0]
+
+            # ── Inferenz: gesamter Batch auf einmal (GPU-Effizienz) ──────────
+            # Timing pro Bild: Batch-Zeit / B
+            if device.type == 'cuda':
+                torch.cuda.synchronize()
+            t_infer_start = time.perf_counter()
+
+            pred = model(images)  # [B, 2, 512, 512] Sigmoid
+            cage_prob = pred[:, 1, :, :]  # [B, 512, 512]
+            pred_bin = (cage_prob > threshold).cpu().numpy().astype(np.uint8)
+
+            if device.type == 'cuda':
+                torch.cuda.synchronize()
+            t_infer_end = time.perf_counter()
+
+            infer_ms_per_image = (t_infer_end - t_infer_start) * 1000.0 / B
+
+            # ── Pro Bild: Kreisfit + Zeitmessung ────────────────────────────
+            for b in range(B):
+                image_id = image_ids[b]
+                frame_nr = _parse_frame_nr(image_id)
+
+                t_centroid_start = time.perf_counter()
+                cx, cy = extract_centroid_from_mask(pred_bin[b])
+                t_centroid_end = time.perf_counter()
+
+                centroid_ms = (t_centroid_end - t_centroid_start) * 1000.0
+                total_ms_per_image = infer_ms_per_image + centroid_ms
+
+                if cx is None:
+                    # Modell hat keinen Käfig segmentiert → kein gültiger Mittelpunkt
+                    rows_skipped += 1
+                    print(f"  [WARN] Frame {image_id}: kein Mittelpunkt (leere Maske)")
+                    writer.writerow([image_id, frame_nr, '', '', f"{total_ms_per_image:.4f}"])
+                    continue
+
+                writer.writerow([
+                    image_id,
+                    frame_nr,
+                    f"{cx:.4f}",
+                    f"{cy:.4f}",
+                    f"{total_ms_per_image:.4f}",
+                ])
+                rows_written += 1
+
+            # Fortschritt
+            if (batch_idx + 1) % max(1, n_batches // 10) == 0 or batch_idx == n_batches - 1:
+                print(f"  [{batch_idx + 1:4d}/{n_batches}] "
+                      f"geschrieben: {rows_written}, übersprungen: {rows_skipped}")
+
+    print(f"\n  Fertig: {rows_written} Zeilen exportiert"
+          f"{f', {rows_skipped} ohne Mittelpunkt' if rows_skipped else ''}.")
+    print(f"  CSV gespeichert: {csv_path}\n")
+    return csv_path
 
 
 # ===========================================================================

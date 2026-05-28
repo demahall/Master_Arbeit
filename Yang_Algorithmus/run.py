@@ -16,13 +16,13 @@ Verwendung (Mac / Linux Terminal):
 
 import argparse
 import torch
-from pathlib import Path
+from training import TrainConfig, train
+from evaluate import evaluate_model, save_results_csv
 
-from Yang_Algorithmus.training import TrainConfig, train
-from Yang_Algorithmus.evaluate import evaluate_model, save_results_csv
+from paths import CHECK_POINT_PATH
 
 
-def main():
+def main(args_list=None):
     parser = argparse.ArgumentParser(description='SAM-UNet Training + Evaluation')
     parser.add_argument('--tif_dir',     type=str, required=True,
                         help='Pfad zum TIF-Bildordner der Aufnahme')
@@ -35,7 +35,8 @@ def main():
                         help='Kalibrierungsfaktor [mm/px] (optional)')
     parser.add_argument('--resume',      type=str, default=None,
                         help='Checkpoint zum Fortsetzen (optional)')
-    args = parser.parse_args()
+
+    args = parser.parse_args(args_list)
 
     # Gerät
     if torch.cuda.is_available():
@@ -90,4 +91,12 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    custom_args = [
+        '--tif_dir', "D:/Masterthesis/Ausgewertete_Bilder/FAG_M_6.5krpm_203NPL_stable_noAir_001_mitMat",
+        '--epochs', '600',
+        '--batch_size', '4',
+        '--num_workers', '4',
+        '--resume', str(CHECK_POINT_PATH)
+    ]
+
+    main(custom_args)

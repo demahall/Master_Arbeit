@@ -93,7 +93,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 from mat_loader.mat_loader import load_mat, close_mat
-from data.paths import MASK_DIR
+from paths import MASK_DIR
 
 # ===========================================================================
 # KONFIGURATION

@@ -22,7 +22,7 @@ from pathlib import Path
 # Projekt-Paket importierbar machen
 sys.path.insert(0, str(Path(__file__).parent))
 
-from data.paths import OUTPUT_DIR_OUELLET
+from paths import OUELLET_DIR
 from Ouellet_Algorithmus.ROI.roi_selector import ROIManager
 
 
@@ -103,7 +103,7 @@ def main() -> None:
     folder = select_folder()
     print(f"Ausgewählt: {folder}")
 
-    out_base = OUTPUT_DIR_OUELLET / f"Output_{folder.name}"
+    out_base = OUELLET_DIR / f"Output_{folder.name}"
     out_base.mkdir(parents=True, exist_ok=True)
     print(f"Output-Ordner: {out_base}")
 

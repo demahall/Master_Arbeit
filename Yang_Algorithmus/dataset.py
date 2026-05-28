@@ -52,8 +52,7 @@ from torch.utils.data import Dataset, DataLoader, Subset
 from pathlib import Path
 from typing import Optional
 
-from data.paths import MASK_DIR
-
+from paths import BASE_TIF_DIR,MASK_DIR
 
 # ===========================================================================
 # DATASET
@@ -68,7 +67,7 @@ class CageBearingDataset(Dataset):
                          ←→    MASK_DIR/tif_dir.name/metadata.csv
 
     Jedes Sample (ein Bild) enthält:
-        'image'    : Tensor [1, 512, 512], float32, Wertebereich [0, 1]
+        'image'    : Tensor [3, 512, 512], float32, Wertebereich [0, 1]
         'mask'     : Tensor [512, 512],   int64,   Werte {0=Hintergrund, 1=Käfig}
         'centroid' : Tensor [2],           float32, (cx, cy) in Netzwerk-Pixeln
         'meta'     : dict mit image_id, tif_path, mask_path
@@ -100,9 +99,9 @@ class CageBearingDataset(Dataset):
         }
 
         # Masken und Metadaten: fixierter Pfad aus paths.py
-        self.aufnahme_dir = MASK_DIR / self.tif_dir.name
-        self.mask_dir     = self.aufnahme_dir / "masks"
-        self.metadata_csv = self.aufnahme_dir / "metadata.csv"
+        self.aufnahme_dir = BASE_TIF_DIR / self.tif_dir.name
+        self.mask_dir     = MASK_DIR / self.tif_dir.name / "masks"
+        self.metadata_csv = MASK_DIR/ self.tif_dir.name/ "metadata.csv"
 
         # Samples laden (nur flag='OK')
         self.samples, self.centroids = self._load_samples()
@@ -149,11 +148,12 @@ class CageBearingDataset(Dataset):
 
                 # TIF-Pfad suchen
                 tif_path = None
-                for ext in ['.tif', '.tiff']:
-                    p = self.tif_dir / f"{image_id}{ext}"
-                    if p.exists():
-                        tif_path = p
-                        break
+                p = self.tif_dir / f"{image_id}"
+
+                if not p.exists():
+                    continue
+
+                tif_path = p
 
                 # Masken-Pfad
                 mask_path = self.mask_dir / f"{image_id}_mask.png"
@@ -191,7 +191,7 @@ class CageBearingDataset(Dataset):
 
         if image is None:
             raise RuntimeError(f"Bild nicht lesbar: {s['tif_path']}")
-        original_h, original_w = image.shape
+        original_h, original_w = image.shape[:2]
 
         # ── Maske laden ──────────────────────
         mask = cv2.imread(str(s['mask_path']), cv2.IMREAD_GRAYSCALE)
@@ -392,7 +392,7 @@ def get_dataloaders(
     Verwendung in train.py:
         train_dl, val_dl, test_dl = get_dataloaders(tif_dir, batch_size=4)
         for batch in train_dl:
-            images    = batch['image']     # [B, 1, 512, 512]
+            images    = batch['image']     # [B, 3, 512, 512]
             masks     = batch['mask']      # [B, 512, 512]
             centroids = batch['centroid']  # [B, 2]
     """

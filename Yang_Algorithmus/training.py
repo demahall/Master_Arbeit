@@ -26,9 +26,7 @@ Ausgabe:
 
 import time, math
 import torch
-import torch.nn as nn
 import torch.optim as optim
-from torch.utils.data import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 from pathlib import Path
 from dataclasses import dataclass
@@ -40,16 +38,17 @@ from model import SAMUNet
 # LOSS FUNKTIONEN (Gleichung 8)
 # ===========================================================================
 
-def bce_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
+
+def bce_loss(pred: torch.Tensor, target: torch.Tensor, pos_weight: float = 6.25) -> torch.Tensor:
     """
-    Binary Cross-Entropy – erster Term Gl. (8).
-    pred   : [B, H, W] float32 [0,1]
-    target : [B, H, W] float32 {0,1}
-    """
+        Binary Cross-Entropy – erster Term Gl. (8).
+        pred   : [B, H, W] float32 [0,1]
+        target : [B, H, W] float32 {0,1}
+        """
+
     eps = 1e-7
     pred = pred.clamp(eps, 1.0 - eps)
-    return -(target * torch.log(pred) + (1 - target) * torch.log(1 - pred)).mean()
-
+    return -(pos_weight * target * torch.log(pred) + (1 - target) * torch.log(1 - pred)).mean()
 
 def dice_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     """
@@ -70,7 +69,7 @@ def seg_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
     """
     cage_pred = pred[:, 1, :, :]    # Käfig-Kanal
     cage_gt   = target.float()
-    l_bce  = bce_loss(cage_pred, cage_gt)
+    l_bce  = bce_loss(cage_pred, cage_gt,pos_weight=6.25)
     l_dice = dice_loss(cage_pred, cage_gt)
     return l_bce + l_dice, l_bce, l_dice
 
@@ -98,7 +97,7 @@ class TrainConfig:
     base_channels:  int   = 16
     epochs:         int   = 200        # Yang: 600 auf zwei RTX 3090
     batch_size:     int   = 4          # Yang: 2 auf zwei RTX 3090
-    lr_initial:     float = 0.05       # Yang et al. Section 2.3
+    lr_initial:     float = 0.001       # Yang et al. Section 2.3
     momentum:       float = 0.9        # Algorithm 1, Zeile 3
     weight_decay:   float = 1e-4       # Algorithm 1, Zeile 3
     patience:       int   = 20
@@ -149,6 +148,7 @@ def train_one_epoch(model, loader, optimizer, device):
         pred = model(images)
         loss, l_bce, l_dice = seg_loss(pred, masks)
         loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)  # NEU
         optimizer.step()
         tot_loss += loss.item(); tot_bce += l_bce.item()
         tot_dice += l_dice.item(); n += 1
@@ -215,10 +215,10 @@ def train(tif_dir, cfg=None, device=None, resume_from=None):
     torch.manual_seed(cfg.seed)
 
     # Daten
-    from dataset_v2 import get_dataloaders
+    from dataset import get_dataloaders
     train_dl, val_dl, _ = get_dataloaders(
         tif_dir=tif_dir, image_size=512,
-        batch_size=cfg.batch_size, num_workers=cfg.num_workers, seed=cfg.seed,
+        batch_size=cfg.batch_size, num_workers=cfg.num_workers, seed=cfg.seed
     )
 
     # Modell
