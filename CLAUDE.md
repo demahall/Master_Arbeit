@@ -130,8 +130,8 @@ Each folder contains thousands of `.tif` images (1024×1024 RGB, up to 5000 or 5
 - **pixel_to_mm:** `UmrechenfaktorPx2mm` converts pixel measurements to mm. Required for accuracy reporting in mm.
 - **Führungsbord ≠ Außenring:** The Führungsbord diameter is slightly smaller than the outer ring diameter. The Führungsspiel is the clearance between the cage outer edge and the Führungsbord, not the outer ring.
 
-### [TODO] Central Dataclass
-Both methods currently read `evalParam.mat` raw via `mat_loader.py`. Create a shared `EvalParams` dataclass (e.g. in `mat_loader/eval_params.py`) that both methods import. This prevents each script from doing its own field extraction and ensures consistent access.
+### Central Dataclass
+`mat_loader/eval_params.py` provides `EvalParams` and `BearingInfo` dataclasses. Load with `EvalParams.from_mat(mat_path)`. Both methods should import from here instead of extracting fields manually.
 
 ---
 
@@ -361,9 +361,9 @@ No synthetic data needed. Test across different real recordings (varying preload
 - [ ] **Inference pipeline:** Evolve `mittelpunkt_csv.py` into general inference script for arbitrary recordings (see Pending Changes §2).
 - [ ] **pixel_to_mm:** Integrate `UmrechenfaktorPx2mm` from evalParam into evaluation scripts.
 - [ ] **Outer ring detection:** Add to both methods (see Pending Changes §1).
-- [ ] **EvalParams dataclass:** Centralize evalParam.mat field access (see Pending Changes §5).
-- [ ] **Dynamic TIF_DIR:** File-dialog + `paths.py` functions (see Pending Changes §6).
-- [ ] **Validierung scripts:** Move to root `Validierung/` folder, update imports accordingly.
+- [x] **EvalParams dataclass:** Centralize evalParam.mat field access (see Pending Changes §5).
+- [x] **Dynamic TIF_DIR:** File-dialog + `paths.py` functions (see Pending Changes §6).
+- [x] **Validierung scripts:** Move to root `Validierung/` folder, update imports accordingly.
 - [ ] **Recording name `001` suffix:** Clarify meaning with Christiane.
 - [ ] **`mat_to_csv.py` in `mat_loader/`:** Remove once inference pipeline (§2) is implemented — it is superseded.
 - [ ] **APMT-SAM-UNet (Phase 7):** Mean-Teacher + domain adaptation. Only after baseline validated.

@@ -27,7 +27,7 @@ import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 # ← EINZIGE ÄNDERUNG: gemeinsamer Loader statt lokaler HDF5-Funktionen
 from mat_loader.mat_loader import explore_mat, load_mat, close_mat
 
