@@ -28,11 +28,11 @@ Augmentation (Yang et al., Abschnitt 2.2.3):
     Die Trennung ist durch zwei separate Dataset-Objekte garantiert (nicht nur ein Flag).
 
 Datenfluss pro Sample:
-    .tif (1024×1024, Graustufen)
+    .tif (1024×1024, RGB)
         → Resize (512×512, bilinear)
         → [nur Training] Augmentation (Flip, Rotation, Rauschen)
         → Normalisierung [0,255] → [0,1]
-        → Tensor [1, 512, 512], float32
+        → Tensor [3, 512, 512], float32
 
     _mask.png (1024×1024, binär)
         → Resize (512×512, nearest-neighbor)  ← kein Interpolations-Artefakt
@@ -45,6 +45,7 @@ Datenfluss pro Sample:
 """
 
 import csv
+import sys
 import numpy as np
 import cv2
 import torch
@@ -52,7 +53,8 @@ from torch.utils.data import Dataset, DataLoader, Subset
 from pathlib import Path
 from typing import Optional
 
-from paths import BASE_TIF_DIR,MASK_DIR
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from paths import BASE_TIF_DIR, MASK_DIR
 
 # ===========================================================================
 # DATASET
@@ -220,7 +222,7 @@ class CageBearingDataset(Dataset):
         image = image.astype(np.float32) / 255.0
 
         # ── Tensoren ─────────────────────────
-        image_tensor = torch.from_numpy(image).permute(2,0,1)  # [1, H, W]
+        image_tensor = torch.from_numpy(image).permute(2,0,1)  # [3, H, W]
         mask_tensor  = torch.from_numpy(mask).long()          # [H, W]
 
         # ── Mittelpunkt (skaliert auf Netzwerkgröße) ─

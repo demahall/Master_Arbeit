@@ -214,7 +214,7 @@ class SAMUNet(nn.Module):
 
     def __init__(
         self,
-        in_channels: int = 1,
+        in_channels: int = 3,
         n_classes: int = 2,
         base: int = 16,
     ):
@@ -263,7 +263,7 @@ class SAMUNet(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
-        Eingang:  [B, 1, 512, 512]
+        Eingang:  [B, 3, 512, 512]
         Ausgang:  [B, 2, 512, 512] (nach Sigmoid, Werte in [0, 1])
         """
         # ── Encoder ──────────────────────────────

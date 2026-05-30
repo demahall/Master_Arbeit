@@ -81,6 +81,7 @@ VERWENDUNG
         process_batch(data, tif_dir=Path("/pfad/zur/aufnahme"))
 """
 import csv
+import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from pathlib import Path
@@ -92,6 +93,7 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from mat_loader.mat_loader import load_mat, close_mat
 from paths import MASK_DIR
 

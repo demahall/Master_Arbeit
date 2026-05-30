@@ -1,17 +1,21 @@
 # visualize_predictions.py
+import sys
 import torch
 import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from dataset import get_dataloaders
 from model import SAMUNet
 from training import TrainConfig
 
 # ── Konfiguration ──────────────────────────────────────────
-from paths import TIF_DIR
+from paths import get_recording_dir
+TIF_DIR = get_recording_dir()
 
-CHECKPOINT = r"checkpoints\best_model.pt"
+CHECKPOINT = r"Yang_Algorithmus\checkpoints\best_model.pt"
 N_BILDER   = 3
 # ───────────────────────────────────────────────────────────
 
@@ -69,6 +73,6 @@ with torch.no_grad():
         axes[i, 2].axis('off')
 
 plt.tight_layout()
-plt.savefig('checkpoints/visualisierung_ep200.png', dpi=150, bbox_inches='tight')
+plt.savefig(f"Yang_Algorithmus/checkpoints/visualisierung_ep{ckpt['epoch']}.svg", dpi=150, bbox_inches='tight')
 plt.show()
-print("Gespeichert: checkpoints/visualisierung_ep200.png")
+print(f"Gespeichert: Yang_Algorithmus/checkpoints/visualisierung_ep{ckpt['epoch']}.svg")

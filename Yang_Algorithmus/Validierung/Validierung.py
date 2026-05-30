@@ -27,6 +27,7 @@ Voraussetzungen:
 """
 
 import os
+import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 import numpy as np
@@ -34,7 +35,9 @@ import pandas as pd
 import matplotlib
 matplotlib.use("TkAgg")
 import matplotlib.pyplot as plt
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from mat_loader.mat_loader import explore_mat, load_mat
 
 

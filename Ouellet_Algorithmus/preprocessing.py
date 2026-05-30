@@ -21,6 +21,7 @@ Verwendung:
 """
 
 import os
+import sys
 import json
 import time
 import argparse
@@ -28,6 +29,8 @@ import numpy as np
 import cv2
 from pathlib import Path
 from tqdm import tqdm
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
 def load_roi_cache(roi_cache_path: str) -> dict:

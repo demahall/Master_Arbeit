@@ -19,10 +19,13 @@ import tkinter.simpledialog
 from tkinter import filedialog, messagebox
 from pathlib import Path
 
-# Projekt-Paket importierbar machen
-sys.path.insert(0, str(Path(__file__).parent))
+# Projekt-Paket importierbar machen: script-Ordner + Projektwurzel (paths.py)
+_HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE))          # Ouellet_Algorithmus/ → bare imports
+sys.path.insert(0, str(_HERE.parent))   # project root → paths.py, Ouellet_Algorithmus.xxx
+del _HERE
 
-from paths import OUELLET_DIR
+from paths import get_recording_dir, get_output_dir
 from Ouellet_Algorithmus.ROI.roi_selector import ROIManager
 
 
@@ -75,19 +78,6 @@ def _ask_integer(title: str, prompt: str, initial: int = 1,
     return value if value is not None else initial
 
 
-def select_folder() -> Path:
-    """Öffnet einen nativen Ordner-Auswahldialog (Windows Explorer / macOS Finder)."""
-    root = _tk_root()
-    folder = filedialog.askdirectory(
-        title="Bilderordner auswählen (enthält .tif-Dateien)",
-        mustexist=True,
-    )
-    root.destroy()
-    if not folder:
-        print("Kein Ordner ausgewählt. Abbruch.")
-        sys.exit(0)
-    return Path(folder)
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Hauptprogramm
@@ -100,10 +90,10 @@ def main() -> None:
 
     # ── 1. Ordner auswählen ──────────────────────────────────────────────────
     print("\nSchritt 1: Bilderordner auswählen ...")
-    folder = select_folder()
+    folder = get_recording_dir()
     print(f"Ausgewählt: {folder}")
 
-    out_base = OUELLET_DIR / f"Output_{folder.name}"
+    out_base = get_output_dir('ouellet', folder)
     out_base.mkdir(parents=True, exist_ok=True)
     print(f"Output-Ordner: {out_base}")
 

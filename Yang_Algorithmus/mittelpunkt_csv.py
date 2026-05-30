@@ -1,12 +1,16 @@
+import sys
 import torch
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from dataset import get_dataloaders
 from model import SAMUNet
 from training import TrainConfig
 from evaluate import export_test_centroids_csv
 
 # ── Konfiguration ──────────────────────────────────────────
-from paths import TIF_DIR
+from paths import get_recording_dir
+TIF_DIR = get_recording_dir()
 
 CHECKPOINT = r"checkpoints\best_model.pt"
 

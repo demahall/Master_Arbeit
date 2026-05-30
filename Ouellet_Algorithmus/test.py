@@ -1,8 +1,11 @@
+import sys
 import tkinter as tk
 from tkinter import filedialog
 import json
 import numpy as np
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from Ouellet_Algorithmus.ROI.roi_auto import create_ring_mask,compute_auto_mask
 from Ouellet_Algorithmus.Detector.detector import OuelletEllipseDetector
 from Ouellet_Algorithmus.Visualisierung.visualisierung_test import (show_roi_steps)

@@ -15,11 +15,16 @@ Verwendung (Mac / Linux Terminal):
 """
 
 import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import torch
 from training import TrainConfig, train
 from evaluate import evaluate_model, save_results_csv
 
-from paths import CHECK_POINT_PATH
+from paths import CHECK_POINT_PATH, get_recording_dir
 
 
 def main(args_list=None):
@@ -91,12 +96,10 @@ def main(args_list=None):
 
 
 if __name__ == '__main__':
-    custom_args = [
-        '--tif_dir', "D:/Masterthesis/Ausgewertete_Bilder/FAG_M_6.5krpm_203NPL_stable_noAir_001_mitMat",
-        '--epochs', '600',
-        '--batch_size', '4',
+    main([
+        '--tif_dir',     str(get_recording_dir()),
+        '--epochs',      '600',
+        '--batch_size',  '4',
         '--num_workers', '4',
-        '--resume', str(CHECK_POINT_PATH)
-    ]
-
-    main(custom_args)
+        '--resume',      str(CHECK_POINT_PATH),
+    ])

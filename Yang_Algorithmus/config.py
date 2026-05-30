@@ -76,7 +76,7 @@ class DataConfig:
     image_size_raw: int  = 1024                 # Originalgröße [Pixel]
     image_size_net: int  = 512                  # Netzwerk-Eingabegröße [Pixel]
     image_ext:      str  = '.tif'               # Dateiendung der Rohbilder
-    n_channels:     int  = 1                    # Graustufen = 1
+    n_channels:     int  = 3                    # RGB = 3
 
     # ── Split-Strategie ──────────────────────
     val_fraction:   float = 0.15                # 15% Validierung
