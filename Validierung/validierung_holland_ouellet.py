@@ -28,8 +28,7 @@ import matplotlib.gridspec as gridspec
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-# ← EINZIGE ÄNDERUNG: gemeinsamer Loader statt lokaler HDF5-Funktionen
-from mat_loader.mat_loader import explore_mat, load_mat, close_mat
+from mat_loader.eval_params import EvalParams, explore_mat
 
 
 # ===========================================================================
@@ -38,29 +37,14 @@ from mat_loader.mat_loader import explore_mat, load_mat, close_mat
 
 
 # ===========================================================================
-# KOMPATIBILITÄTS-WRAPPER
+# LADE-FUNKTIONEN
 # ===========================================================================
-# load_mat() aus mat_loader gibt leicht andere Schlüssel zurück als die
-# alte lokale load_mat_file(). Dieser Wrapper übersetzt sie, damit der
-# Rest des Skripts unverändert bleibt.
 
-def load_mat_file(mat_path):
-    """
-    Wrapper um mat_loader.load_mat() – stellt Kompatibilität mit dem
-    bisherigen Schlüsselschema sicher und gibt die Dateistruktur im
-    Terminal aus.
-    """
-    print(f"\n[mat_loader] Struktur von {os.path.basename(mat_path)}:")
-    explore_mat(mat_path)          # Struktur im Terminal ausgeben
-
-    data = load_mat(mat_path)      # vollständiges Laden
-
-    # Schlüssel-Übersetzung (alt → neu)
-    data["outer_xCenter"] = data["outer_xCenter"]   # schon korrekt
-    data["outer_yCenter"] = data["outer_yCenter"]
-    # (alle anderen Felder sind bereits identisch benannt)
-
-    return data
+def load_mat_file(mat_path) -> EvalParams:
+    """Lädt evalParam.mat als EvalParams und gibt Dateistruktur auf stdout aus."""
+    print(f"\n[eval_params] Struktur von {os.path.basename(mat_path)}:")
+    explore_mat(mat_path)
+    return EvalParams.from_mat(mat_path)
 
 
 def load_csv_file(csv_path):
@@ -243,13 +227,13 @@ def compute_rmse(frames, mat_data, csv_df, n_rmse_samples):
     samples_frames_methode    = np.full(len(samples_frames), np.nan)
 
     for i, f_idx in enumerate(samples_frames):
-        rows, cols_px = extract_edge_points(mat_data["outerCageInnerEdge"], f_idx)
+        rows, cols_px = extract_edge_points(mat_data.outer_cage_edge, f_idx)
         if rows is None or len(rows) == 0:
             continue
 
-        hx = mat_data["outer_xCenter"][f_idx]
-        hy = mat_data["outer_yCenter"][f_idx]
-        hr = mat_data["outer_radius"][f_idx]
+        hx = mat_data.outer_x_center[f_idx]
+        hy = mat_data.outer_y_center[f_idx]
+        hr = mat_data.outer_radius[f_idx]
         d_h = circle_point_distances(rows, cols_px, hx, hy, hr)
         samples_frames_holland[i] = np.sqrt(np.mean(d_h ** 2))
 
@@ -339,9 +323,9 @@ def plot_overlay(samples_frames, mat_data, csv_df, base_name, plot_dir):
                        label="Außenkantenpunkte", zorder=1, rasterized=True)
 
         # Holland-Kreis
-        hx = mat_data["outer_xCenter"][f_idx]
-        hy = mat_data["outer_yCenter"][f_idx]
-        hr = mat_data["outer_radius"][f_idx]
+        hx = mat_data.outer_x_center[f_idx]
+        hy = mat_data.outer_y_center[f_idx]
+        hr = mat_data.outer_radius[f_idx]
         t  = np.linspace(0, 2 * np.pi, 360)
         ax.plot(hx + hr * np.cos(t), hy + hr * np.sin(t),
                 color="#d62728", linewidth=2.0, label="Holland-Algorithmus (Kreis)", zorder=3)
@@ -612,13 +596,12 @@ class ValidationGUI:
                 mat_data = load_mat_file(mat_path)
                 csv_df   = load_csv_file(csv_path)
 
-                n_frames = len(mat_data["outer_xCenter"])
-                n_frames = min(n_frames, len(csv_df))
+                n_frames = min(mat_data.n_frames, len(csv_df))
                 frames   = np.arange(n_frames)
 
                 # Mittelpunkt-Abstand
-                hu = mat_data["outer_xCenter"][:n_frames]
-                hv = mat_data["outer_yCenter"][:n_frames]
+                hu = mat_data.outer_x_center[:n_frames]
+                hv = mat_data.outer_y_center[:n_frames]
                 iu = csv_df["x_center"].values[:n_frames]
                 iv = csv_df["y_center"].values[:n_frames]
                 dist_px = euclidean_distance(hu, hv, iu, iv)
@@ -633,7 +616,7 @@ class ValidationGUI:
                 saved.append(p1)
                 self._set_progress((i + 0.5) / n_pairs * 100)
 
-                if mat_data["outerCageInnerEdge"] is not None:
+                if mat_data.outer_cage_edge is not None:
                     self._set_status(f"[{i+1}/{n_pairs}] RMSE berechnen ({n_frames_samples} Frames)…")
                     samples_frames, samples_frames_holland, samples_frames_methode = compute_rmse(
                         frames, mat_data, csv_df, n_frames_samples)
@@ -651,9 +634,7 @@ class ValidationGUI:
 
                 self._set_progress((i + 1) / n_pairs * 100)
 
-                # h5py File schliessen
-                if "_h5file" in mat_data and mat_data["_h5file"].id.valid:
-                    mat_data["_h5file"].close()
+                mat_data.close()
 
             self._set_status(f"✓ Fertig. {len(saved)} Plot(s) gespeichert in:\n{plot_dir}")
             messagebox.showinfo(

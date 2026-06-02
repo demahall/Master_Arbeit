@@ -94,7 +94,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mat_loader.mat_loader import load_mat, close_mat
+from mat_loader.eval_params import EvalParams
 from paths import MASK_DIR
 
 # ===========================================================================
@@ -176,8 +176,8 @@ def load_from_mat(mat_path: str, csv_path: str) -> list[HollandResult]:
         Eine HollandResult-Instanz pro Frame/Bild.
     """
 
-    mat = load_mat(mat_path)
-    n_mat = len(mat["outer_xCenter"])
+    params = EvalParams.from_mat(mat_path)
+    n_mat = params.n_frames
 
     # CSV laden und sortieren
     with open(csv_path, newline='', encoding='utf-8-sig') as f:
@@ -204,18 +204,18 @@ def load_from_mat(mat_path: str, csv_path: str) -> list[HollandResult]:
         results.append(HollandResult(
             image_id=filenames[i],
             inner_circle=CircleFit(
-                cx=float(mat["inner_xCenter"][i]),
-                cy=float(mat["inner_yCenter"][i]),
-                r=float(mat["inner_radius"][i]),
+                cx=float(params.inner_x_center[i]) if params.inner_x_center is not None else 0.0,
+                cy=float(params.inner_y_center[i]) if params.inner_y_center is not None else 0.0,
+                r=float(params.inner_radius[i])    if params.inner_radius    is not None else 0.0,
             ),
             outer_circle=CircleFit(
-                cx=float(mat["outer_xCenter"][i]),
-                cy=float(mat["outer_yCenter"][i]),
-                r=float(mat["outer_radius"][i]),
+                cx=float(params.outer_x_center[i]),
+                cy=float(params.outer_y_center[i]),
+                r=float(params.outer_radius[i]),
             ),
         ))
 
-    close_mat(mat)
+    params.close()
 
     return results
 

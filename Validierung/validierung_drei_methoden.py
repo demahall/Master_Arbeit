@@ -10,12 +10,11 @@ Vergleich der Mittelpunkt-Genauigkeit auf denselben Testframes:
                enthält 'frame_nr'-Spalte)
 
 Frame-Matching-Logik:
-    Yang-CSV enthält frame_nr (z.B. 1 für 'frame_0001.tif').
+    Yang-CSV enthält 'filename' als primären Join-Key (z.B. 'frame_0001.tif').
     Darüber werden Holland und Ouellet auf dieselben Frames reduziert.
-    Einstellung "Frame-Nr. startet bei 1" (Standard):
-        Holland-Array-Index = frame_nr - 1
-        Ouellet-Zeilen-Index (falls keine frame_nr-Spalte) = frame_nr - 1
-    Bei aktivem "frame_nr"-Spalte in Ouellet-CSV wird per Merge verknüpft.
+    Holland-Array-Index wird aus der Zahl im Dateinamen abgeleitet (- offset).
+    Ouellet-Join erfolgt per 'filename'-Spalte; 'frame_nr' nur als Fallback
+    für ältere CSVs ohne 'filename'-Spalte.
 
 Plots:
     A) Abweichungsvergleich (Zeitverlauf + Histogramm)
@@ -27,6 +26,7 @@ Voraussetzungen:
 """
 
 import os
+import re
 import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -38,18 +38,18 @@ import matplotlib.pyplot as plt
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from mat_loader.mat_loader import explore_mat, load_mat
+from mat_loader.eval_params import EvalParams, explore_mat
 
 
 # ===========================================================================
 # DATEI-LADE-FUNKTIONEN
 # ===========================================================================
 
-def load_mat_file(mat_path):
-    """Wrapper um mat_loader.load_mat()."""
-    print(f"\n[mat_loader] Struktur von {os.path.basename(mat_path)}:")
+def load_mat_file(mat_path) -> EvalParams:
+    """Lädt evalParam.mat als EvalParams und gibt Dateistruktur auf stdout aus."""
+    print(f"\n[eval_params] Struktur von {os.path.basename(mat_path)}:")
     explore_mat(mat_path)
-    return load_mat(mat_path)
+    return EvalParams.from_mat(mat_path)
 
 
 def load_csv_file(csv_path, required_cols):
@@ -70,42 +70,46 @@ def load_csv_file(csv_path, required_cols):
 
 def build_aligned_arrays(mat_data, ouellet_df, yang_df, frame_nr_offset):
     """
-    Baut gemeinsame, nach frame_nr ausgerichtete Arrays für alle drei Methoden.
+    Baut gemeinsame, nach filename ausgerichtete Arrays für alle drei Methoden.
 
-    Yang-CSV enthält 'frame_nr' als Anker (z.B. 1 für 'frame_0001.tif').
+    Yang-CSV enthält 'filename' als primären Anker (z.B. 'frame_0001.tif').
     Holland und Ouellet werden auf genau diese Frames reduziert.
+    Der Holland-Array-Index wird aus der Zahl im Dateinamen abgeleitet.
 
     Parameter
     ----------
     mat_data         : dict aus load_mat_file()
-    ouellet_df       : DataFrame aus Ouellet-CSV
-    yang_df          : DataFrame aus Yang-CSV (muss 'frame_nr' enthalten)
+    ouellet_df       : DataFrame aus Ouellet-CSV (bevorzugt 'filename'-Spalte)
+    yang_df          : DataFrame aus Yang-CSV (muss 'filename' enthalten)
     frame_nr_offset  : int, 0 oder 1
                        1 → Dateinamen beginnen bei frame_0001 (Standard)
-                           Holland-Index = frame_nr - 1
+                           Holland-Index = Dateinummer - 1
                        0 → Dateinamen beginnen bei frame_0000
-                           Holland-Index = frame_nr
+                           Holland-Index = Dateinummer
 
     Rückgabe
     --------
-    frames   : np.ndarray [N]  – frame_nr-Werte der gemeinsamen Testframes
+    frames   : np.ndarray [N]  – Dateinummern der gemeinsamen Testframes
     hu, hv   : np.ndarray [N]  – Holland x/y
     ou, ov   : np.ndarray [N]  – Ouellet x/y
     yu, yv   : np.ndarray [N]  – Yang x/y  (NaN wenn kein Mittelpunkt)
-    n_skipped: int              – übersprungene Frames (Index außerhalb Holland)
+    n_skipped: int              – übersprungene Frames
     """
-    n_holland = len(mat_data["outer_xCenter"])
+    n_holland = mat_data.n_frames
 
-    # Yang-Frames als Anker
-    yang_frames = yang_df["frame_nr"].values.astype(int)
+    # Yang-Filenames als primärer Anker
+    yang_filenames = yang_df["filename"].values  # z.B. 'frame_0001.tif'
 
-    # Ouellet: hat sie eine frame_nr-Spalte?
-    ouellet_has_frame_nr = "frame_nr" in ouellet_df.columns
-    if ouellet_has_frame_nr:
+    # Ouellet: filename bevorzugen, frame_nr als Fallback für ältere CSVs
+    if "filename" in ouellet_df.columns:
+        ouellet_indexed = ouellet_df.set_index("filename")
+        ouellet_key = "filename"
+    elif "frame_nr" in ouellet_df.columns:
         ouellet_indexed = ouellet_df.set_index("frame_nr")
+        ouellet_key = "frame_nr"
     else:
-        # Sequentielle CSV: Zeilen-Index entspricht frame_nr - offset
         ouellet_indexed = None
+        ouellet_key = None
 
     frames_list = []
     hu_list, hv_list = [], []
@@ -113,27 +117,37 @@ def build_aligned_arrays(mat_data, ouellet_df, yang_df, frame_nr_offset):
     yu_list, yv_list = [], []
     n_skipped = 0
 
-    for i, fn in enumerate(yang_frames):
-        # Holland-Index
+    for i, fname in enumerate(yang_filenames):
+        # Holland-Index aus Dateiname ableiten
+        m = re.search(r'(\d+)', str(fname))
+        if m is None:
+            print(f"  [WARN] Keine Zahl in Dateiname '{fname}' – übersprungen.")
+            n_skipped += 1
+            continue
+        fn = int(m.group(1))
         h_idx = fn - frame_nr_offset
         if h_idx < 0 or h_idx >= n_holland:
-            print(f"  [WARN] frame_nr={fn} → Holland-Index {h_idx} außerhalb "
+            print(f"  [WARN] filename={fname} → Holland-Index {h_idx} außerhalb "
                   f"[0, {n_holland-1}] – übersprungen.")
             n_skipped += 1
             continue
 
         # Holland
-        hu_val = float(mat_data["outer_xCenter"][h_idx])
-        hv_val = float(mat_data["outer_yCenter"][h_idx])
+        hu_val = float(mat_data.outer_x_center[h_idx])
+        hv_val = float(mat_data.outer_y_center[h_idx])
 
-        # Ouellet
-        if ouellet_has_frame_nr:
-            if fn in ouellet_indexed.index:
-                row_o = ouellet_indexed.loc[fn]
+        # Ouellet – Lookup per filename (primär) oder frame_nr (Fallback)
+        if ouellet_indexed is not None:
+            lookup_key = fname if ouellet_key == "filename" else fn
+            if lookup_key in ouellet_indexed.index:
+                row_o = ouellet_indexed.loc[lookup_key]
+                if isinstance(row_o, pd.DataFrame):
+                    row_o = row_o.iloc[0]
+                    print(f"  [WARN] filename={fname} hat mehrere Ouellet-Einträge – ersten verwendet.")
                 ou_val = float(row_o["x_center"])
                 ov_val = float(row_o["y_center"])
             else:
-                print(f"  [WARN] frame_nr={fn} nicht in Ouellet-CSV – NaN gesetzt.")
+                print(f"  [WARN] filename={fname} nicht in Ouellet-CSV – NaN gesetzt.")
                 ou_val = ov_val = np.nan
         else:
             o_idx = fn - frame_nr_offset
@@ -142,7 +156,7 @@ def build_aligned_arrays(mat_data, ouellet_df, yang_df, frame_nr_offset):
                 ou_val = float(row_o["x_center"])
                 ov_val = float(row_o["y_center"])
             else:
-                print(f"  [WARN] frame_nr={fn} → Ouellet-Zeile {o_idx} "
+                print(f"  [WARN] filename={fname} → Ouellet-Zeile {o_idx} "
                       f"außerhalb [0, {len(ouellet_df)-1}] – NaN gesetzt.")
                 ou_val = ov_val = np.nan
 
@@ -622,7 +636,7 @@ class ValidationGUI:
                     self._set_status(f"[{i+1}/{n_pairs}] Lade Yang-CSV...")
                     yang_df = load_csv_file(
                         yang_paths[i],
-                        required_cols={"frame_nr", "x_center", "y_center"},
+                        required_cols={"filename", "x_center", "y_center"},
                     )
 
                 # Frame-Matching
@@ -642,10 +656,10 @@ class ValidationGUI:
                         return
                 else:
                     # Nur Holland + Ouellet: sequentielles Matching
-                    n_frames = min(len(mat_data["outer_xCenter"]), len(ouellet_df))
+                    n_frames = min(mat_data.n_frames, len(ouellet_df))
                     frames = np.arange(n_frames)
-                    hu = mat_data["outer_xCenter"][:n_frames]
-                    hv = mat_data["outer_yCenter"][:n_frames]
+                    hu = mat_data.outer_x_center[:n_frames]
+                    hv = mat_data.outer_y_center[:n_frames]
                     ou = ouellet_df["x_center"].values[:n_frames].astype(float)
                     ov = ouellet_df["y_center"].values[:n_frames].astype(float)
                     yu = np.full(n_frames, np.nan)
@@ -691,8 +705,7 @@ class ValidationGUI:
 
                 self._set_progress((i + 1) / n_pairs * 100)
 
-                if "_h5file" in mat_data and mat_data["_h5file"].id.valid:
-                    mat_data["_h5file"].close()
+                mat_data.close()
 
             self._set_status(f"Fertig. {len(saved)} Plot(s) gespeichert:\n{plot_dir}")
             messagebox.showinfo("Abgeschlossen", f"{len(saved)} Plot(s):\n{plot_dir}")
