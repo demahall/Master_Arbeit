@@ -26,6 +26,7 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 - [x] **Outer ring detection – Ouellet** ✅ – `roi_selector.py` two-step GUI, `_detect_outer_ring()`, nested `roi_cache.json`, `preprocessing.py` + `visualisierung_komplett.py` angepasst
 - [ ] **Outer ring detection – Yang** – Two segmentation masks in one image (inner cage + outer ring channel)
 - [x] **pixel_to_mm** ✅ – RadioButtons "Pixel [px]" / "Millimeter [mm]" in beiden Validierungsskripten; Faktor automatisch aus `mat_data.pixel_to_mm` geladen; RMSE-Skalierung in `validierung_holland_ouellet.py` gefixt
+- [x] **`show_roi_steps` Refactoring** ✅ – `compute_auto_mask` um `return_steps` erweitert; `show_roi_steps(img_bgr, roi_data)` als einziger Einstiegspunkt; `test.py` reines I/O; per-Spalte Radialprofile; Vollbild-Plot; Zoom-Fix
 - [ ] **`by_config=True`** in `test_dataset.py` – Verify or remove; not in actual `split_dataset` signature
 - [ ] **`check_point_path` resume logic** in `run.py` – Clarify: always active or only explicit?
 
@@ -109,21 +110,23 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 
 **Ziel:** `test.py` war nach der roi_cache.json-Erweiterung broken; gleichzeitig Außenring-Analyse ergänzen.
 
-**Was geändert wurde:**
+**Was geändert wurde (erste Iteration):**
 
 `Ouellet_Algorithmus/test.py`:
 - **Bug fix**: ROI-Cache wurde per `roi_data['ellipse_fit']` auf Top-Level gelesen → `KeyError` mit neuem verschachtelten Format. Jetzt: `cache["bearing_cage_roi"]` / `cache["outer_ring_roi"]` mit `_restore_roi()`.
-- **Input geändert**: NPZ → **TIF-Bild** (vollständiges Originalbild). `bounding_box()` macht den Crop on-the-fly – exakt wie `_detect_outer_ring()` in `roi_selector.py`.
-- **Neue Hilfsfunktion `analyse_region(gray, roi_data, label)`**: Kapselt Coarse mask → Fine mask → Detektion → `show_roi_steps`; wiederverwendbar für beide ROIs.
-- **Außenring-Analyse**: Gleiche Pipeline mit `outer_ring_roi` – separater Crop, Ergebnis in Originalkoordinaten.
+- **Input geändert**: NPZ → **TIF-Bild** (vollständiges Originalbild). `bounding_box()` macht den Crop on-the-fly.
+- **Außenring-Analyse**: Gleiche Pipeline mit `outer_ring_roi`.
 
 `Ouellet_Algorithmus/Visualisierung/visualisierung_test.py`:
 - `matplotlib.use('macosx')` → `matplotlib.use('TkAgg')` (Windows-kompatibel)
 
-**Workflow:**
+**→ Vollständig überarbeitet in Abschnitt 8 (siehe unten). Aktueller Stand: `test.py` ist reines I/O.**
+
+**Workflow (aktuell):**
 1. TIF-Bild wählen (beliebiger Frame der Aufnahme)
 2. `*_roi_cache.json` wählen
-3. Käfig-Analyse (3-Step-Plot), dann Außenring-Analyse (3-Step-Plot)
+3. `show_roi_steps(img_bgr, cage_roi)` → Käfig-3-Step-Plot
+4. `show_roi_steps(img_bgr, outer_roi)` → Außenring-3-Step-Plot
 
 ---
 
@@ -143,6 +146,58 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 - `mat_loader.mat_loader` wird von keinem Skript mehr direkt importiert
 
 **Design Decision:** `mat_loader/eval_params.py` = einzige öffentliche Schnittstelle. `mat_loader/mat_loader.py` = nicht mehr direkt importiert (kann entfernt werden sobald keine Altlasten mehr vorhanden).
+
+---
+
+### 8. `show_roi_steps` – Refactoring + test.py Vereinfachung ✅ Erledigt
+
+**Ziel:** `show_roi_steps` hatte eigene duplizierte Verfahrenslogik (Gradient, Otsu, Dilatation) statt die Ergebnisse von `compute_auto_mask` zu nutzen. `test.py` enthielt Verarbeitungslogik die nicht dort hingehört.
+
+**Was geändert wurde:**
+
+`ROI/roi_auto.py` – `compute_auto_mask`:
+- Parameter `return_steps: bool = False` hinzugefügt
+- `return_steps=False` (Default): unverändertes Verhalten → kein Overhead in `batch_pipeline.py`
+- `return_steps=True`: gibt zusätzlich Dict zurück mit:
+  - `gradient_magnitude` – Gradientenbetrag (float64, Crop-Koordinaten)
+  - `otsu_threshold`     – Otsu-Schwellwert (skalar)
+  - `mask_after_otsu`   – Binärmaske nach Otsu, vor Dilatation
+  - `final_mask`        – Maske nach Otsu + 2× Dilatation
+
+`Visualisierung/visualisierung_test.py` – Komplett überarbeitet:
+- **Einzige öffentliche Funktion:** `show_roi_steps(img_bgr, roi_data)`
+  - Nimmt BGR-Bild direkt aus `cv2.imread` + `roi_data` in Originalkoordinaten
+  - Preprocessing vollständig intern: BGR→Gray, Ring-Maske, Bounding Box, Crop
+  - Ruft `compute_auto_mask(..., return_steps=True)` **einmalig** auf
+  - Masken für Bild-Plots via `_expand()` auf Vollbild (1024×1024) expandiert
+- **`_plot_step_image`**: `highlight_final` (Bool) → `highlight_color` (np.array RGB); `ax.set_aspect('equal', adjustable='datalim')` → Achsenbox bleibt beim Zoom fest
+- **`_plot_radial_step`** komplett neu – Signatur: `(ax, rho_vals, mag_vals, thresh, show_xlabel, show_ylabel)`:
+  - Per-Spalte Pixel: col1 = coarse_crop, col2 = mask_otsu, col3 = fine_mask
+  - Bins werden intern berechnet (kein externes `_bin_profile`-Aufruf nötig)
+  - Kein Sigma-Pfeil, kein ρ-Range im Legend-Label (`'Aktiv'` statt `'Aktiv [x.xx, y.yy]'`)
+  - x-Achse: `'Normierter elliptischer Radius'`
+  - Otsu-Linie in allen drei Spalten
+- Toter Code entfernt: doppelte `_plot_radial_step`-Definition, alte `_plot_step_image` mit `highlight_final`-Bool, `_plot_histogram_fallback`
+
+`Ouellet_Algorithmus/test.py` – Reines I/O:
+- Nur noch: `cv2.imread` + JSON laden + `_restore_roi()` (JSON-Parsing, kein Processing)
+- Einziger Import aus `visualisierung_test`: `show_roi_steps`
+- Aufrufe: `show_roi_steps(img_bgr, cage_roi)` + `show_roi_steps(img_bgr, outer_roi)`
+
+**Plot-Inhalt (3 Spalten × 2 Reihen):**
+
+| Spalte | Titel | Bild (Reihe 1) | Radiales Profil (Reihe 2) |
+|--------|-------|---------------|--------------------------|
+| Links | Maske vor Otsu und Dilatation | `coarse_full` **gelb** auf 1024×1024 | Gradient aller coarse-Pixel + Otsu-Linie + Aktiv-Span |
+| Mitte | Maske nach Otsu, vor Dilatation | `mask_otsu_full` **gelb** auf 1024×1024 | Gradient der Otsu-Pixel + Otsu-Linie + Aktiv-Span |
+| Rechts | Finale Maske | `fine_mask_full` **grün** auf 1024×1024 | Gradient der final_mask-Pixel + Otsu-Linie + Aktiv-Span |
+
+**Design Decisions:**
+- `show_roi_steps` ist Single Source of Truth für die Visualisierung – keine externe Vorverarbeitung nötig
+- `test.py` ist reines Orchestrierungsskript (I/O only) – keine Algorithmus-Logik
+- `compute_auto_mask` wird pro Region genau einmal aufgerufen
+- Radialprofile zeigen nur Pixel der jeweiligen Maske (nicht alle coarse-Pixel für alle Spalten)
+
 
 ---
 

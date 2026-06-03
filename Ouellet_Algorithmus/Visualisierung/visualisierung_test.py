@@ -14,7 +14,7 @@ show_gradient(gray, mask, roi_data)
 show_residuals(gray, result, mask, roi_data)
     Fit-Residuen als radiales Profil + 2D Residuenheatmap
 
-show_roi_steps(gray, coarse_mask, fine_mask, info, roi_data)
+show_roi_steps(img_bgr, roi_data)
     Ouellet Fig. 3 Stil:
     Spalte (a) Gradient + Otsu-Schwellwert
     Spalte (b) Binärmaske nach Otsu
@@ -22,12 +22,9 @@ show_roi_steps(gray, coarse_mask, fine_mask, info, roi_data)
 
 Verwendung
 ----------
-    from ouellet_detector.viz_interactive import (
-        show_gradient, show_residuals, show_roi_steps)
+    from Ouellet_Algorithmus.Visualisierung.visualisierung_test import show_roi_steps
 
-    show_gradient(gray, mask=ring_mask, roi_data=roi_data)
-    show_residuals(gray, result, mask=ring_mask, roi_data=roi_data)
-    show_roi_steps(gray, coarse_mask, fine_mask, info, roi_data)
+    show_roi_steps(img_bgr, roi_data)
 """
 
 import numpy as np
@@ -46,6 +43,7 @@ from Ouellet_Algorithmus.Detector.gradient import compute_gradient_lines
 from Ouellet_Algorithmus.Detector.dual_conic_fit import fit_dual_conic, build_coefficient_vectors
 from Ouellet_Algorithmus.Detector.detector import OuelletEllipseDetector
 from Ouellet_Algorithmus.Detector.gradient import _KX, _KY
+from Ouellet_Algorithmus.ROI.roi_auto import compute_auto_mask, create_ring_mask, bounding_box
 
 # ─── Stil ────────────────────────────────────────────────────────────────────
 
@@ -467,22 +465,44 @@ def show_residuals(gray: np.ndarray,
 # show_roi_steps  (Ouellet Fig. 3 Stil)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def show_roi_steps(gray, coarse_mask, fine_mask, info, roi_data):
-    gray = _to_gray(gray)
-    mag = _gradient_mag(gray)
-    mag_roi = mag.copy()
-    mag_roi[coarse_mask == 0] = 0
+def show_roi_steps(img_bgr: np.ndarray, roi_data: dict) -> None:
+    gray = _to_gray(img_bgr)
 
-    binary = _otsu_binary(mag_roi, info.threshold_abs, coarse_mask)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-    dil1 = cv2.bitwise_and(cv2.dilate(binary, kernel), coarse_mask)
+    cx, cy, a, b, ang = roi_data["ellipse_fit"]
+    coarse_full = create_ring_mask(
+        gray.shape, cx, cy, a, b, ang,
+        roi_data["offset_outer"], roi_data["offset_inner"])
 
-    rho_all, mag_all = _get_radial_values(mag, coarse_mask, roi_data)
-    rho_bins, means, stds = _bin_profile(rho_all, mag_all)
+    x0, y0, w, h = bounding_box(coarse_full)
+    crop        = gray[y0:y0+h, x0:x0+w]
+    coarse_crop = coarse_full[y0:y0+h, x0:x0+w]
 
-    rho_otsu = rho_all[mag_all >= info.threshold_abs]
-    rho_dil1 = _mask_to_rho(dil1, roi_data)
-    rho_dil2 = _mask_to_rho(fine_mask, roi_data)
+    roi_crop = roi_data.copy()
+    roi_crop["ellipse_fit"] = (cx - x0, cy - y0, a, b, ang)
+
+    _, _, steps = compute_auto_mask(crop, coarse_crop, return_steps=True)
+
+    mag       = steps['gradient_magnitude']
+    thresh    = steps['otsu_threshold']
+    mask_otsu = steps['mask_after_otsu']
+    fine_mask = steps['final_mask']
+
+    # Per-Spalte: nur Pixel der jeweiligen Maske für Radialprofile
+    rho_all, mag_all = _get_radial_values(mag, coarse_crop, roi_crop)
+    rho_b,   mag_b   = _get_radial_values(mag, mask_otsu,  roi_crop)
+    rho_c,   mag_c   = _get_radial_values(mag, fine_mask,  roi_crop)
+
+    # Masken von Crop- auf Vollbild-Koordinaten hochskalieren (für Bild-Plots)
+    def _expand(mask_crop):
+        full = np.zeros(gray.shape[:2], dtype=np.uint8)
+        full[y0:y0+h, x0:x0+w] = mask_crop
+        return full
+
+    mask_otsu_full = _expand(mask_otsu)
+    fine_mask_full = _expand(fine_mask)
+
+    _C_YELLOW = np.array([255, 215,  0])
+    _C_GREEN  = np.array([ 50, 180, 80])
 
     fig = plt.figure(figsize=(16, 10), facecolor=_BG)
     fig.suptitle(
@@ -495,32 +515,28 @@ def show_roi_steps(gray, coarse_mask, fine_mask, info, roi_data):
                            top=0.93, bottom=0.09,
                            height_ratios=[1, 1.2])
 
-    steps = [
-        ('(a)  Gradient + Otsu-Schwellwert',
-         coarse_mask, rho_otsu, True, False),
-        ('(b)  Binärmaske nach Otsu',
-         binary, rho_dil1, False, False),
-        ('(c)  Finale Maske (2× Dilatation)',
-         fine_mask, rho_dil2, False, True),
+    plot_steps = [
+        ('(a)  Maske vor Otsu und Dilatation',
+         coarse_full,    rho_all, mag_all, _C_YELLOW),
+        ('(b)  Maske nach Otsu, vor Dilatation',
+         mask_otsu_full, rho_b,   mag_b,   _C_YELLOW),
+        ('(c)  Finale Maske',
+         fine_mask_full, rho_c,   mag_c,   _C_GREEN),
     ]
 
-    for col, (title, step_mask, rho_active, show_otsu, is_final) in enumerate(steps):
-        ax_img = fig.add_subplot(gs[0, col])
+    for col, (title, step_mask, rho_vals, mag_vals, color) in enumerate(plot_steps):
+        ax_img  = fig.add_subplot(gs[0, col])
         ax_prof = fig.add_subplot(gs[1, col])
 
-        _plot_step_image(ax_img, gray, step_mask, coarse_mask, is_final)
+        _plot_step_image(ax_img, gray, step_mask, coarse_full, color)
         ax_img.set_title(title, color=_TC, fontsize=10.5,
                          fontweight='bold', pad=6)
         _style_image_ax(ax_img, xlabel='u [px]',
                         ylabel='v [px]' if col == 0 else '')
 
-        _plot_radial_step(ax_prof, rho_all, mag_all,
-                          rho_bins, means, stds,
-                          rho_active, info.threshold_abs,
-                          show_otsu=show_otsu,
+        _plot_radial_step(ax_prof, rho_vals, mag_vals, thresh,
                           show_xlabel=(col == 1),
-                          show_ylabel=(col == 0),
-                          show_sigma_annot=(col == 0))
+                          show_ylabel=(col == 0))
         if col > 0:
             ax_prof.tick_params(labelleft=False)
 
@@ -575,60 +591,6 @@ def _plot_radial_data(ax, vals, positions, roi_data,
     _style_profile(ax)
 
 
-def _plot_radial_step(ax, rho_all, mag_all, rho_bins, mean_vals, std_vals,
-                      rho_active, thresh, show_otsu=False, show_xlabel=True):
-    ax.scatter(rho_all, mag_all, s=1.2, alpha=0.2, color=_C_SCATTER,
-               linewidths=0, rasterized=True)
-    ax.fill_between(rho_bins, mean_vals - std_vals, mean_vals + std_vals,
-                    alpha=0.2, color=_C_SIGMA)
-    ax.plot(rho_bins, mean_vals, color=_C_MEAN, linewidth=1.8)
-
-    if len(rho_active) > 0:
-        rlo, rhi = rho_active.min(), rho_active.max()
-        ax.axvspan(rlo, rhi, alpha=0.15, color=_C_ACTIVE,
-                   label=f'Aktiv  ρ ∈ [{rlo:.2f}, {rhi:.2f}]')
-        ax.axvline(rlo, color=_C_ACTIVE, linewidth=1.2, linestyle='--')
-        ax.axvline(rhi, color=_C_ACTIVE, linewidth=1.2, linestyle='--')
-
-    if show_otsu:
-        ax.axhline(thresh, color=_C_OTSU, linewidth=1.8,
-                   linestyle='--', label=f'Otsu  T = {thresh:.1f}')
-
-    ax.axvline(1.0, color='#888888', linewidth=1.0, linestyle=':')
-    ax.set_xlim(rho_all.min() - 0.01, rho_all.max() + 0.01)
-    ax.set_ylim(0, mag_all.max() * 1.05)
-    if show_xlabel:
-        ax.set_xlabel('Normierter elliptischer Radius  ρ',
-                      color=_TC, fontsize=9)
-    ax.set_ylabel('||∇I||', color=_TC, fontsize=9)
-    _legend(ax, fontsize=8);
-    _style_profile(ax)
-
-
-def _plot_step_image(ax, gray, step_mask, coarse_mask, highlight_final):
-    rgb = np.stack([gray, gray, gray], axis=2).copy()
-    blue_ov = rgb.copy()
-    blue_ov[coarse_mask > 0] = np.clip(
-        blue_ov[coarse_mask > 0] * 0.6 + np.array([180, 200, 230]) * 0.4,
-        0, 255).astype(np.uint8)
-    cv2.addWeighted(blue_ov, 0.4, rgb, 0.6, 0, rgb)
-    if step_mask is not None and (step_mask > 0).any():
-        col = np.array([50, 180, 80]) if highlight_final else np.array([220, 220, 220])
-        w_ov = rgb.copy()
-        w_ov[step_mask > 0] = np.clip(
-            w_ov[step_mask > 0] * 0.2 + col * 0.8, 0, 255).astype(np.uint8)
-        cv2.addWeighted(w_ov, 0.75, rgb, 0.25, 0, rgb)
-    ax.imshow(rgb, interpolation='nearest')
-    ax.set_xticks([]);
-    ax.set_yticks([])
-    for sp in ax.spines.values():
-        sp.set_edgecolor(_SPINE)
-
-
-def _plot_histogram_fallback(ax, mag, mask):
-    vals = mag[mask > 0] if mask is not None else mag.flatten()
-    ax.hist(vals, bins=64, color='#4a90d9', edgecolor='white',
-            linewidth=0.3, alpha=0.85)
     ax.set_xlabel('||∇I||', color=_TC)
     ax.set_ylabel('Häufigkeit', color=_TC)
     _style_profile(ax)
@@ -676,43 +638,38 @@ def _mask_to_rho(mask, roi_data):
     return np.sqrt((du_r / a) ** 2 + (dv_r / b) ** 2)
 
 
-def _plot_radial_step(ax, rho_all, mag_all, rho_bins, mean_vals, std_vals,
-                      rho_active, thresh,
-                      show_otsu=False, show_xlabel=True,
-                      show_ylabel=True, show_sigma_annot=False):
-    ax.scatter(rho_all, mag_all, s=1.2, alpha=0.20, color=_C_SCATTER,
-               linewidths=0, rasterized=True)
-    ax.fill_between(rho_bins, mean_vals - std_vals, mean_vals + std_vals,
+def _plot_radial_step(ax, rho_vals, mag_vals, thresh,
+                      show_xlabel=True, show_ylabel=True):
+    if len(rho_vals) == 0:
+        return
+    rho_bins, means, stds = _bin_profile(rho_vals, mag_vals)
+
+    ax.scatter(rho_vals, mag_vals, s=1.2, alpha=0.20, color=_C_SCATTER,
+               linewidths=0, rasterized=True, label='||∇I|| pro Pixel')
+    ax.fill_between(rho_bins, np.clip(means - stds, 0, None), means + stds,
                     alpha=0.20, color=_C_SIGMA)
-    ax.plot(rho_bins, mean_vals, color=_C_MEAN, linewidth=1.8,
-            label='Mittelwert  ± 1σ')
+    ax.plot(rho_bins, means, color=_C_MEAN, linewidth=1.8,
+            label='Mittelwert ± 1σ')
 
-    if len(rho_active) > 0:
-        rlo, rhi = rho_active.min(), rho_active.max()
-        ax.axvspan(rlo, rhi, alpha=0.15, color=_C_ACTIVE,
-                   label=f'Aktiv  [{rlo:.2f}, {rhi:.2f}]')
-        ax.axvline(rlo, color=_C_ACTIVE, linewidth=1.2, linestyle='--')
-        ax.axvline(rhi, color=_C_ACTIVE, linewidth=1.2, linestyle='--')
+    rlo, rhi = rho_vals.min(), rho_vals.max()
+    ax.axvspan(rlo, rhi, alpha=0.15, color=_C_ACTIVE, label='Aktiv')
+    ax.axvline(rlo, color=_C_ACTIVE, linewidth=1.2, linestyle='--')
+    ax.axvline(rhi, color=_C_ACTIVE, linewidth=1.2, linestyle='--')
 
-    if show_otsu:
-        ax.axhline(thresh, color=_C_OTSU, linewidth=1.8,
-                   linestyle='--', label=f'Otsu  T = {thresh:.1f}')
+    ax.axhline(thresh, color=_C_OTSU, linewidth=1.8,
+               linestyle='--', label=f'Otsu  T = {thresh:.1f}')
 
-    ax.axvline(1.0, color='#777777', linewidth=1.0, linestyle=':',
-               label='ρ = 1')
-    ax.set_xlim(rho_all.min() - 0.01, rho_all.max() + 0.01)
-    ax.set_ylim(0, mag_all.max() * 1.10)
+    ax.axvline(1.0, color='#777777', linewidth=1.0, linestyle=':', label='ρ = 1')
+    ax.set_xlim(rlo - 0.02, rhi + 0.02)
+    ax.set_ylim(0, mag_vals.max() * 1.10)
 
-    xlabel = 'Normierter elliptischer Radius  ρ' if show_xlabel else ''
+    xlabel = 'Normierter elliptischer Radius' if show_xlabel else ''
     ylabel = '||∇I||' if show_ylabel else ''
     _style_profile(ax, xlabel=xlabel, ylabel=ylabel)
-
-    if show_sigma_annot:
-        _sigma_annotation(ax, rho_bins, mean_vals, std_vals)
     _legend(ax, fontsize=7.5)
 
 
-def _plot_step_image(ax, gray, step_mask, coarse_mask, highlight_final):
+def _plot_step_image(ax, gray, step_mask, coarse_mask, highlight_color):
     rgb = np.stack([gray] * 3, axis=2).copy()
     ov = rgb.copy()
     ov[coarse_mask > 0] = np.clip(
@@ -720,12 +677,14 @@ def _plot_step_image(ax, gray, step_mask, coarse_mask, highlight_final):
         0, 255).astype(np.uint8)
     cv2.addWeighted(ov, 0.35, rgb, 0.65, 0, rgb)
     if step_mask is not None and (step_mask > 0).any():
-        col = np.array([50, 180, 80]) if highlight_final else np.array([210, 210, 210])
         ov2 = rgb.copy()
         ov2[step_mask > 0] = np.clip(
-            ov2[step_mask > 0] * 0.2 + col * 0.8, 0, 255).astype(np.uint8)
+            ov2[step_mask > 0] * 0.2 + highlight_color * 0.8, 0, 255).astype(np.uint8)
         cv2.addWeighted(ov2, 0.75, rgb, 0.25, 0, rgb)
     ax.imshow(rgb, interpolation='nearest', origin='upper')
+    # adjustable='datalim': Achsenbox bleibt beim Zoom fest,
+    # nur Datengrenzen ändern sich → Fenstergröße konstant
+    ax.set_aspect('equal', adjustable='datalim')
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -782,11 +741,6 @@ def _gradient_full(gray):
     Iv = cv2.filter2D(g, cv2.CV_64F, _KY)
     return np.sqrt(Iu ** 2 + Iv ** 2), Iu, Iv
 
-
-def _otsu_binary(mag_masked, thresh_abs, coarse_mask):
-    binary = np.zeros(mag_masked.shape, dtype=np.uint8)
-    binary[(coarse_mask > 0) & (mag_masked >= thresh_abs)] = 255
-    return binary
 
 
 def _compute_residual_image(gray, result, mask):

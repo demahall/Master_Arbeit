@@ -102,7 +102,8 @@ def compute_auto_mask(gray: np.ndarray,
                       coarse_mask: np.ndarray,
                       n_dilations: int = 2,
                       dilation_kernel_size: int = 3,
-                      n_hist_bins: int = 64) -> Tuple[np.ndarray, AutoMaskInfo]:
+                      n_hist_bins: int = 64,
+                      return_steps: bool = False):
     """
     Automatische Edge-Transition-Maske nach Ouellet & Hébert (2007).
 
@@ -197,5 +198,14 @@ def compute_auto_mask(gray: np.ndarray,
         grad_histogram  = hist,
         hist_edges      = edges,
     )
+
+    if return_steps:
+        steps = {
+            'gradient_magnitude': mag,
+            'otsu_threshold':     thresh_abs,
+            'mask_after_otsu':    edge_mask,
+            'final_mask':         fine_mask,
+        }
+        return fine_mask, info, steps
 
     return fine_mask, info
