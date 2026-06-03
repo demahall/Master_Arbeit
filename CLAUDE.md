@@ -23,8 +23,9 @@ This thesis develops faster alternatives that match or exceed Holland's accuracy
 Validate both methods as-is on real bearing images. Do not modify algorithms before confirming they work.
 
 **Open TODOs (priority order):**
-- [ ] **Outer ring detection** – Add ROI selector to both methods; for Yang algorithmus should have two segmentation mask in one image
-- [ ] **pixel_to_mm** – Integrate `UmrechenfaktorPx2mm` from EvalParams into evaluation scripts
+- [x] **Outer ring detection – Ouellet** ✅ – `roi_selector.py` two-step GUI, `_detect_outer_ring()`, nested `roi_cache.json`, `preprocessing.py` + `visualisierung_komplett.py` angepasst
+- [ ] **Outer ring detection – Yang** – Two segmentation masks in one image (inner cage + outer ring channel)
+- [x] **pixel_to_mm** ✅ – RadioButtons "Pixel [px]" / "Millimeter [mm]" in beiden Validierungsskripten; Faktor automatisch aus `mat_data.pixel_to_mm` geladen; RMSE-Skalierung in `validierung_holland_ouellet.py` gefixt
 - [ ] **`by_config=True`** in `test_dataset.py` – Verify or remove; not in actual `split_dataset` signature
 - [ ] **`check_point_path` resume logic** in `run.py` – Clarify: always active or only explicit?
 
@@ -43,6 +44,7 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 **Scope:**
 1. ~~`batch_pipeline.py`: Spalte `filename` als ersten Key einfügen.~~ ✅ Erledigt
 2. ~~`validierung_drei_methoden.py`: Joins/Lookups auf `filename` umgestellt.~~ ✅ Erledigt – Holland-Index wird per `re.search(r'(\d+)', filename)` abgeleitet; korrektheit hängt von Holland-Reihenfolge ab → nach Klärung verifizieren.
+2b. ~~`mittelpunkt_csv.py` (Yang-Output): Spalte `image_id` → `filename` umbenannt~~ ✅ Erledigt – Yang-CSV ist jetzt direkt mit `validierung_drei_methoden.py` joinbar.
 3. `validierung_holland_ouellet.py`: Joins/Lookups von `frame_number` auf `filename` umstellen.
 4. Visualisierung Ordner im Ouellet_Algorithmus Folder prüfen: falls `frame_number` als Index verwendet → auf `filename` umstellen.
 5. Holland-Referenzdaten: Klären ob `xCenter[i]` zu Bild Nr. `i` oder zu `filename` mit Nummer `i+1` gehört → **blockiert alles weitere**.
@@ -50,6 +52,78 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 7. `dataset.py`: Joins/Lookup bei mat-, csv-, tif-Dateien auf gleichem Frame prüfen.
 
 **Constraint:** Die Änderung darf keine bestehende CSV-Struktur brechen – `frame_number` Spalte bleibt erhalten, nur der Join-Key ändert sich.
+
+---
+
+### Außenring-Detektion Ouellet_Algorithmus ✅ Erledigt
+
+**Ziel:** Außenring einmalig auf erstem Frame detektieren, Ergebnis in `roi_cache.json` persistieren und in allen Frames der Visualisierung überlagern.
+
+**Was geändert wurde:**
+
+`ROI/roi_selector.py` – `ROIManager`:
+- `_run_selector()`: Zwei-Schritt-GUI – erst Außenring-ROI (Schritt 1/2), dann Käfig-ROI (Schritt 2/2)
+- `_detect_outer_ring(image, outer_roi)`: Führt Ouellet-Fit einmalig auf Außenring durch (crop → `compute_auto_mask` → `OuelletEllipseDetector`), gibt `{x, y, a, b, angle_deg}` in Originalkoordinaten zurück
+- `save(cache)` / `load()`: Neues verschachteltes Format mit drei Schlüsseln (s.u.)
+- `ensure()`: Prüft ob alle drei Keys vorhanden; alte Flat-Format-Caches werden verworfen → neuer GUI-Durchlauf
+- `_print_loaded(cache)`: Zeigt beide ROI-Sektionen + Außenring-Ergebnis
+
+`preprocessing.py`:
+- `load_roi_cache()`: Liest verschachteltes Format, stellt Typen in beiden Sub-Dicts wieder her
+- `run_preprocessing()`: Extrahiert `bearing_cage_roi` für Coarse-Mask; speichert nur Käfig-Teil in `meta.json` → `batch_pipeline.py` unverändert
+
+`Visualisierung/visualisierung_komplett.py`:
+- `load_outer_ring(out_dir)`: Lädt `outer_ring_result` per `glob("*_roi_cache.json")` (wegen `Output_`-Prefix in `out_dir.name` vs. Dateiname ohne Prefix)
+- `render_frame(..., outer_ring=None)`: Zeichnet Außenring-Ellipse (grün, `C_OUTER`) vor Käfig-Ellipse (orange, `C_CAGE`); transformiert `outer_ring_result`-Koordinaten in Crop-System (`x - x0`, `y - y0`); zeigt `[AR]`-Zeile im Info-Overlay
+
+**Neues `roi_cache.json`-Format:**
+```json
+{
+  "outer_ring_roi":    { "ellipse_fit": [...], "offset_outer": 20, "offset_inner": 20, "points": [...] },
+  "bearing_cage_roi":  { "ellipse_fit": [...], "offset_outer": 20, "offset_inner": 20, "points": [...] },
+  "outer_ring_result": { "x": ..., "y": ..., "a": ..., "b": ..., "angle_deg": ... }
+}
+```
+
+**Constraint:** `<name>_ergebnisse.csv` bleibt unverändert (nur Käfigdaten). Außenring-Parameter werden zur Laufzeit aus `roi_cache.json` geladen.
+
+---
+
+### pixel_to_mm – Validierungsskripte ✅ Erledigt
+
+**Ziel:** Abweichungen physikalisch in mm statt nur in Pixeln bewerten.
+
+**Was geändert wurde:**
+
+`Validierung/validierung_holland_ouellet.py` + `Validierung/validierung_drei_methoden.py`:
+- GUI: Text-Entry "Pixel/mm" ersetzt durch zwei RadioButtons **"Pixel [px]"** / **"Millimeter [mm]"** (Standard: px)
+- Konversionsfaktor wird automatisch aus `mat_data.pixel_to_mm` (`UmrechenfaktorPx2mm` aus `.mat`) geladen – kein manuelles Eintippen
+- Alle statistischen Größen (Mittelwert, Median, σ, RMSE) und Plots skalieren entsprechend
+- **Bug fix** in `validierung_holland_ouellet.py`: RMSE-Werte wurden zuvor nicht skaliert, obwohl `unit="mm"` übergeben wurde → jetzt `rmse_px * scale` vor dem Plot
+
+**Design Decision:** Einheit-Wahl per RadioButton, Faktor direkt aus der `.mat`-Datei → keine manuelle Eingabe nötig, keine Inkonsistenz möglich.
+
+---
+
+### Ouellet test.py – Reparatur + Außenring-Erweiterung ✅ Erledigt
+
+**Ziel:** `test.py` war nach der roi_cache.json-Erweiterung broken; gleichzeitig Außenring-Analyse ergänzen.
+
+**Was geändert wurde:**
+
+`Ouellet_Algorithmus/test.py`:
+- **Bug fix**: ROI-Cache wurde per `roi_data['ellipse_fit']` auf Top-Level gelesen → `KeyError` mit neuem verschachtelten Format. Jetzt: `cache["bearing_cage_roi"]` / `cache["outer_ring_roi"]` mit `_restore_roi()`.
+- **Input geändert**: NPZ → **TIF-Bild** (vollständiges Originalbild). `bounding_box()` macht den Crop on-the-fly – exakt wie `_detect_outer_ring()` in `roi_selector.py`.
+- **Neue Hilfsfunktion `analyse_region(gray, roi_data, label)`**: Kapselt Coarse mask → Fine mask → Detektion → `show_roi_steps`; wiederverwendbar für beide ROIs.
+- **Außenring-Analyse**: Gleiche Pipeline mit `outer_ring_roi` – separater Crop, Ergebnis in Originalkoordinaten.
+
+`Ouellet_Algorithmus/Visualisierung/visualisierung_test.py`:
+- `matplotlib.use('macosx')` → `matplotlib.use('TkAgg')` (Windows-kompatibel)
+
+**Workflow:**
+1. TIF-Bild wählen (beliebiger Frame der Aufnahme)
+2. `*_roi_cache.json` wählen
+3. Käfig-Analyse (3-Step-Plot), dann Außenring-Analyse (3-Step-Plot)
 
 ---
 
@@ -91,7 +165,7 @@ almahalli_thesis/
 │   ├── centroid.py                 # Phase 5: Mask → circle contour → least-squares centroid
 │   ├── run.py                      # Entry point (Windows-compatible, __main__ guard)
 │   ├── visualisierung.py           # Checkpoint → prediction vs GT
-│   ├── mittelpunkt_csv.py          # General inference: any recording → CSV (image_id, x, y)
+│   ├── mittelpunkt_csv.py          # General inference: any recording → CSV (filename, x, y)
 │   ├── test_dataset.py             # Unit tests: dataset pipeline
 │   ├── test_model.py               # Unit tests: SAM-UNet shapes + gradients
 │   └── checkpoints/                # best_model.pt, checkpoint_epoch_N.pt
@@ -189,14 +263,21 @@ metrics dict  +  yang_centroids_test.csv
 
 ```
 TIF images  →  ROI/roi_selector.py  →  *_roi_cache.json
-TIF images + roi_cache.json  →  preprocessing.py
+                                         ├── outer_ring_roi   (GUI Schritt 1)
+                                         ├── bearing_cage_roi (GUI Schritt 2)
+                                         └── outer_ring_result (Ouellet-Fit frame 1)
+
+TIF images + roi_cache.json[bearing_cage_roi]  →  preprocessing.py
     ↓ writes
 Output_<name>/preprocessed/*.npz  +  meta.json  +  coarse_mask.npy
 
 *.npz  →  batch_pipeline.py  (uses Detector + ROI/roi_auto)
     ↓ writes
-<name>_ergebnisse.csv  (x_center, y_center, a, b, angle_deg, ...)
-    ↓  Validierung/validierung_holland_ouellet.py
+<name>_ergebnisse.csv  (Käfig: x_center, y_center, a, b, angle_deg, ...)
+
+roi_cache.json[outer_ring_result] + *.npz + *_ergebnisse.csv
+    →  Visualisierung/visualisierung_komplett.py
+    →  Validierung/validierung_holland_ouellet.py
 2-method comparison plots (.svg)
 ```
 
@@ -256,6 +337,8 @@ python Validierung/validierung_drei_methoden.py
 # Full interactive pipeline (ROI → Preprocessing → Batch fit)
 python Ouellet_Algorithmus/run.py
 
+# Single-image test: Käfig + Außenring (TIF + roi_cache.json per Dialog)
+python Ouellet_Algorithmus/test.py
 
 # 2-method validation
 python Validierung/validierung_holland_ouellet.py
@@ -303,6 +386,16 @@ python Validierung/validierung_holland_ouellet.py
 15. **Coordinate origin: detector works in crop-coordinates.** `batch_pipeline.py` adds bbox offset back to original-image coordinates before CSV output.
 
 16. **Dual conic formulation** (gradient lines, not edge points), following Ouellet & Hébert (2007).
+
+17. **`roi_cache.json` ist das einzige Persistenz-Medium für Außenring-Parameter.** Drei Keys: `outer_ring_roi` (GUI-Input Außenring), `bearing_cage_roi` (GUI-Input Käfig), `outer_ring_result` (Detektor-Output, Originalkoordinaten). `meta.json` in `preprocessed/` enthält nur den Käfig-Teil (als `roi_data`), damit `batch_pipeline.py` unverändert bleibt. Außenring wird nie in die CSV geschrieben.
+
+18. **Visualisierung lädt Außenring per glob `*_roi_cache.json`**, nicht per `{out_dir.name}_roi_cache.json`. Grund: `get_output_dir('ouellet', ...)` erzeugt `Output_{name}/` als Ordnername, aber `ROIManager.cache_path` nutzt `{folder.name}_roi_cache.json` (ohne `Output_`-Prefix) → Namen stimmen nicht überein.
+
+### Validierung
+
+19. **Einheitenwahl: RadioButtons, kein Text-Input.** Beide Validierungsskripte bieten "Pixel [px]" / "Millimeter [mm]". Faktor kommt aus `mat_data.pixel_to_mm` (`UmrechenfaktorPx2mm` direkt aus der `.mat`). Kein manuelles Eintippen.
+
+20. **Yang-CSV primärer Join-Key = `filename`.** `mittelpunkt_csv.py` schreibt `filename` (z.B. `frame_0001.tif`) als erste Spalte. `frame_nr` bleibt als Sekundärspalte. `validierung_drei_methoden.py` joined per `filename`.
 
 ---
 

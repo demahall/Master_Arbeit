@@ -442,12 +442,16 @@ class ValidationGUI:
         tk.Button(self.root, text="Durchsuchen...",
                   command=self._select_plot_dir, width=13).grid(row=6, column=2, **pad)
 
-        # Kalibrierung
-        tk.Label(self.root, text="Pixel/mm (leer = nur Pixel):",
+        # Einheit
+        tk.Label(self.root, text="Einheit:",
                  font=("Helvetica", 11)).grid(row=7, column=0, sticky="w", **pad)
-        self.px_mm_var = tk.StringVar(value="")
-        tk.Entry(self.root, textvariable=self.px_mm_var, width=12).grid(
-            row=7, column=1, sticky="w", padx=(0, 6), pady=6)
+        self.unit_var = tk.StringVar(value="px")
+        unit_frame = tk.Frame(self.root)
+        unit_frame.grid(row=7, column=1, sticky="w", padx=(0, 6), pady=6)
+        tk.Radiobutton(unit_frame, text="Pixel [px]",
+                       variable=self.unit_var, value="px").pack(side="left")
+        tk.Radiobutton(unit_frame, text="Millimeter [mm]",
+                       variable=self.unit_var, value="mm").pack(side="left", padx=(12, 0))
 
         # Frame-Nr. Offset
         tk.Label(self.root, text="Frame-Nr. startet bei:",
@@ -593,13 +597,7 @@ class ValidationGUI:
             messagebox.showerror("Fehler", "Bitte Ausgabeordner angeben.")
             return
 
-        px_per_mm = None
-        if self.px_mm_var.get().strip():
-            try:
-                px_per_mm = float(self.px_mm_var.get().strip().replace(",", "."))
-            except ValueError:
-                messagebox.showerror("Fehler", "Pixel/mm muss eine Zahl sein.")
-                return
+        use_mm = self.unit_var.get() == "mm"
 
         frame_nr_offset = self.frame_offset_var.get()
 
@@ -611,12 +609,12 @@ class ValidationGUI:
             list(self.mat_paths),
             list(self.csv_paths),
             list(self.yang_paths) if self.yang_paths else None,
-            plot_dir, px_per_mm, frame_nr_offset,
+            plot_dir, use_mm, frame_nr_offset,
         )
 
     # ------------------------------------------------------------------
     def _run_analysis(self, mat_paths, csv_paths, yang_paths,
-                      plot_dir, px_per_mm, frame_nr_offset):
+                      plot_dir, use_mm, frame_nr_offset):
         os.makedirs(plot_dir, exist_ok=True)
         n_pairs  = len(mat_paths)
         has_yang = yang_paths is not None
@@ -671,12 +669,8 @@ class ValidationGUI:
                 dist_yang    = euclidean_distance(hu, hv, yu, yv)
 
                 # Einheit
-                if px_per_mm is not None:
-                    unit  = "mm"
-                    scale = 1.0 / px_per_mm
-                else:
-                    unit  = "px"
-                    scale = 1.0
+                scale = mat_data.pixel_to_mm if use_mm else 1.0
+                unit  = "mm" if use_mm else "px"
 
                 dist_o_plot = dist_ouellet * scale
                 dist_y_plot = dist_yang    * scale

@@ -417,11 +417,7 @@ class ROIManager:
             print("ROI-Selektor abgebrochen. Programm wird beendet.")
             sys.exit(0)
 
-        print("\nErkenne Außenring auf erstem Bild ...")
         outer_result = self._detect_outer_ring(img, outer_roi)
-        print(f"  Außenring: x={outer_result['x']:.1f}  y={outer_result['y']:.1f}  "
-              f"a={outer_result['a']:.1f}  b={outer_result['b']:.1f}  "
-              f"θ={outer_result['angle_deg']:.1f}°")
 
         self.save({
             'outer_ring_roi':    outer_roi,

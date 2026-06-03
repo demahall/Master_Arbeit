@@ -16,7 +16,7 @@ Verwendung (aus Projektstamm):
     python Yang_Algorithmus/mittelpunkt_csv.py --checkpoint <pfad>
 
 CSV-Spalten:
-    image_id          Dateiname (z.B. 'frame_0001.tif')
+    filename          Dateiname (z.B. 'frame_0001.tif')  ← primärer Join-Key
     frame_nr          Framenummer als Integer (aus Dateiname)
     x_center          Mittelpunkt x [Original-px, 0–1024]
     y_center          Mittelpunkt y [Original-px, 0–1024]
@@ -176,7 +176,7 @@ def run_inference(
 
     with open(output_csv, 'w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
-        writer.writerow(['image_id', 'frame_nr', 'x_center', 'y_center', 'inferenz_zeit_ms'])
+        writer.writerow(['filename', 'frame_nr', 'x_center', 'y_center', 'inferenz_zeit_ms'])
 
         for batch in tqdm(loader, desc='SAM-UNet Inferenz', unit='batch'):
             images    = batch['image'].to(device)   # [B, 3, H, W]

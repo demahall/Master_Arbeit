@@ -33,7 +33,7 @@ Verwendung
 import numpy as np
 import cv2
 import matplotlib
-matplotlib.use('macosx')
+matplotlib.use('TkAgg')
 import matplotlib.pyplot as plt
 import matplotlib.gridspec as gridspec
 import matplotlib.patches as mpatches

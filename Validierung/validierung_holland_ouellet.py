@@ -430,12 +430,16 @@ class ValidationGUI:
         tk.Button(self.root, text="Durchsuchen…",
                   command=self._select_plot_dir, width=13).grid(row=5, column=2, **pad)
 
-        # -- Kalibrierung --
-        tk.Label(self.root, text="Pixel/mm (leer = nur Pixel):",
+        # -- Einheit --
+        tk.Label(self.root, text="Einheit:",
                  font=("Helvetica", 11)).grid(row=6, column=0, sticky="w", **pad)
-        self.px_mm_var = tk.StringVar(value="")
-        tk.Entry(self.root, textvariable=self.px_mm_var, width=12).grid(
-            row=6, column=1, sticky="w", padx=(0, 6), pady=6)
+        self.unit_var = tk.StringVar(value="px")
+        unit_frame = tk.Frame(self.root)
+        unit_frame.grid(row=6, column=1, sticky="w", padx=(0, 6), pady=6)
+        tk.Radiobutton(unit_frame, text="Pixel [px]",
+                       variable=self.unit_var, value="px").pack(side="left")
+        tk.Radiobutton(unit_frame, text="Millimeter [mm]",
+                       variable=self.unit_var, value="mm").pack(side="left", padx=(12, 0))
 
         # -- Anzahl Frames fuer RMSE --
         tk.Label(self.root, text="Anzahl Frames für RMSE-Auswertung:",
@@ -555,15 +559,7 @@ class ValidationGUI:
             messagebox.showerror("Fehler", "Bitte Ausgabeordner angeben.")
             return
 
-        px_per_mm = None
-        px_mm_str = self.px_mm_var.get().strip()
-        if px_mm_str:
-            try:
-                px_per_mm = float(px_mm_str.replace(",", "."))
-            except ValueError:
-                messagebox.showerror("Fehler", "Pixel/mm muss eine Zahl sein.")
-                return
-
+        use_mm = self.unit_var.get() == "mm"
 
         n_frames_samples_str = self.n_frames_samples_var.get().strip()
 
@@ -579,11 +575,11 @@ class ValidationGUI:
         self._set_status("Analyse läuft…")
 
         self._run_analysis(
-            list(self.mat_paths), list(self.csv_paths), plot_dir, px_per_mm,n_frames_samples
+            list(self.mat_paths), list(self.csv_paths), plot_dir, use_mm, n_frames_samples
         )
 
     # ------------------------------------------------------------------
-    def _run_analysis(self, mat_paths, csv_paths, plot_dir, px_per_mm, n_frames_samples):
+    def _run_analysis(self, mat_paths, csv_paths, plot_dir, use_mm, n_frames_samples):
         os.makedirs(plot_dir, exist_ok=True)
         n_pairs = len(mat_paths)
         saved = []
@@ -606,10 +602,9 @@ class ValidationGUI:
                 iv = csv_df["y_center"].values[:n_frames]
                 dist_px = euclidean_distance(hu, hv, iu, iv)
 
-                if px_per_mm is not None:
-                    dist_plot, unit = dist_px / px_per_mm, "mm"
-                else:
-                    dist_plot, unit = dist_px, "px"
+                scale = mat_data.pixel_to_mm if use_mm else 1.0
+                unit  = "mm" if use_mm else "px"
+                dist_plot = dist_px * scale
 
                 self._set_status(f"[{i+1}/{n_pairs}] Plot 1/2: Mittelpunkt-Abstand…")
                 p1 = plot_center_distance(frames, dist_plot, base, plot_dir, unit)
@@ -618,11 +613,13 @@ class ValidationGUI:
 
                 if mat_data.outer_cage_edge is not None:
                     self._set_status(f"[{i+1}/{n_pairs}] RMSE berechnen ({n_frames_samples} Frames)…")
-                    samples_frames, samples_frames_holland, samples_frames_methode = compute_rmse(
+                    samples_frames, rmse_h_px, rmse_i_px = compute_rmse(
                         frames, mat_data, csv_df, n_frames_samples)
+                    rmse_h_plot = rmse_h_px * scale
+                    rmse_i_plot = rmse_i_px * scale
 
                     self._set_status(f"[{i+1}/{n_pairs}] Plot 2a: RMSE-Verlauf…")
-                    p2a = plot_rmse(samples_frames, samples_frames_holland, samples_frames_methode,
+                    p2a = plot_rmse(samples_frames, rmse_h_plot, rmse_i_plot,
                                     base, plot_dir, n_frames_samples, unit)
                     saved.append(p2a)
 
