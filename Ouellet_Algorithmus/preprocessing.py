@@ -34,11 +34,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
 def load_roi_cache(roi_cache_path: str) -> dict:
-    """Lädt roi_cache.json vom ROI-Selektor."""
+    """Lädt roi_cache.json vom ROI-Selektor (nested: outer_ring_roi + bearing_cage_roi)."""
     with open(roi_cache_path, 'r') as f:
         data = json.load(f)
-    data['ellipse_fit'] = tuple(data['ellipse_fit'])
-    data['points']      = [tuple(p) for p in data['points']]
+
+    def _restore(roi: dict) -> dict:
+        roi['ellipse_fit'] = tuple(roi['ellipse_fit'])
+        roi['points']      = [tuple(p) for p in roi['points']]
+        return roi
+
+    data['outer_ring_roi']   = _restore(data['outer_ring_roi'])
+    data['bearing_cage_roi'] = _restore(data['bearing_cage_roi'])
     return data
 
 
@@ -138,7 +144,8 @@ def run_preprocessing(input_dir:  str,
     output_path.mkdir(parents=True, exist_ok=True)
 
     # ── ROI-Daten laden ──────────────────────────────────────────────────────
-    roi_data = load_roi_cache(roi_cache)
+    roi_cache_data = load_roi_cache(roi_cache)
+    cage_roi = roi_cache_data['bearing_cage_roi']
 
     # ── Bilddateien finden ───────────────────────────────────────────────────
     tif_files = sorted(input_path.glob(pattern))
@@ -149,14 +156,13 @@ def run_preprocessing(input_dir:  str,
         raise FileNotFoundError(f"Keine TIF-Dateien in {input_dir}")
     print(f"\n{len(tif_files)} Bilder gefunden in {input_dir}")
 
-    # ── Grobe Maske aus erstem Bild berechnen (einmalig) ─────────────────────
+    # ── Grobe Käfigmaske aus erstem Bild berechnen (einmalig) ────────────────
     first_img = cv2.imread(str(tif_files[0]), cv2.IMREAD_GRAYSCALE)
     if first_img is None:
         raise IOError(f"Erstes Bild konnte nicht geladen werden: {tif_files[0]}")
 
-    coarse_mask = compute_coarse_mask(first_img.shape, roi_data)
+    coarse_mask = compute_coarse_mask(first_img.shape, cage_roi)
     np.save(str(output_path / 'coarse_mask.npy'), coarse_mask)
-
 
     # Bounding Box der Maske (für spätere Rücktransformation)
     from Ouellet_Algorithmus.ROI.roi_auto import bounding_box
@@ -166,7 +172,7 @@ def run_preprocessing(input_dir:  str,
     meta = {
         'image_shape':   list(first_img.shape),
         'roi_data':      {k: (list(v) if isinstance(v, (tuple, list)) else v)
-                          for k, v in roi_data.items()
+                          for k, v in cage_roi.items()
                           if k != 'points'},
         'coarse_bbox':   list(bbox),
         'n_images':      len(tif_files),

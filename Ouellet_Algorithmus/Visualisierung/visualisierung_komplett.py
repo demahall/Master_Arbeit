@@ -26,10 +26,12 @@ Aufruf:
 
 import sys
 import os
+import json
 import argparse
 import tkinter as tk
 from tkinter import filedialog
 from pathlib import Path
+from typing import Optional
 
 import cv2
 import numpy as np
@@ -46,11 +48,13 @@ MAX_WAIT_MS      = 2000   # 0.5 fps (Einzelbild-Analyse)
 STEP_MS          = 10     # Schrittweite pro +/- Tastendruck
 
 # Farben (BGR)
-C_ELLIPSE  = ( 50, 150, 255)   # Orange
-C_CENTER   = ( 50,  75, 226)   # Rot
-C_TEXT_BG  = ( 20,  20,  20)
-C_TEXT_FG  = (220, 220, 220)
-C_PAUSE    = ( 30, 210, 210)   # Cyan bei Pause
+C_CAGE      = ( 50, 150, 255)  # Orange  – Käfig-Ellipse
+C_ELLIPSE   = C_CAGE           # Alias für Abwärtskompatibilität
+C_CENTER    = ( 50,  75, 226)  # Rot     – Käfig-Mittelpunkt
+C_OUTER     = ( 50, 210,  50)  # Grün   – Außenring
+C_TEXT_BG   = ( 20,  20,  20)
+C_TEXT_FG   = (220, 220, 220)
+C_PAUSE     = ( 30, 210, 210)  # Cyan bei Pause
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -73,16 +77,40 @@ def find_output_folder() -> Path:
     return Path(folder)
 
 
-def load_data(out_dir: Path) -> tuple[list, pd.DataFrame]:
+def load_outer_ring(out_dir: Path) -> Optional[dict]:
+    """
+    Liest outer_ring_result aus *_roi_cache.json im Output-Ordner.
+
+    Der Dateiname folgt dem Muster <aufnahme>_roi_cache.json (ohne "Output_"-Prefix),
+    daher glob statt direktem Pfad.
+    Returns None wenn kein Cache gefunden oder outer_ring_result fehlt.
+    """
+    cache_files = list(out_dir.glob("*_roi_cache.json"))
+    if not cache_files:
+        print(f"  [WARN] Keine *_roi_cache.json gefunden in {out_dir.name}/")
+        return None
+    cache_path = cache_files[0]
+    with open(cache_path) as f:
+        data = json.load(f)
+    result = data.get('outer_ring_result')
+    if result is None:
+        print(f"  [WARN] outer_ring_result fehlt in {cache_path.name}")
+        return None
+    print(f"  Außenring [{cache_path.name}]: "
+          f"x={result['x']:.1f}  y={result['y']:.1f}  "
+          f"a={result['a']:.1f}  b={result['b']:.1f}  θ={result['angle_deg']:.1f}°")
+    return result
+
+
+def load_data(out_dir: Path) -> tuple[list, pd.DataFrame, Optional[np.ndarray]]:
     """
     Lädt NPZ-Dateien und CSV aus dem Output-Ordner.
 
     Returns
     -------
-    npz_paths : sortierte Liste der .npz-Dateipfade
-    df        : DataFrame mit Ellipsenparametern
-
-
+    npz_paths   : sortierte Liste der .npz-Dateipfade
+    df          : DataFrame mit Käfig-Ellipsenparametern
+    coarse_mask : grobe Ringmaske oder None
     """
 
     pre_dir = out_dir / "preprocessed"
@@ -97,7 +125,6 @@ def load_data(out_dir: Path) -> tuple[list, pd.DataFrame]:
     csv_path = csv_files[0]
 
     df = pd.read_csv(csv_path)
-
     df.reset_index(drop=True, inplace=True)
 
     # NPZ-Pfade (sortiert nach frame_nr)
@@ -113,12 +140,9 @@ def load_data(out_dir: Path) -> tuple[list, pd.DataFrame]:
     print(f"  CSV:    {csv_path.name}  ({len(df)} Einträge)")
     print(f"  NPZ:    {sum(p is not None for p in npz_paths)} Dateien gefunden")
 
-    # Coarse-Mask für Bbox-Offset
+    # Coarse-Mask (für spätere Nutzung)
     coarse_path = pre_dir / "coarse_mask.npy"
-    if coarse_path.exists():
-        coarse_mask = np.load(str(coarse_path))
-    else:
-        coarse_mask = None
+    coarse_mask = np.load(str(coarse_path)) if coarse_path.exists() else None
 
     return npz_paths, df, coarse_mask
 
@@ -133,15 +157,21 @@ def render_frame(npz_path: Path,
                  n_frames: int,
                  wait_ms: int,
                  paused: bool,
+                 outer_ring: Optional[dict] = None,
                  show_full: bool = False) -> np.ndarray:
     """
-    Lädt ein NPZ-Bild und zeichnet Ellipse + Info-Overlay.
+    Lädt ein NPZ-Bild und zeichnet Außenring + Käfig-Ellipse + Info-Overlay.
+
+    Parameters
+    ----------
+    outer_ring : dict mit Schlüsseln x, y, a, b, angle_deg (Originalkoordinaten)
+                 aus roi_cache.json. Wird auf allen Frames identisch gezeichnet.
     """
     # ── Bild laden ────────────────────────────────────────────────────────────
     if npz_path is None or not npz_path.exists():
         vis = np.zeros((400, 600, 3), dtype=np.uint8)
         cv2.putText(vis, "Datei fehlt", (20, 200),
-                    cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0,0,200), 2)
+                    cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 200), 2)
         return vis
 
     data = np.load(str(npz_path))
@@ -151,25 +181,34 @@ def render_frame(npz_path: Path,
 
     vis = cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
 
-    # ── Ellipse zeichnen (Koordinaten in Crop-System) ─────────────────────────
+    # ── Außenring zeichnen (fest, alle Frames gleich) ─────────────────────────
+    if outer_ring is not None:
+        or_cx  = int(round(outer_ring['x'] - x0))
+        or_cy  = int(round(outer_ring['y'] - y0))
+        or_a   = int(round(outer_ring['a']))
+        or_b   = int(round(outer_ring['b']))
+        or_ang = float(outer_ring['angle_deg'])
+        if or_a > 0 and or_b > 0:
+            cv2.ellipse(vis, (or_cx, or_cy), (or_a, or_b),
+                        or_ang, 0, 360, C_OUTER, 2, cv2.LINE_AA)
+
+    # ── Käfig-Ellipse zeichnen (Koordinaten in Crop-System) ──────────────────
     if row['status'] == 'ok':
         # CSV hat Originalkoordinaten → in Crop-Koordinaten umrechnen
-        cx = float(row['x_center']) - x0
-        cy = float(row['y_center']) - y0
-        a  = float(row['a'])
-        b  = float(row['b'])
+        cx  = float(row['x_center']) - x0
+        cy  = float(row['y_center']) - y0
+        a   = float(row['a'])
+        b   = float(row['b'])
         ang = float(row['angle_deg'])
 
-        ####
         cx_i, cy_i = int(round(cx)), int(round(cy))
         a_i,  b_i  = int(round(a)),  int(round(b))
 
-        # Ellipse
         if a_i > 0 and b_i > 0:
             cv2.ellipse(vis, (cx_i, cy_i), (a_i, b_i),
-                        ang, 0, 360, C_ELLIPSE, 2, cv2.LINE_AA)
+                        ang, 0, 360, C_CAGE, 2, cv2.LINE_AA)
 
-        # Mittelpunkt-Fadenkreuz
+        # Käfig-Mittelpunkt-Fadenkreuz
         cv2.line(vis, (cx_i-12, cy_i), (cx_i+12, cy_i),
                  C_CENTER, 2, cv2.LINE_AA)
         cv2.line(vis, (cx_i, cy_i-12), (cx_i, cy_i+12),
@@ -181,21 +220,23 @@ def render_frame(npz_path: Path,
                       (0, 0, 200), 3)
 
     # ── Info-Overlay oben links ───────────────────────────────────────────────
-    fps_disp = 1000.0 / wait_ms if wait_ms > 0 else 0
+    fps_disp   = 1000.0 / wait_ms if wait_ms > 0 else 0
     status_col = C_PAUSE if paused else (80, 230, 80)
 
     lines = [
         f"{'PAUSE' if paused else 'PLAY '}  {fps_disp:.0f} fps ({wait_ms}ms)",
-        f"Frame {frame_idx+1:>5} / {n_frames}   "
-        f"({row['filename']})",
+        f"Frame {frame_idx+1:>5} / {n_frames}   ({row['filename']})",
     ]
+    if outer_ring is not None:
+        lines.append(
+            f"[AR]  x={outer_ring['x']:.1f}  y={outer_ring['y']:.1f}  "
+            f"a={outer_ring['a']:.1f}  b={outer_ring['b']:.1f}  "
+            f"θ={outer_ring['angle_deg']:.1f}°"
+        )
     if row['status'] == 'ok':
         lines += [
-            f"x_M = {row['x_center']:.2f} px    "
-            f"y_M = {row['y_center']:.2f} px",
-            f"a   = {row['a']:.2f} px    "
-            f"b   = {row['b']:.2f} px    "
-            f"θ   = {row['angle_deg']:.2f}°",
+            f"[Käfig]  x={row['x_center']:.2f}  y={row['y_center']:.2f} px",
+            f"         a={row['a']:.2f}  b={row['b']:.2f}  θ={row['angle_deg']:.2f}°",
         ]
     else:
         lines.append(f"FEHLER: {row['error_msg']}")
@@ -237,6 +278,7 @@ def run_player(out_dir: Path, wait_ms: int = DEFAULT_WAIT_MS) -> None:
 
     print(f"\nLade Daten aus {out_dir.name}...")
     npz_paths, df, coarse_mask = load_data(out_dir)
+    outer_ring = load_outer_ring(out_dir)
     n = len(df)
 
     if n == 0:
@@ -266,7 +308,8 @@ def run_player(out_dir: Path, wait_ms: int = DEFAULT_WAIT_MS) -> None:
         # Frame rendern
         frame = render_frame(
             npz_paths[idx], df.iloc[idx],
-            idx, n, wait_ms, paused
+            idx, n, wait_ms, paused,
+            outer_ring=outer_ring,
         )
         cv2.imshow(win, frame)
 

@@ -316,11 +316,19 @@ class ROIManager:
         return self.out_base / f"{self.folder.name}_roi_cache.json"
 
     # ------------------------------------------------------------ Speichern
-    def save(self, roi_data: dict) -> None:
-        """Serialisiert roi_data als JSON in den Cache."""
-        data = roi_data.copy()
-        data["ellipse_fit"] = list(data["ellipse_fit"])
-        data["points"]      = [list(p) for p in data["points"]]
+    def save(self, cache: dict) -> None:
+        """Serialisiert cache (mit outer_ring_roi, bearing_cage_roi, outer_ring_result) als JSON."""
+        def _serialize_roi(roi: dict) -> dict:
+            d = roi.copy()
+            d["ellipse_fit"] = list(d["ellipse_fit"])
+            d["points"]      = [list(p) for p in d["points"]]
+            return d
+
+        data = {
+            "outer_ring_roi":    _serialize_roi(cache["outer_ring_roi"]),
+            "bearing_cage_roi":  _serialize_roi(cache["bearing_cage_roi"]),
+            "outer_ring_result": cache["outer_ring_result"],
+        }
         with open(self.cache_path, "w") as f:
             json.dump(data, f, indent=2)
         print(f"ROI gespeichert: {self.cache_path}")
@@ -330,8 +338,14 @@ class ROIManager:
         """Liest den Cache und stellt Typen wieder her."""
         with open(self.cache_path) as f:
             data = json.load(f)
-        data["ellipse_fit"] = tuple(data["ellipse_fit"])
-        data["points"]      = [tuple(p) for p in data["points"]]
+
+        def _restore_roi(roi: dict) -> dict:
+            roi["ellipse_fit"] = tuple(roi["ellipse_fit"])
+            roi["points"]      = [tuple(p) for p in roi["points"]]
+            return roi
+
+        data["outer_ring_roi"]   = _restore_roi(data["outer_ring_roi"])
+        data["bearing_cage_roi"] = _restore_roi(data["bearing_cage_roi"])
         return data
 
     # ------------------------------------------------------------ Hauptflow
@@ -350,44 +364,100 @@ class ROIManager:
             ROIManager kein tkinter importieren muss).
         """
         if self.cache_path.exists():
-            use_existing = ask_yes_no(
-                title="ROI-Konfiguration gefunden",
-                message=(
-                    f"Für den Ordner '{self.folder.name}' existiert bereits eine "
-                    f"ROI-Konfiguration:\n\n"
-                    f"{self.cache_path.name}\n\n"
-                    f"Möchtest du diese verwenden?\n\n"
-                    f"JA   → Vorhandene ROI laden\n"
-                    f"NEIN → ROI neu definieren (erstes Bild öffnen)"
+            try:
+                cached = self.load()
+                has_all = all(k in cached for k in
+                              ('outer_ring_roi', 'bearing_cage_roi', 'outer_ring_result'))
+            except Exception:
+                has_all = False
+
+            if has_all:
+                use_existing = ask_yes_no(
+                    title="ROI-Konfiguration gefunden",
+                    message=(
+                        f"Für den Ordner '{self.folder.name}' existiert bereits eine "
+                        f"ROI-Konfiguration:\n\n"
+                        f"{self.cache_path.name}\n\n"
+                        f"Möchtest du diese verwenden?\n\n"
+                        f"JA   → Vorhandene ROI laden\n"
+                        f"NEIN → ROI neu definieren (erstes Bild öffnen)"
+                    )
                 )
-            )
-            if use_existing:
-                self._print_loaded(self.load())
-                return
+                if use_existing:
+                    self._print_loaded(cached)
+                    return
 
         self._run_selector()
 
     # ------------------------------------------------------- interne Helfer
     def _run_selector(self) -> None:
-        """Öffnet den ROISelector auf dem ersten Bild und speichert das Ergebnis."""
+        """Öffnet den ROISelector zweimal (Außenring, dann Käfig) und erkennt den Außenring."""
         first_img_path = self._find_first_tif()
         print(f"\nErstes Bild: {first_img_path.name}")
-        print("ROI-Selektor wird geöffnet ...")
-        print("  → Mindestens 5 Punkte auf Käfig-Außenkante klicken")
-        print("  → Offset mit +/- und I/U anpassen")
-        print("  → Enter zum Bestätigen")
 
         img = cv2.imread(str(first_img_path), cv2.IMREAD_GRAYSCALE)
         if img is None:
             raise IOError(f"Bild konnte nicht geladen werden: {first_img_path}")
 
-        roi_data = select_roi(img)
-        if roi_data is None:
+        print("\nSchritt 1/2: Außenring-ROI")
+        print("  → Mindestens 5 Punkte auf Außenring-Innenkante klicken")
+        print("  → Offset mit +/- und I/U anpassen")
+        print("  → Enter zum Bestätigen")
+        outer_roi = ROISelector(img, title="Außenring-ROI (Schritt 1/2)").run()
+        if outer_roi is None:
             print("ROI-Selektor abgebrochen. Programm wird beendet.")
             sys.exit(0)
 
-        self.save(roi_data)
+        print("\nSchritt 2/2: Käfig-Außenkante-ROI")
+        print("  → Mindestens 5 Punkte auf Käfig-Außenkante klicken")
+        print("  → Offset mit +/- und I/U anpassen")
+        print("  → Enter zum Bestätigen")
+        cage_roi = ROISelector(img, title="Käfig-ROI (Schritt 2/2)").run()
+        if cage_roi is None:
+            print("ROI-Selektor abgebrochen. Programm wird beendet.")
+            sys.exit(0)
+
+        print("\nErkenne Außenring auf erstem Bild ...")
+        outer_result = self._detect_outer_ring(img, outer_roi)
+        print(f"  Außenring: x={outer_result['x']:.1f}  y={outer_result['y']:.1f}  "
+              f"a={outer_result['a']:.1f}  b={outer_result['b']:.1f}  "
+              f"θ={outer_result['angle_deg']:.1f}°")
+
+        self.save({
+            'outer_ring_roi':    outer_roi,
+            'bearing_cage_roi':  cage_roi,
+            'outer_ring_result': outer_result,
+        })
         print("ROI abgespeichert.")
+
+    def _detect_outer_ring(self, image: np.ndarray, outer_roi: dict) -> dict:
+        """Führt den Ouellet-Fit einmalig auf dem Außenring durch (erstes Bild)."""
+        import sys as _sys
+        _sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
+
+        from Ouellet_Algorithmus.ROI.roi_auto import (
+            create_ring_mask, bounding_box, compute_auto_mask)
+        from Ouellet_Algorithmus.Detector.detector import OuelletEllipseDetector
+
+        cx, cy, a, b, ang = outer_roi['ellipse_fit']
+        coarse_mask = create_ring_mask(
+            image.shape, cx, cy, a, b, ang,
+            outer_roi['offset_outer'], outer_roi['offset_inner'],
+        )
+        x, y, w, h = bounding_box(coarse_mask)
+        crop        = image[y:y+h, x:x+w]
+        coarse_crop = coarse_mask[y:y+h, x:x+w]
+
+        fine_mask, _ = compute_auto_mask(crop, coarse_crop)
+        result = OuelletEllipseDetector().fit(crop, mask=fine_mask)
+
+        return {
+            'x':         round(result.x_center + x, 4),
+            'y':         round(result.y_center + y, 4),
+            'a':         round(result.a, 4),
+            'b':         round(result.b, 4),
+            'angle_deg': round(result.angle_deg, 4),
+        }
 
     def _find_first_tif(self) -> Path:
         """Gibt das erste TIF-Bild im Quellordner zurück (nach Name sortiert)."""
@@ -399,11 +469,17 @@ class ROIManager:
         return files[0]
 
     @staticmethod
-    def _print_loaded(roi_data: dict) -> None:
-        cx, cy, a, b, ang = roi_data["ellipse_fit"]
-        print(f"  cx={cx:.1f}  cy={cy:.1f}  a={a:.1f}  b={b:.1f}  θ={ang:.1f}°")
-        print(f"  Offset außen: +{roi_data['offset_outer']}px  "
-              f"innen: -{roi_data['offset_inner']}px")
+    def _print_loaded(cache: dict) -> None:
+        for key, label in [('outer_ring_roi', 'Außenring'), ('bearing_cage_roi', 'Käfig')]:
+            roi = cache[key]
+            cx, cy, a, b, ang = roi["ellipse_fit"]
+            print(f"  [{label}]  cx={cx:.1f}  cy={cy:.1f}  "
+                  f"a={a:.1f}  b={b:.1f}  θ={ang:.1f}°")
+            print(f"  Offset außen: +{roi['offset_outer']}px  "
+                  f"innen: -{roi['offset_inner']}px")
+        r = cache['outer_ring_result']
+        print(f"  [Außenring-Ergebnis]  x={r['x']:.1f}  y={r['y']:.1f}  "
+              f"a={r['a']:.1f}  b={r['b']:.1f}  θ={r['angle_deg']:.1f}°")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
