@@ -4,8 +4,8 @@ mask_generator.py – Geometrische Käfig-Ringmasken
 
 Methodische Entscheidung:
     Holland ist der validierte Benchmark (Ground Truth). Die Maske wird
-    rein geometrisch aus den gefitteten Kreisparametern (Innenkante +
-    Außenkante) erzeugt.
+    rein geometrisch aus den gefitteten Ellipsenparametern (Innenkante +
+    Außenkante, Zhou-Operator) erzeugt.
 
 ─────────────────────────────────────────────────────────────────────────
 ABLAUF
@@ -29,7 +29,7 @@ Schritt 4 – Parameter laden und zusammenführen (intern)
 Schritt 5 – Masken erzeugen
     Alle Bilder werden maskiert (kein Subset).
     Pro Bild: binäre Ringmaske (uint8, {0, 255}).
-        Ring = (Pixel ≤ r_outer) AND (Pixel > r_inner)
+        Außenellipse weiß gefüllt, Innenellipse schwarz ausgestanzt.
 
 Schritt 6 – metadata.csv + Debug-Overlays
     Eine einzige CSV mit allen Spalten für dataset.py und Qualitätsbericht.
@@ -40,23 +40,28 @@ AUSGABE  (MASK_DIR / <tif-ordner-name> /)
 
     MASK_DIR/<aufnahme>/
     ├── masks/
-    │   ├── <image_id>_mask.png     ← binäre Ringmaske {0, 255}
+    │   ├── <filename>_mask.png     ← binäre Ringmaske {0, 255}
     │   └── ...
     ├── debug/                      ← nur wenn Debug-Overlays aktiv
     │   └── ...
     └── metadata.csv                ← eine CSV für alles
 
 metadata.csv – Spalten:
-    image_id        Bildname ohne Extension
-    cx_inner        Mittelpunkt Innenkante x [px]
-    cy_inner        Mittelpunkt Innenkante y [px]
-    r_inner         Radius Innenkante [px]
-    cx_outer        Mittelpunkt Außenkante x [px]
-    cy_outer        Mittelpunkt Außenkante y [px]
-    r_outer         Radius Außenkante [px]
+    filename        Bildname ohne Extension
+    frame_nr        vorzeichenbehafteter Frame-Index (Join-Key)
+    cx_inner        Ellipsen-Mittelpunkt Innenkante x [px]
+    cy_inner        Ellipsen-Mittelpunkt Innenkante y [px]
+    a_inner         große Halbachse Innenkante [px]
+    b_inner         kleine Halbachse Innenkante [px]
+    alpha_inner     Rotationswinkel Innenkante [rad]
+    cx_outer        Ellipsen-Mittelpunkt Außenkante x [px]
+    cy_outer        Ellipsen-Mittelpunkt Außenkante y [px]
+    a_outer         große Halbachse Außenkante [px]
+    b_outer         kleine Halbachse Außenkante [px]
+    alpha_outer     Rotationswinkel Außenkante [rad]
     flag            OK | CHECK
     problem         Leer, oder kommaseparierte Codes:
-                    1 = Ringbreite < MIN_RING_WIDTH_PX
+                    1 = min(a_outer-a_inner, b_outer-b_inner) < MIN_RING_WIDTH_PX
                     2 = Mittelpunkt-Offset > MAX_CENTER_OFFSET_PX
                     3 = Leere Maske
 
@@ -85,12 +90,13 @@ import sys
 import tkinter as tk
 from tkinter import filedialog, messagebox
 from pathlib import Path
-from dataclasses import dataclass,field
+from dataclasses import dataclass, field
 import numpy as np
 import re
 import cv2
 import matplotlib
 matplotlib.use('Agg')
+import matplotlib.patches
 import matplotlib.pyplot as plt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -101,60 +107,61 @@ from paths import MASK_DIR
 # KONFIGURATION
 # ===========================================================================
 
-# Qualitätsprüfung: Schwellwerte
 MAX_CENTER_OFFSET_PX = 10.0   # maximaler Mittelpunkt-Offset Innen/Außen [px]
 MIN_RING_WIDTH_PX    = 5.0    # minimale Ringbreite [px]
 
-# Standardgröße der Bilder
 DEFAULT_IMAGE_SHAPE  = (1024, 1024)
 
-# Ausgabe-Unterordner (relativ zum gewählten Ausgabeordner)
-MASKS_SUBDIR = "masks"
-DEBUG_SUBDIR = "debug"
-METADATA_FILENAME    = "metadata.csv"
+MASKS_SUBDIR      = "masks"
+DEBUG_SUBDIR      = "debug"
+METADATA_FILENAME = "metadata.csv"
+
 
 # ===========================================================================
 # DATENSTRUKTUREN
 # ===========================================================================
 
 @dataclass
-class CircleFit:
-    """Kreisfit-Ergebnis (ein Kreis) von Hollands Newton-Verfahren.
-    Wird zu EllipseFit erweitert, sobald Christiane Ellipsenparameter liefert.
-    """
-    cx: float   # Mittelpunkt x [Pixel]
-    cy: float   # Mittelpunkt y [Pixel]
-    r:  float   # Radius [Pixel]
+class EllipseFit:
+    """Ellipsenfit-Ergebnis (eine Ellipse) aus Hollands Zhou-Operator."""
+    cx:    float   # Mittelpunkt x [px]
+    cy:    float   # Mittelpunkt y [px]
+    a:     float   # große Halbachse [px]
+    b:     float   # kleine Halbachse [px]
+    alpha: float   # Rotationswinkel [rad]
 
 
 @dataclass
 class HollandResult:
     """Vollständige Holland-Auswertung für ein einzelnes Bild."""
-    image_id:     str
-    inner_circle: CircleFit          # Innenkante Käfig
-    outer_circle: CircleFit          # Außenkante Käfig
+    filename:      str
+    frame_nr:      int
+    inner_ellipse: EllipseFit
+    outer_ellipse: EllipseFit
+
 
 @dataclass
 class MaskQuality:
     """Qualitätsmetriken für eine erzeugte Maske."""
-    image_id:         str
-    flag:             str    # 'OK' | 'CHECK'
-    ring_width_px:    float  # r_outer - r_inner [Pixel]
-    center_offset_px: float  # Abstand Innen-/Außenkreis-Mittelpunkte [Pixel]
-    cage_area_px:     int    # Anzahl Käfig-Pixel
-    mask_coverage:    float  # Käfig-Pixel / Gesamt-Pixel [%]
+    filename:          str
+    flag:              str    # 'OK' | 'CHECK'
+    min_ring_width_px: float  # min(a_outer-a_inner, b_outer-b_inner) [px]
+    center_offset_px:  float  # Abstand Innen-/Außenellipsen-Mittelpunkte [px]
+    cage_area_px:      int    # Anzahl Käfig-Pixel
+    mask_coverage:     float  # Käfig-Pixel / Gesamt-Pixel [%]
     problems: list[int] = field(default_factory=list)
     # Problem-Codes: 1=Ringbreite, 2=Offset, 3=Leer
 
 
 # ===========================================================================
-# DATEN LADEN – aus .mat (Hauptweg) oder CSV (Fallback)
+# DATEN LADEN – aus .mat (Hauptweg)
 # ===========================================================================
 
 def _sort_key(filename: str) -> int:
     """Vorzeichenbehafteter Frame-Index aus Dateiname: 'Y Camera-001500.tif' → -1500."""
     m = re.search(r'(-?\d+)', filename)
     return int(m.group(1)) if m else 0
+
 
 def load_from_mat(mat_path: str, csv_path: str) -> list[HollandResult]:
     """
@@ -170,11 +177,9 @@ def load_from_mat(mat_path: str, csv_path: str) -> list[HollandResult]:
     list[HollandResult]
         Eine HollandResult-Instanz pro Frame/Bild.
     """
-
     params = EvalParams.from_mat(mat_path)
     n_mat = params.n_frames
 
-    # CSV laden und sortieren
     with open(csv_path, newline='', encoding='utf-8-sig') as f:
         reader = csv.DictReader(f)
         rows = list(reader)
@@ -185,34 +190,33 @@ def load_from_mat(mat_path: str, csv_path: str) -> list[HollandResult]:
     )
     n_csv = len(filenames)
 
-    #check wieviel Bilder haben die mat und csv Dateien
-
     n = min(n_mat, n_csv)
     if n_mat != n_csv:
         print(f"  ⚠  Längen: mat={n_mat}, csv={n_csv} → min={n}")
 
     results = []
-
-    # -- HollandResult-Liste bauen --
-
     for i in range(n):
-        # TODO Task 3: CircleFit → EllipseFit; generate_ring_mask → cv2.ellipse(cage_outer/inner)
+        fn = filenames[i]
         results.append(HollandResult(
-            image_id=filenames[i],
-            inner_circle=CircleFit(
+            filename=fn,
+            frame_nr=_sort_key(fn),
+            inner_ellipse=EllipseFit(
                 cx=float(params.cage_inner.x_center[i]) if params.cage_inner is not None else 0.0,
                 cy=float(params.cage_inner.y_center[i]) if params.cage_inner is not None else 0.0,
-                r=float((params.cage_inner.a[i] + params.cage_inner.b[i]) / 2) if params.cage_inner is not None else 0.0,
+                a=float(params.cage_inner.a[i])         if params.cage_inner is not None else 0.0,
+                b=float(params.cage_inner.b[i])         if params.cage_inner is not None else 0.0,
+                alpha=float(params.cage_inner.alpha[i]) if params.cage_inner is not None else 0.0,
             ),
-            outer_circle=CircleFit(
+            outer_ellipse=EllipseFit(
                 cx=float(params.cage_outer.x_center[i]),
                 cy=float(params.cage_outer.y_center[i]),
-                r=float((params.cage_outer.a[i] + params.cage_outer.b[i]) / 2),
+                a=float(params.cage_outer.a[i]),
+                b=float(params.cage_outer.b[i]),
+                alpha=float(params.cage_outer.alpha[i]),
             ),
         ))
 
     params.close()
-
     return results
 
 
@@ -226,40 +230,43 @@ def _write_metadata_csv(
         path: Path,
 ):
     """
-    Schreibt metadata.csv mit allen Spalten für dataset.py
-    und dem Qualitätsbericht.
+    Schreibt metadata.csv.
 
     Spalten:
-        image_id, cx_inner, cy_inner, r_inner,
-        cx_outer, cy_outer, r_outer,
+        filename, frame_nr,
+        cx_inner, cy_inner, a_inner, b_inner, alpha_inner,
+        cx_outer, cy_outer, a_outer, b_outer, alpha_outer,
         flag, problem
 
-    dataset.py liest: image_id, cx_inner, cy_inner, r_inner,
-                                cx_outer, cy_outer, r_outer
-    und filtert nach flag == 'OK'.
+    dataset.py liest: filename, cx_inner, cy_inner, cx_outer, cy_outer, flag.
+    alpha_* wird in rad gespeichert (Konsistenz mit eval_params).
     """
-    # Holland-Daten als Dict für schnellen Zugriff
-    holland_by_id = {h.image_id: h for h in holland_data}
+    holland_by_fn = {h.filename: h for h in holland_data}
 
     with open(path, "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow([
-            "image_id",
-            "cx_inner", "cy_inner", "r_inner",
-            "cx_outer", "cy_outer", "r_outer",
+            "filename", "frame_nr",
+            "cx_inner", "cy_inner", "a_inner", "b_inner", "alpha_inner",
+            "cx_outer", "cy_outer", "a_outer", "b_outer", "alpha_outer",
             "flag", "problem",
         ])
         for q in quality_reports:
-            h = holland_by_id[q.image_id]
+            h = holland_by_fn[q.filename]
             problem_str = ",".join(str(p) for p in q.problems)
             writer.writerow([
-                q.image_id,
-                f"{h.inner_circle.cx:.4f}",
-                f"{h.inner_circle.cy:.4f}",
-                f"{h.inner_circle.r:.4f}",
-                f"{h.outer_circle.cx:.4f}",
-                f"{h.outer_circle.cy:.4f}",
-                f"{h.outer_circle.r:.4f}",
+                q.filename,
+                h.frame_nr,
+                f"{h.inner_ellipse.cx:.4f}",
+                f"{h.inner_ellipse.cy:.4f}",
+                f"{h.inner_ellipse.a:.4f}",
+                f"{h.inner_ellipse.b:.4f}",
+                f"{h.inner_ellipse.alpha:.6f}",
+                f"{h.outer_ellipse.cx:.4f}",
+                f"{h.outer_ellipse.cy:.4f}",
+                f"{h.outer_ellipse.a:.4f}",
+                f"{h.outer_ellipse.b:.4f}",
+                f"{h.outer_ellipse.alpha:.6f}",
                 q.flag,
                 problem_str,
             ])
@@ -272,32 +279,38 @@ def _write_metadata_csv(
 
 def generate_ring_mask(
     shape: tuple,
-    inner: CircleFit,
-    outer: CircleFit,
+    inner: EllipseFit,
+    outer: EllipseFit,
 ) -> np.ndarray:
     """
-    Erzeugt eine binäre Ringmaske aus zwei Kreisfits.
+    Erzeugt eine binäre Ringmaske aus zwei Ellipsenfits.
 
     Eingang
     -------
-    shape : tuple (H, W)  – Bildgröße
-    inner : CircleFit     – Innenkante des Käfigs
-    outer : CircleFit     – Außenkante des Käfigs
+    shape : tuple (H, W)   – Bildgröße
+    inner : EllipseFit     – Innenkante des Käfigs
+    outer : EllipseFit     – Außenkante des Käfigs
 
     Ausgang
     -------
     np.ndarray, dtype=uint8, shape=(H, W), Werte {0, 255}
+    Außenellipse weiß (255) gefüllt, Innenellipse schwarz (0) ausgestanzt.
     """
-
     H, W = shape[:2]
-    Y, X = np.ogrid[:H, :W]
-
-    dist_outer   = np.sqrt((X - outer.cx) ** 2 + (Y - outer.cy) ** 2)
-    dist_inner   = np.sqrt((X - inner.cx) ** 2 + (Y - inner.cy) ** 2)
-    inside_outer = dist_outer <= outer.r
-    inside_inner = dist_inner <= inner.r
-
-    return (inside_outer & ~inside_inner).astype(np.uint8) * 255
+    mask = np.zeros((H, W), dtype=np.uint8)
+    cv2.ellipse(
+        mask,
+        (int(round(outer.cx)), int(round(outer.cy))),
+        (int(round(outer.a)),  int(round(outer.b))),
+        np.degrees(outer.alpha), 0, 360, 255, -1,
+    )
+    cv2.ellipse(
+        mask,
+        (int(round(inner.cx)), int(round(inner.cy))),
+        (int(round(inner.a)),  int(round(inner.b))),
+        np.degrees(inner.alpha), 0, 360, 0, -1,
+    )
+    return mask
 
 
 def generate_mask(
@@ -317,9 +330,10 @@ def generate_mask(
     mask    : np.ndarray (H, W, uint8) – Ringmaske {0, 255}
     quality : MaskQuality              – Qualitätsbericht
     """
-    mask = generate_ring_mask(shape, holland.inner_circle, holland.outer_circle)
+    mask = generate_ring_mask(shape, holland.inner_ellipse, holland.outer_ellipse)
     quality = check_quality(mask, holland)
     return mask, quality
+
 
 # ===========================================================================
 # QUALITÄTSPRÜFUNG
@@ -330,37 +344,27 @@ def check_quality(
     holland: HollandResult,
 ) -> MaskQuality:
     """
-    Prüft geometrische Konsistenz der erzeugten Maske.
+    Prüft geometrische Konsistenz der erzeugten Ellipsen-Ringmaske.
 
-    Checks: wie check
-        - Ringbreite (r_outer - r_inner) > MIN_RING_WIDTH_PX, es ist eher geometrisches Problem.
-         Die Ringbreite sollte idealerweise gleich wie die breite des Käfigs in Realität.
-          Man kann aus den Lagerinformationen die Breite mit Umrechnungsfaktoren in pixel umgerechnet und eine Toleranz geben
-        - Mittelpunkt-Offset < MAX_CENTER_OFFSET_PX, wie stabil das Bild von Holland ausgewertet ist
-        - Maske nicht leer (cage_area > 0)
-
-    Eingang
-    -------
-    mask    : np.ndarray (H, W, uint8)  – erzeugte Ringmaske
-    holland : HollandResult             – zugehörige Holland-Parameter
-
-    Ausgang
-    -------
-    MaskQuality mit Flag 'OK' oder 'CHECK'
+    Checks:
+        1  min(a_outer-a_inner, b_outer-b_inner) < MIN_RING_WIDTH_PX
+        2  Mittelpunkt-Offset (Euklidisch) > MAX_CENTER_OFFSET_PX
+        3  Leere Maske (cage_area == 0)
     """
-
-    ring_width = holland.outer_circle.r - holland.inner_circle.r
-
-    dx = holland.outer_circle.cx - holland.inner_circle.cx
-    dy = holland.outer_circle.cy - holland.inner_circle.cy
+    min_ring_width = min(
+        holland.outer_ellipse.a - holland.inner_ellipse.a,
+        holland.outer_ellipse.b - holland.inner_ellipse.b,
+    )
+    dx = holland.outer_ellipse.cx - holland.inner_ellipse.cx
+    dy = holland.outer_ellipse.cy - holland.inner_ellipse.cy
     center_offset = np.sqrt(dx ** 2 + dy ** 2)
 
-    cage_area   = int(np.sum(mask > 0))
-    total_px    = mask.shape[0] * mask.shape[1]
-    coverage    = 100.0 * cage_area / total_px
+    cage_area = int(np.sum(mask > 0))
+    total_px  = mask.shape[0] * mask.shape[1]
+    coverage  = 100.0 * cage_area / total_px
 
     problems = []
-    if ring_width < MIN_RING_WIDTH_PX:
+    if min_ring_width < MIN_RING_WIDTH_PX:
         problems.append(1)
     if center_offset > MAX_CENTER_OFFSET_PX:
         problems.append(2)
@@ -368,14 +372,15 @@ def check_quality(
         problems.append(3)
 
     return MaskQuality(
-        image_id=holland.image_id,
+        filename=holland.filename,
         flag="OK" if not problems else "CHECK",
-        ring_width_px=ring_width,
+        min_ring_width_px=min_ring_width,
         center_offset_px=center_offset,
         cage_area_px=cage_area,
         mask_coverage=coverage,
-        problems=problems
+        problems=problems,
     )
+
 
 # ===========================================================================
 # BATCH-VERARBEITUNG
@@ -404,9 +409,8 @@ def process_batch(
     -------
     list[MaskQuality]
     """
-    # Ausgabepfad automatisch aus TIF-Ordnername
     output_dir = MASK_DIR / tif_dir.name
-    mask_dir = output_dir / MASKS_SUBDIR
+    mask_dir   = output_dir / MASKS_SUBDIR
     mask_dir.mkdir(parents=True, exist_ok=True)
 
     debug_dir = None
@@ -426,7 +430,7 @@ def process_batch(
         quality_reports.append(quality)
         stats[quality.flag] += 1
 
-        cv2.imwrite(str(mask_dir / f"{holland.image_id}_mask.png"), mask)
+        cv2.imwrite(str(mask_dir / f"{holland.filename}_mask.png"), mask)
 
         if debug_dir:
             _try_save_debug(tif_dir, holland, mask, quality, debug_dir)
@@ -434,8 +438,8 @@ def process_batch(
         icon = "✓" if quality.flag == "OK" else "?"
         problem_str = f"Problem {','.join(str(p) for p in quality.problems)}" if quality.problems else ""
         print(
-            f"  {icon} {holland.image_id:30s} | "
-            f"Ring={quality.ring_width_px:.1f}px | "
+            f"  {icon} {holland.filename:30s} | "
+            f"Ring={quality.min_ring_width_px:.1f}px | "
             f"Offset={quality.center_offset_px:.2f}px | "
             f"{quality.flag:5s} {problem_str}"
         )
@@ -467,7 +471,7 @@ def _try_save_debug(
     """Dreispaltiges Debug-Overlay. Robust bei fehlenden Bildern."""
     img = None
     for ext in [".tif", ".tiff", ".png", ".bmp", ".jpg"]:
-        p = tif_dir / f"{holland.image_id}{ext}"
+        p = tif_dir / f"{holland.filename}{ext}"
         if p.exists():
             img = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
             break
@@ -477,25 +481,26 @@ def _try_save_debug(
     problem_str = f"Problem {','.join(str(p) for p in quality.problems)}" if quality.problems else ""
     fig, axes = plt.subplots(1, 3, figsize=(15, 5))
     fig.suptitle(
-        f"{holland.image_id} | {quality.flag} {problem_str} | "
-        f"Ring={quality.ring_width_px:.1f}px",
+        f"{holland.filename} | {quality.flag} {problem_str} | "
+        f"Ring={quality.min_ring_width_px:.1f}px",
         fontsize=11,
     )
 
     axes[0].imshow(img, cmap="gray")
-    for circ, color, label in [
-        (holland.inner_circle, "cyan", "Innen"),
-        (holland.outer_circle, "yellow", "Außen"),
+    for ell, color, label in [
+        (holland.inner_ellipse, "cyan",   "Innen"),
+        (holland.outer_ellipse, "yellow", "Außen"),
     ]:
-        axes[0].add_patch(plt.Circle(
-            (circ.cx, circ.cy), circ.r,
+        axes[0].add_patch(matplotlib.patches.Ellipse(
+            (ell.cx, ell.cy), 2 * ell.a, 2 * ell.b,
+            angle=np.degrees(ell.alpha),
             fill=False, color=color, lw=1.5, label=label,
         ))
-    cx = (holland.inner_circle.cx + holland.outer_circle.cx) / 2
-    cy = (holland.inner_circle.cy + holland.outer_circle.cy) / 2
+    cx = (holland.inner_ellipse.cx + holland.outer_ellipse.cx) / 2
+    cy = (holland.inner_ellipse.cy + holland.outer_ellipse.cy) / 2
     axes[0].plot(cx, cy, "r+", ms=12, mew=2)
     axes[0].legend(fontsize=7, loc="upper right")
-    axes[0].set_title("Rohbild + Kreisfit")
+    axes[0].set_title("Rohbild + Ellipsenfit")
     axes[0].axis("off")
 
     axes[1].imshow(mask, cmap="gray")
@@ -511,7 +516,7 @@ def _try_save_debug(
     axes[2].axis("off")
 
     plt.tight_layout()
-    plt.savefig(debug_dir / f"{holland.image_id}_debug.png", dpi=100, bbox_inches="tight")
+    plt.savefig(debug_dir / f"{holland.filename}_debug.png", dpi=100, bbox_inches="tight")
     plt.close()
 
 
@@ -546,7 +551,6 @@ def main():
         return
     tif_dir = Path(tif_dir_str)
 
-    # Ausgabepfad anzeigen zur Bestätigung
     output_dir = MASK_DIR / tif_dir.name
     confirm = messagebox.askyesno(
         "Ausgabepfad bestätigen",
@@ -582,4 +586,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

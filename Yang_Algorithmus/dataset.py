@@ -15,10 +15,10 @@ Datenstruktur (eine Aufnahme):
             ...
         metadata.csv                    ← eine CSV für alles (aus mask_generator.py)
 
-metadata.csv-Spalten (alle werden gelesen):
-    image_id        Bildname ohne Extension
-    cx_inner, cy_inner, r_inner         Innenkante [px]
-    cx_outer, cy_outer, r_outer         Außenkante [px]
+metadata.csv-Spalten (gelesene Spalten):
+    filename        Bildname ohne Extension
+    cx_inner, cy_inner, a_inner, b_inner, alpha_inner   Innenkante [px / rad]
+    cx_outer, cy_outer, a_outer, b_outer, alpha_outer   Außenkante [px / rad]
     flag            OK | CHECK          → nur 'OK'-Bilder werden geladen
     problem         Leer oder "1,2,3"   → nur zur Information, nicht genutzt
 
@@ -147,7 +147,7 @@ class CageBearingDataset(Dataset):
                 if row.get('flag', '') != 'OK':
                     continue
 
-                image_id = row['image_id']
+                image_id = row['filename']
 
                 # TIF-Pfad suchen
                 tif_path = None
