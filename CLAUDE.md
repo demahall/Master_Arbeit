@@ -26,34 +26,10 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 - [ ] **Outer ring detection – Yang** – Two segmentation masks in one image (inner cage + outer ring channel)
 - [ ] **`by_config=True`** in `test_dataset.py` – Verify or remove; not in actual `split_dataset` signature
 - [ ] **`check_point_path` resume logic** in `run.py` – Clarify: always active or only explicit?
-- [ ] **NaN/Inf-Filterung in mat_loader:** Invalide Werte nach Laden abfangen + loggen
-      (Frame, Spalte); betroffene Frames entfernen; nur valide Frames weitergeben.
+- [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline).
+      
 
 **Not yet:** CircleFit → EllipseFit, Phase 7 (domain adaptation), Kontaktstelle derivation.
-
----
-
-###  NaN/Inf-Filterung in .mat-Lade-Funktion (from 03.06.2026 meeting)
-
-The mat loading function must be extended to handle invalid values in `evalParam.mat`:
-
-**Requirements:**
-- After loading, scan all relevant fields (per-frame columns) for `NaN` and `Inf` values
-- Log which frames and which columns are affected (to console and/or a log file)
-- Remove any frame that contains at least one `NaN` or `Inf` value from the dataset
-- Return only the filtered, valid frame set to the calling code (Validierung scripts, etc.)
-
-**Affected files:**
-- Primary: `mat_loader/evalParams.py` — or `EvalParams.from_mat()` if the consolidation
-- Downstream: `validierung_holland_ouellet.py`, `validierung_drei_methoden.py`, please check another files that affected — must
-  use only the valid frame set returned by the loader; no additional NaN checks needed there
-
-**Log format (minimum):**
-```
-[mat_loader] WARNING: Frame -47: NaN in column 'cx_inner'
-[mat_loader] WARNING: Frame 312: Inf in column 'cy_outer'
-[mat_loader] INFO: 3 frames removed (NaN/Inf). Valid frames: 2997 / 3000
-```
 
 ---
 
@@ -329,6 +305,8 @@ python Validierung/validierung_holland_ouellet.py
 
 17. **`frame_nr` (signed int) ist primärer Join-Key in allen CSVs.** Alle Pipelines extrahieren `frame_nr` per Regex (`re.search(r'(-?\d+)', filename)`) aus dem Dateinamen und schreiben ihn als zweite Spalte (nach `filename`). `filename` bleibt als Sekundärspalte. Alle Validierungsskripte joinen ausschließlich per `frame_nr`. Holland-Positionsindex (`h_pos`, 0-basiert in Validierung) ist explizit von `frame_nr` getrennt. ✅ Implementiert 08.06.2026.
 
+18. **`EvalParams.from_mat()` liefert ausschließlich NaN/Inf-freie per-Frame-Daten.** `_filter_invalid_frames()` läuft intern in `from_mat()` auf allen sechs Spalten (`cx_outer`, `cy_outer`, `r_outer`, `cx_inner`, `cy_inner`, `r_inner`). Downstream-Code (Validierungsskripte) darf **keine eigenen NaN/Inf-Checks** auf den per-Frame-Arrays durchführen — die gefilterten Arrays sind der Vertrag. `valid_frame_indices` (dtype `intp`, 0-basiert) ist das kanonische Mapping von gefiltertem Array-Index → Original-Array-Position. **Ausnahme:** `LazyEdgeMasks` (`outer_cage_edge`, `inner_cage_edge`) wird **nicht** gefiltert; Zugriff immer über `valid_frame_indices[filtered_pos]` als Original-Index. ✅ Implementiert 08.06.2026.
+
 ---
 
 ## Do NOT
@@ -340,5 +318,25 @@ python Validierung/validierung_holland_ouellet.py
 - **Do not implement Phase 7** (domain adaptation) before baseline validation.
 - **Do not modify Yang/Ouellet algorithms** before as-is validation.
 - **Do not import `mat_loader.py` directly.** Use `EvalParams.from_mat()` from `eval_params.py`.
+
+---
+
+## Session End
+
+When asked to archive (trigger: "ARCHIVE SESSION"):
+1. Capture new work: add any TODOs or discoveries from this session
+   as `- [ ]` entries in Open TODOs before archiving anything.
+2. For each finished task: check if the detail block contains a durable rule
+   or convention → if yes, promote it to "Design Decisions" first.
+3. Before promoting: check for conflicts with existing Design Decisions.
+   If a conflict exists, ask explicitly which version applies before writing.
+4. Mark finished TODOs: `- [x] **Name** ✅ Erledigt (DD.MM.YYYY) – one-liner`
+5. Tag detail blocks: append `— ERLEDIGT DD.MM.YYYY` to their `###` heading.
+6. Run: `python claude_tool/archive_session.py`
+7. Integrity check: scan CLAUDE.md for ### blocks without a matching [ ] TODO
+   → flag any orphaned blocks for manual review.
+8. Report: new TODOs added, rules promoted (incl. conflicts resolved), tasks archived.
+
+Do NOT run without explicit instruction.
 
 ---

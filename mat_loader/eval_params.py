@@ -27,6 +27,7 @@ Usage
 
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,6 +35,8 @@ from typing import Any, Optional
 
 import h5py
 import numpy as np
+
+_logger = logging.getLogger("mat_loader")
 
 
 # ===========================================================================
@@ -193,6 +196,13 @@ class EvalParams:
     inner_y_center: Optional[np.ndarray] = None
     inner_radius:   Optional[np.ndarray] = None
 
+    # ── Valide Frame-Indices (nach NaN/Inf-Filterung) ────────────────────────
+    # Enthält die Original-Array-Indices (0-basiert) der validen Frames.
+    # Leer = noch nicht gefiltert (sollte nicht vorkommen nach from_mat()).
+    valid_frame_indices: np.ndarray = field(
+        default_factory=lambda: np.array([], dtype=np.intp), repr=False, compare=False
+    )
+
     # ── Lazy Kantenpunkt-Masken ───────────────────────────────────────────────
     outer_cage_edge: Optional[LazyEdgeMasks] = None  # outerCageInnerEdge
     inner_cage_edge: Optional[LazyEdgeMasks] = None  # innerCageInnerEdge
@@ -283,6 +293,23 @@ class EvalParams:
                     f"'{Path(mat_path).name}'. Pflichtfeld für per-Frame-Arrays."
                 )
 
+            # ── NaN/Inf-Filterung ─────────────────────────────────────────────
+            valid_mask, valid_indices = _filter_invalid_frames({
+                "cx_outer": outer_xc,
+                "cy_outer": outer_yc,
+                "r_outer":  outer_r,
+                "cx_inner": inner_xc,
+                "cy_inner": inner_yc,
+                "r_inner":  inner_r,
+            })
+            outer_xc = outer_xc[valid_mask]
+            outer_yc = outer_yc[valid_mask]
+            outer_r  = outer_r[valid_mask]
+            if inner_xc is not None:
+                inner_xc = inner_xc[valid_mask]
+                inner_yc = inner_yc[valid_mask]
+                inner_r  = inner_r[valid_mask]
+
             # ── Lazy Kantenpunkt-Masken ───────────────────────────────────────
             outer_edge = _build_lazy_masks(ep.get("outerCageInnerEdge"), f)
             inner_edge = _build_lazy_masks(ep.get("innerCageInnerEdge"), f)
@@ -309,6 +336,7 @@ class EvalParams:
             inner_x_center=inner_xc,
             inner_y_center=inner_yc,
             inner_radius=inner_r,
+            valid_frame_indices=valid_indices,
             outer_cage_edge=outer_edge,
             inner_cage_edge=inner_edge,
             _h5file=f,
@@ -468,6 +496,49 @@ def _load_edge_frame(ref: Any, f: h5py.File) -> np.ndarray:
         )
 
     raise ValueError(f"Unbekannter HDF5-Typ: {type(target)}")
+
+
+def _filter_invalid_frames(
+    arrays: dict[str, Optional[np.ndarray]],
+) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Prüft alle per-Frame-Arrays auf NaN und Inf.
+
+    Loggt betroffene Frames (Index 0-basiert) und Spalten als WARNING.
+    Loggt abschließend die Gesamtanzahl entfernter Frames als INFO/WARNING.
+
+    Rückgabe
+    --------
+    valid_mask   : bool-Array der Länge N (True = valide)
+    valid_indices: int-Array mit den 0-basierten Indices der validen Frames
+    """
+    n = next((len(v) for v in arrays.values() if v is not None), 0)
+    if n == 0:
+        return np.ones(0, dtype=bool), np.array([], dtype=np.intp)
+
+    invalid_mask = np.zeros(n, dtype=bool)
+
+    for col_name, arr in arrays.items():
+        if arr is None:
+            continue
+        for idx in np.where(np.isnan(arr))[0]:
+            _logger.warning("Frame %d: NaN in column '%s'", int(idx), col_name)
+        for idx in np.where(np.isinf(arr))[0]:
+            _logger.warning("Frame %d: Inf in column '%s'", int(idx), col_name)
+        invalid_mask |= np.isnan(arr) | np.isinf(arr)
+
+    valid_indices = np.where(~invalid_mask)[0].astype(np.intp)
+    n_removed = int(invalid_mask.sum())
+
+    if n_removed > 0:
+        _logger.warning(
+            "%d frames removed (NaN/Inf). Valid frames: %d / %d",
+            n_removed, len(valid_indices), n,
+        )
+    else:
+        _logger.info("No invalid frames found. Valid frames: %d / %d", n, n)
+
+    return ~invalid_mask, valid_indices
 
 
 def _read_bearing(ep: h5py.Group) -> Optional[BearingInfo]:

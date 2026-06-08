@@ -95,8 +95,11 @@ def build_aligned_arrays(mat_data, ouellet_df, yang_df):
     ouellet_by_fnr = ouellet_df.set_index('frame_nr')
     yang_by_fnr    = yang_df.set_index('frame_nr')
 
-    # Holland-Position: frame_nr → 0-basierter Array-Index (via sortierter Ouellet-Reihenfolge)
+    # Holland-Position: frame_nr → 0-basierter Original-Array-Index (via sortierter Ouellet-Reihenfolge)
     holland_pos = {int(fnr): i for i, fnr in enumerate(ouellet_df['frame_nr'].values)}
+
+    # Mapping Original-Index → gefilterter Array-Index (nach NaN/Inf-Filterung in from_mat)
+    orig_to_filtered = {int(orig): filt for filt, orig in enumerate(mat_data.valid_frame_indices)}
 
     frames_list = []
     hu_list, hv_list = [], []
@@ -112,9 +115,14 @@ def build_aligned_arrays(mat_data, ouellet_df, yang_df):
             print(f"  [WARN] frame_nr={frame_nr} nicht in Ouellet-CSV – übersprungen.")
             n_skipped += 1
             continue
-        h_pos = holland_pos[frame_nr]
+        h_orig = holland_pos[frame_nr]  # Original-Array-Index (vor NaN/Inf-Filter)
+        if h_orig not in orig_to_filtered:
+            print(f"  [WARN] frame_nr={frame_nr} → Holland-Pos {h_orig} NaN/Inf gefiltert – übersprungen.")
+            n_skipped += 1
+            continue
+        h_pos = orig_to_filtered[h_orig]  # gefilterter Array-Index
         if h_pos >= mat_data.n_frames:
-            print(f"  [WARN] frame_nr={frame_nr} → Holland-Pos {h_pos} außerhalb – übersprungen.")
+            print(f"  [WARN] frame_nr={frame_nr} → gefilterter Holland-Pos {h_pos} außerhalb – übersprungen.")
             n_skipped += 1
             continue
 
@@ -615,16 +623,19 @@ class ValidationGUI:
                         )
                         return
                 else:
-                    # Nur Holland + Ouellet: positionell ausgerichtet (beide nach frame_nr sortiert)
-                    n_common = min(mat_data.n_frames, len(ouellet_df))
-                    frames = ouellet_df['frame_nr'].values[:n_common]
+                    # Nur Holland + Ouellet: positionell ausgerichtet, gefiltert auf valide Holland-Frames
+                    valid_idx     = mat_data.valid_frame_indices
+                    valid_in_csv  = valid_idx[valid_idx < len(ouellet_df)]
+                    ouellet_valid = ouellet_df.iloc[valid_in_csv].reset_index(drop=True)
+                    n_common = min(len(mat_data.outer_x_center), len(ouellet_valid))
+                    frames = ouellet_valid['frame_nr'].values[:n_common]
                     hu = mat_data.outer_x_center[:n_common]
                     hv = mat_data.outer_y_center[:n_common]
-                    ou = ouellet_df["x_center"].values[:n_common].astype(float)
-                    ov = ouellet_df["y_center"].values[:n_common].astype(float)
+                    ou = ouellet_valid["x_center"].values[:n_common].astype(float)
+                    ov = ouellet_valid["y_center"].values[:n_common].astype(float)
                     yu = np.full(n_common, np.nan)
                     yv = np.full(n_common, np.nan)
-                    print(f"  Sequentielles Matching (Ouellet): {n_common} Frames.")
+                    print(f"  Sequentielles Matching (Ouellet, {len(valid_in_csv)} valide Holland-Frames): {n_common} Frames.")
 
                 # Abweichungen von Holland
                 dist_ouellet = euclidean_distance(hu, hv, ou, ov)

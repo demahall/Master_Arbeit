@@ -232,7 +232,9 @@ def compute_rmse(frame_nrs, mat_data, csv_by_frame_nr, n_rmse_samples):
 
     for i, pos in enumerate(samples_pos):
         frame_nr = frame_nrs[pos]
-        rows, cols_px = extract_edge_points(mat_data.outer_cage_edge, pos)
+        # LazyEdgeMasks ist ungefiltert → Original-Index aus valid_frame_indices holen
+        edge_idx = int(mat_data.valid_frame_indices[pos]) if pos < len(mat_data.valid_frame_indices) else pos
+        rows, cols_px = extract_edge_points(mat_data.outer_cage_edge, edge_idx)
         if rows is None or len(rows) == 0:
             continue
 
@@ -320,8 +322,9 @@ def plot_overlay(sample_frame_nrs, sample_h_positions, mat_data, csv_by_frame_nr
     for plot_pos, (frame_nr, h_pos) in enumerate(zip(ov_frame_nrs, ov_h_pos)):
         ax = axes[plot_pos // 2][plot_pos % 2]
 
-        # Kantenpunkte
-        rows, cols_px = extract_edge_points(mat_data["outerCageInnerEdge"], h_pos)
+        # Kantenpunkte – LazyEdgeMasks ungefiltert → Original-Index verwenden
+        edge_idx = int(mat_data.valid_frame_indices[h_pos]) if h_pos < len(mat_data.valid_frame_indices) else h_pos
+        rows, cols_px = extract_edge_points(mat_data.outer_cage_edge, edge_idx)
         if rows is not None and len(rows) > 0:
             ax.scatter(cols_px, rows, s=0.5, color="black", alpha=0.35,
                        label="Außenkantenpunkte", zorder=1, rasterized=True)
@@ -597,14 +600,19 @@ class ValidationGUI:
                 csv_df   = load_csv_file(csv_path)          # bereits nach frame_nr sortiert
                 csv_by_frame_nr = csv_df.set_index('frame_nr')
 
-                n_common  = min(mat_data.n_frames, len(csv_df))
-                frame_nrs = csv_df['frame_nr'].values[:n_common]  # signed ints: x-Achse
+                # CSV auf valide Holland-Frames beschränken (valid_frame_indices = 0-basierte
+                # Positionen in der sortierten Sequenz, die NaN/Inf-frei sind).
+                valid_idx     = mat_data.valid_frame_indices
+                valid_in_csv  = valid_idx[valid_idx < len(csv_df)]
+                csv_valid     = csv_df.iloc[valid_in_csv].reset_index(drop=True)
 
-                # Mittelpunkt-Abstand (positionell ausgerichtet, da beide nach frame_nr sortiert)
+                n_common  = min(len(mat_data.outer_x_center), len(csv_valid))
+                frame_nrs = csv_valid['frame_nr'].values[:n_common]  # signed ints: x-Achse
+
                 hu = mat_data.outer_x_center[:n_common]
                 hv = mat_data.outer_y_center[:n_common]
-                iu = csv_df["x_center"].values[:n_common]
-                iv = csv_df["y_center"].values[:n_common]
+                iu = csv_valid["x_center"].values[:n_common]
+                iv = csv_valid["y_center"].values[:n_common]
                 dist_px = euclidean_distance(hu, hv, iu, iv)
 
                 scale = mat_data.pixel_to_mm if use_mm else 1.0
