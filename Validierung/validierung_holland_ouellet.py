@@ -110,26 +110,6 @@ def extract_edge_points(edge_data, frame_idx):
     return None, None
 
 
-def ellipse_point_distances(rows, cols, cx, cy, a, b, theta):
-    """
-    Geometrisch genäherter Abstand Kantenpunkte → Ellipse.
-    Referenz: Taubin (1991), algebraische Abstandsnäherung.
-    """
-    dx = cols - cx
-    dy = rows - cy
-    cos_t, sin_t = np.cos(theta), np.sin(theta)
-    xr =  dx * cos_t + dy * sin_t
-    yr = -dx * sin_t + dy * cos_t
-    r_ellipse = np.sqrt((xr / a) ** 2 + (yr / b) ** 2)
-    r_eff = np.sqrt(a * b)           # geometrisches Mittel der Halbachsen
-    return np.abs(r_ellipse - 1.0) * r_eff
-
-
-def circle_point_distances(rows, cols, cx, cy, radius):
-    """Abstand Kantenpunkte → Kreis."""
-    return np.abs(np.sqrt((cols - cx) ** 2 + (rows - cy) ** 2) - radius)
-
-
 def get_impl_row(csv_by_frame_nr, frame_nr):
     """Holt eine Zeile aus der CSV anhand frame_nr (signed int)."""
     try:
@@ -212,112 +192,18 @@ def plot_center_distance(frames, distances, base_name, plot_dir, unit="px"):
 
 
 # ===========================================================================
-# PLOT 2a: RMSE-Verlauf
-# PLOT 2b: Overlay-Einzelframes (2x2 Grid, 4 Frames)
+# PLOT 2: Overlay-Einzelframes (2x2 Grid, 4 Frames)
 # ===========================================================================
 
-def compute_rmse(frame_nrs, mat_data, csv_by_frame_nr, n_rmse_samples):
+def plot_overlay(frame_nrs, mat_data, csv_by_frame_nr, base_name, plot_dir):
     """
-    Berechnet RMSE für n_rmse_samples gleichmäßig verteilte Frames.
-    Gibt (sample_frame_nrs, sample_h_positions, rmse_holland, rmse_impl) zurück.
-
-    frame_nrs       : signed-integer Frame-Nummern (x-Achse, Ouellet-Lookup-Key)
-    sample_h_positions : 0-basierte Holland-Array-Positionen (für mat_data-Zugriff)
-    """
-    n_frames    = len(frame_nrs)
-    samples_pos = np.linspace(0, n_frames - 1, min(n_rmse_samples, n_frames), dtype=int)
-    sample_frame_nrs   = frame_nrs[samples_pos]
-    rmse_holland = np.full(len(samples_pos), np.nan)
-    rmse_methode = np.full(len(samples_pos), np.nan)
-
-    for i, pos in enumerate(samples_pos):
-        frame_nr = frame_nrs[pos]
-        # LazyEdgeMasks ist ungefiltert → Original-Index aus valid_frame_indices holen
-        edge_idx = int(mat_data.valid_frame_indices[pos]) if pos < len(mat_data.valid_frame_indices) else pos
-        rows, cols_px = extract_edge_points(mat_data.outer_cage_edge, edge_idx)
-        if rows is None or len(rows) == 0:
-            continue
-
-        hx = mat_data.cage_outer.x_center[pos]
-        hy = mat_data.cage_outer.y_center[pos]
-        ha = mat_data.cage_outer.a[pos]
-        hb = mat_data.cage_outer.b[pos]
-        ht = mat_data.cage_outer.alpha[pos]
-        d_h = ellipse_point_distances(rows, cols_px, hx, hy, ha, hb, ht)
-        rmse_holland[i] = np.sqrt(np.mean(d_h ** 2))
-
-        row_impl = get_impl_row(csv_by_frame_nr, frame_nr)
-        if row_impl is None:
-            continue
-        cu = float(row_impl["x_center"])
-        cv = float(row_impl["y_center"])
-        a  = float(row_impl["a"])
-        b  = float(row_impl["b"])
-        th = float(row_impl["angle_deg"]) * np.pi / 180.0
-        d_i = ellipse_point_distances(rows, cols_px, cu, cv, a, b, th)
-        rmse_methode[i] = np.sqrt(np.mean(d_i ** 2))
-
-    return sample_frame_nrs, samples_pos, rmse_holland, rmse_methode
-
-
-def plot_rmse(samples_frames, samples_frames_holland, samples_frames_methode, base_name, plot_dir,
-              n_samples_frames, unit="px"):
-    """
-    Plot 2a: RMSE-Zeitverlauf Holland vs. Implementierte Methode.
-    """
-    mean_h = np.nanmean(samples_frames_holland)
-    mean_i = np.nanmean(samples_frames_methode)
-
-    fig, ax = plt.subplots(figsize=(14, 6))
-    fig.suptitle(
-        f" Fit-Qualität: Holland-Algorithmus und Implementierte Methode\n"
-        f"Kontur gegen Außenkantenpunkte (RMSE), ausgewertet über {n_samples_frames} Frames",
-        fontsize=13, fontweight="bold",
-    )
-
-    ax.plot(samples_frames, samples_frames_holland,
-            color="#d62728", linewidth=1.2, alpha=0.85,
-            marker="o", markersize=4,
-            label="Holland-Algorithmus (Zhou-Ellipse)")
-    ax.plot(samples_frames, samples_frames_methode,
-            color="#1f77b4", linewidth=1.2, alpha=0.85,
-            marker="s", markersize=4,
-            label="Implementierte Methode (Ellipse)")
-
-    ax.axhline(mean_h, color="#d62728", linewidth=1.5, linestyle="--",
-               label=f"Mittelwert Holland = {mean_h:.3f} {unit}")
-    ax.axhline(mean_i, color="#1f77b4", linewidth=1.5, linestyle="-.",
-               label=f"Mittelwert Impl. = {mean_i:.3f} {unit}")
-
-    ax.set_xlabel("Frame-Nr. [–]", fontsize=12)
-    ax.set_ylabel(f"RMSE der Außenkantenpunkte [{unit}]", fontsize=12)
-    ax.legend(fontsize=10, loc="upper right")
-    ax.grid(True, which="both", linestyle="--", linewidth=0.5, alpha=0.7)
-    ax.set_xlim(samples_frames[0], samples_frames[-1])
-    ax.set_ylim(bottom=0)
-    ax.tick_params(axis="both", labelsize=11)
-
-    plt.tight_layout()
-    out = os.path.join(plot_dir, f"{base_name}_rmse.svg")
-    fig.savefig(out, dpi=150, bbox_inches="tight")
-    plt.show()
-    plt.close(fig)
-    return out
-
-
-def plot_overlay(sample_frame_nrs, sample_h_positions, mat_data, csv_by_frame_nr,
-                 base_name, plot_dir):
-    """
-    Plot 2b: Overlay 4 gleichmäßig verteilte Frames (2x2 Grid).
-    Kantenpunkte + Holland-Kreis + Implementierte Ellipse.
-
-    sample_frame_nrs   : signed frame-nrs (für Titel + Ouellet-Lookup)
-    sample_h_positions : 0-basierte Holland-Array-Positionen (für mat_data-Zugriff)
+    Plot 2: Overlay 4 gleichmäßig verteilte Frames (2x2 Grid).
+    Kantenpunkte (falls verfügbar) + Holland-Ellipse + Implementierte Ellipse.
     """
     N_OV = 4
-    ov_idx    = np.linspace(0, len(sample_frame_nrs) - 1, N_OV, dtype=int)
-    ov_frame_nrs = [int(sample_frame_nrs[i]) for i in ov_idx]
-    ov_h_pos     = [int(sample_h_positions[i]) for i in ov_idx]
+    ov_idx       = np.linspace(0, len(frame_nrs) - 1, N_OV, dtype=int)
+    ov_frame_nrs = [int(frame_nrs[i]) for i in ov_idx]
+    ov_h_pos     = list(ov_idx)
 
     fig, axes = plt.subplots(2, 2, figsize=(16, 14))
 
@@ -325,11 +211,12 @@ def plot_overlay(sample_frame_nrs, sample_h_positions, mat_data, csv_by_frame_nr
         ax = axes[plot_pos // 2][plot_pos % 2]
 
         # Kantenpunkte – LazyEdgeMasks ungefiltert → Original-Index verwenden
-        edge_idx = int(mat_data.valid_frame_indices[h_pos]) if h_pos < len(mat_data.valid_frame_indices) else h_pos
-        rows, cols_px = extract_edge_points(mat_data.outer_cage_edge, edge_idx)
-        if rows is not None and len(rows) > 0:
-            ax.scatter(cols_px, rows, s=0.5, color="black", alpha=0.35,
-                       label="Außenkantenpunkte", zorder=1, rasterized=True)
+        if mat_data.outer_cage_edge is not None:
+            edge_idx = int(mat_data.valid_frame_indices[h_pos]) if h_pos < len(mat_data.valid_frame_indices) else h_pos
+            rows, cols_px = extract_edge_points(mat_data.outer_cage_edge, edge_idx)
+            if rows is not None and len(rows) > 0:
+                ax.scatter(cols_px, rows, s=0.5, color="black", alpha=0.35,
+                           label="Außenkantenpunkte", zorder=1, rasterized=True)
 
         # Holland-Ellipse (Zhou)
         hx = mat_data.cage_outer.x_center[h_pos]
@@ -454,12 +341,6 @@ class ValidationGUI:
         tk.Radiobutton(unit_frame, text="Millimeter [mm]",
                        variable=self.unit_var, value="mm").pack(side="left", padx=(12, 0))
 
-        # -- Anzahl Frames fuer RMSE --
-        tk.Label(self.root, text="Anzahl Frames für RMSE-Auswertung:",
-                 font=("Helvetica", 11)).grid(row=7, column=0, sticky="w", **pad)
-        self.n_frames_samples_var = tk.StringVar(value="10")
-        tk.Entry(self.root, textvariable=self.n_frames_samples_var, width=12).grid(
-            row=7, column=1, sticky="w", padx=(0, 6), pady=6)
         tk.Label(self.root, text="(gleichmäßig verteilt)",
                  font=("Helvetica", 9), fg="gray").grid(row=7, column=2, sticky="w")
 
@@ -574,25 +455,16 @@ class ValidationGUI:
 
         use_mm = self.unit_var.get() == "mm"
 
-        n_frames_samples_str = self.n_frames_samples_var.get().strip()
-
-        if n_frames_samples_str:
-            try:
-                n_frames_samples = max(2, int(n_frames_samples_str))
-            except ValueError:
-                messagebox.showerror("Fehler", "Anzahl Frames muss eine ganze Zahl sein.")
-                return
-
         self.run_btn.config(state="disabled")
         self.progress_var.set(0)
         self._set_status("Analyse läuft…")
 
         self._run_analysis(
-            list(self.mat_paths), list(self.csv_paths), plot_dir, use_mm, n_frames_samples
+            list(self.mat_paths), list(self.csv_paths), plot_dir, use_mm
         )
 
     # ------------------------------------------------------------------
-    def _run_analysis(self, mat_paths, csv_paths, plot_dir, use_mm, n_frames_samples):
+    def _run_analysis(self, mat_paths, csv_paths, plot_dir, use_mm):
         os.makedirs(plot_dir, exist_ok=True)
         n_pairs = len(mat_paths)
         saved = []
@@ -630,24 +502,9 @@ class ValidationGUI:
                 saved.append(p1)
                 self._set_progress((i + 0.5) / n_pairs * 100)
 
-                if mat_data.outer_cage_edge is not None:
-                    self._set_status(f"[{i+1}/{n_pairs}] RMSE berechnen ({n_frames_samples} Frames)…")
-                    sample_frame_nrs, sample_h_pos, rmse_h_px, rmse_i_px = compute_rmse(
-                        frame_nrs, mat_data, csv_by_frame_nr, n_frames_samples)
-                    rmse_h_plot = rmse_h_px * scale
-                    rmse_i_plot = rmse_i_px * scale
-
-                    self._set_status(f"[{i+1}/{n_pairs}] Plot 2a: RMSE-Verlauf…")
-                    p2a = plot_rmse(sample_frame_nrs, rmse_h_plot, rmse_i_plot,
-                                    base, plot_dir, n_frames_samples, unit)
-                    saved.append(p2a)
-
-                    self._set_status(f"[{i+1}/{n_pairs}] Plot 2b: Overlay-Frames…")
-                    p2b = plot_overlay(sample_frame_nrs, sample_h_pos,
-                                       mat_data, csv_by_frame_nr, base, plot_dir)
-                    saved.append(p2b)
-                else:
-                    self._set_status("⚠ outerCageInnerEdge nicht verfügbar – Plot 2 übersprungen.")
+                self._set_status(f"[{i+1}/{n_pairs}] Plot 2/2: Overlay-Frames…")
+                p2 = plot_overlay(frame_nrs, mat_data, csv_by_frame_nr, base, plot_dir)
+                saved.append(p2)
 
                 self._set_progress((i + 1) / n_pairs * 100)
 
