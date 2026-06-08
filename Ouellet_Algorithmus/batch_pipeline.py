@@ -6,7 +6,7 @@ Ouellet-Pipeline aus und schreibt die Ergebnisse in eine CSV-Datei.
 
 CSV-Spalten:
   filename         Dateiname des Originalbilds
-  frame_nr         Framenummer (aus Dateiname extrahiert)
+  frame_nr         Vorzeichenbehafteter Frame-Index (aus Dateiname; negativ = vor Trigger)
   x_center         Mittelpunkt u [px] (Bildkoordinaten)
   y_center         Mittelpunkt v [px] (Bildkoordinaten)
   a       Große Halbachse a [px]
@@ -68,9 +68,9 @@ def _process_single_worker(args: tuple) -> dict:
 
     filename = Path(npz_path).stem.replace('_', ' ')
 
-    # Framenummer aus "Y Camera-000001" extrahieren
-    m = re.search(r'(\d+)$', Path(npz_path).stem)
-    frame_nr = int(m.group(1)) if m else -1
+    # Vorzeichenbehafteten Frame-Index extrahieren: "Y_Camera-000001" → -1, "Y_Camera000001" → 1
+    m = re.search(r'(-?\d+)$', Path(npz_path).stem)
+    frame_nr = int(m.group(1)) if m else 0
 
     result_row = {
         'filename':    filename + '.tif',
@@ -93,7 +93,7 @@ def _process_single_worker(args: tuple) -> dict:
     try:
         # ── 1. NPZ laden ──────────────────────────────────────────────────────
         t0 = time.perf_counter()
-        data = np.load(npz_path)
+        data = np.load(npz_path) #npz data sind nur gecroppte Bilder ohne Maske und bbox
         crop = data['crop']                         # (H_roi, W_roi) uint8
         bbox_arr = data['bbox']                     # (x, y, w, h)
         t_load = (time.perf_counter() - t0) * 1000
@@ -190,7 +190,10 @@ def run_batch(preprocessed_dir: str,
     print(f"  Workers:       {n_workers}")
 
     # ── NPZ-Dateien finden ───────────────────────────────────────────────────
-    npz_files = sorted(pre_path.glob("Y_Camera*.npz"))
+    npz_files = sorted(
+        pre_path.glob("Y_Camera*.npz"),
+        key=lambda p: int(re.search(r'(-?\d+)$', p.stem).group(1))
+    )
     if not npz_files:
         raise FileNotFoundError(f"Keine .npz-Dateien in {preprocessed_dir}")
 
@@ -224,6 +227,7 @@ def run_batch(preprocessed_dir: str,
 
     # ── Sortieren und CSV schreiben ───────────────────────────────────────────
     df = pd.DataFrame(rows)
+    df = df.sort_values('frame_nr').reset_index(drop=True)
 
     # Spaltenreihenfolge
     col_order = [

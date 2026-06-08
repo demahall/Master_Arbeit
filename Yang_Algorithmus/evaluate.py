@@ -129,12 +129,9 @@ def measure_inference_time(
     return elapsed_ms
 
 def _parse_frame_nr(image_id: str) -> int:
-    """
-    Extrahiert frame_nr aus image_id wie 'frame_0001.tif' → 1.
-    Fallback: -1 wenn kein Zahlenmuster gefunden.
-    """
-    m = re.search(r'(\d+)', image_id)
-    return int(m.group(1)) if m else -1
+    """'Y Camera-000001.tif' → -1,  'Y Camera000001.tif' → 1.  Kein Muster → 0."""
+    m = re.search(r'(-?\d+)\.tif$', image_id)
+    return int(m.group(1)) if m else 0
 
 
 # ===========================================================================
@@ -163,8 +160,8 @@ def export_test_centroids_csv(
     wird nicht mitgezählt, da sie für alle Methoden gleich ist.
 
     CSV-Spalten (kompatibel mit Ouellet-CSV in validierung.py):
-        filename        : image_id (z.B. 'frame_0001.tif')
-        frame_nr        : Framenummer als Integer (aus Dateinamen)
+        filename        : echter Dateiname (z.B. 'Y Camera-000001.tif')
+        frame_nr        : Vorzeichenbehafteter Frame-Index (negativ = vor Trigger)
         x_center        : Vorhergesagter Mittelpunkt x [Netzwerk-px, 0–512]
         y_center        : Vorhergesagter Mittelpunkt y [Netzwerk-px, 0–512]
         inferenz_zeit_ms: Inferenz + Kreisfit [ms]

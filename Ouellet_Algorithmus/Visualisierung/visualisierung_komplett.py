@@ -5,8 +5,9 @@ Zeigt alle Bilder aus dem Output-Ordner als Video
 mit der detektierten Ellipse als Overlay.
 
 Liest:
-  Output/Output_{name}/preprocessed/*.npz   ← Bilder
+  <TIF-Ordner>/*.tif                         ← Originalbilder (1024×1024)
   Output/Output_{name}/{name}_ergebnisse.csv ← Ellipsenparameter
+  Output/Output_{name}/*_roi_cache.json      ← Außenring-Parameter
 
 Keyboard-Controls
 -----------------
@@ -24,6 +25,7 @@ Aufruf:
   python visualize_video.py           # → Finder öffnet sich
 """
 
+import re
 import sys
 import os
 import json
@@ -62,7 +64,7 @@ C_PAUSE     = ( 30, 210, 210)  # Cyan bei Pause
 # ─────────────────────────────────────────────────────────────────────────────
 
 def find_output_folder() -> Path:
-    """Öffnet Finder zur Auswahl des Output-Ordners."""
+    """Öffnet Dialog zur Auswahl des Output-Ordners (enthält CSV + roi_cache)."""
     root = tk.Tk()
     root.withdraw()
     root.attributes('-topmost', True)
@@ -73,6 +75,22 @@ def find_output_folder() -> Path:
     root.destroy()
     if not folder:
         print("Kein Ordner ausgewählt.")
+        sys.exit(0)
+    return Path(folder)
+
+
+def find_tif_folder() -> Path:
+    """Öffnet Dialog zur Auswahl des TIF-Bildordners."""
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes('-topmost', True)
+    folder = filedialog.askdirectory(
+        title="TIF-Bildordner auswählen (Aufnahme-Ordner mit *.tif)",
+        mustexist=True,
+    )
+    root.destroy()
+    if not folder:
+        print("Kein TIF-Ordner ausgewählt.")
         sys.exit(0)
     return Path(folder)
 
@@ -102,89 +120,74 @@ def load_outer_ring(out_dir: Path) -> Optional[dict]:
     return result
 
 
-def load_data(out_dir: Path) -> tuple[list, pd.DataFrame, Optional[np.ndarray]]:
+def load_data(out_dir: Path, tif_dir: Path) -> tuple[list, pd.DataFrame]:
     """
-    Lädt NPZ-Dateien und CSV aus dem Output-Ordner.
+    Lädt CSV aus dem Output-Ordner und ordnet TIF-Dateien per frame_nr zu.
 
     Returns
     -------
-    npz_paths   : sortierte Liste der .npz-Dateipfade
-    df          : DataFrame mit Käfig-Ellipsenparametern
-    coarse_mask : grobe Ringmaske oder None
+    tif_paths : Liste der TIF-Pfade in frame_nr-Reihenfolge (None wenn fehlend)
+    df        : DataFrame, nach frame_nr sortiert
     """
-
-    pre_dir = out_dir / "preprocessed"
-
-    if not pre_dir.exists():
-        raise FileNotFoundError(f"Kein preprocessed/-Ordner in {out_dir}")
-
-    # CSV finden
+    # CSV finden und nach frame_nr sortieren
     csv_files = list(out_dir.glob("*_ergebnisse.csv"))
     if not csv_files:
         raise FileNotFoundError(f"Keine *_ergebnisse.csv in {out_dir}")
     csv_path = csv_files[0]
 
     df = pd.read_csv(csv_path)
-    df.reset_index(drop=True, inplace=True)
+    df = df.sort_values('frame_nr').reset_index(drop=True)
 
-    # NPZ-Pfade (sortiert nach frame_nr)
-    npz_paths = []
-    for _, row in df.iterrows():
-        stem = row['filename'].replace('.tif', '').replace(' ', '_')
-        p = pre_dir / f"{stem}.npz"
-        if p.exists():
-            npz_paths.append(p)
-        else:
-            npz_paths.append(None)   # fehlende Datei → None
+    # TIF-Dateien indexieren: signed frame_nr → Path
+    tif_by_frame_nr: dict[int, Path] = {}
+    for p in tif_dir.glob("*.tif"):
+        m = re.search(r'(-?\d+)\.tif$', p.name)
+        if m:
+            tif_by_frame_nr[int(m.group(1))] = p
 
-    print(f"  CSV:    {csv_path.name}  ({len(df)} Einträge)")
-    print(f"  NPZ:    {sum(p is not None for p in npz_paths)} Dateien gefunden")
+    # TIF-Pfade in CSV-Reihenfolge (join per frame_nr)
+    tif_paths = [tif_by_frame_nr.get(int(row['frame_nr'])) for _, row in df.iterrows()]
 
-    # Coarse-Mask (für spätere Nutzung)
-    coarse_path = pre_dir / "coarse_mask.npy"
-    coarse_mask = np.load(str(coarse_path)) if coarse_path.exists() else None
+    n_found = sum(p is not None for p in tif_paths)
+    print(f"  CSV:  {csv_path.name}  ({len(df)} Einträge)")
+    print(f"  TIF:  {n_found}/{len(df)} Dateien gefunden in {tif_dir.name}/")
 
-    return npz_paths, df, coarse_mask
+    return tif_paths, df
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Frame-Rendering
 # ─────────────────────────────────────────────────────────────────────────────
 
-def render_frame(npz_path: Path,
+def render_frame(tif_path: Optional[Path],
                  row: pd.Series,
                  frame_idx: int,
                  n_frames: int,
                  wait_ms: int,
                  paused: bool,
-                 outer_ring: Optional[dict] = None,
-                 show_full: bool = False) -> np.ndarray:
+                 outer_ring: Optional[dict] = None) -> np.ndarray:
     """
-    Lädt ein NPZ-Bild und zeichnet Außenring + Käfig-Ellipse + Info-Overlay.
-
-    Parameters
-    ----------
-    outer_ring : dict mit Schlüsseln x, y, a, b, angle_deg (Originalkoordinaten)
-                 aus roi_cache.json. Wird auf allen Frames identisch gezeichnet.
+    Lädt ein originales TIF-Bild (1024×1024) und zeichnet
+    Außenring + Käfig-Ellipse + Info-Overlay in Originalkoordinaten.
     """
     # ── Bild laden ────────────────────────────────────────────────────────────
-    if npz_path is None or not npz_path.exists():
-        vis = np.zeros((400, 600, 3), dtype=np.uint8)
-        cv2.putText(vis, "Datei fehlt", (20, 200),
+    if tif_path is None or not tif_path.exists():
+        vis = np.zeros((1024, 1024, 3), dtype=np.uint8)
+        cv2.putText(vis, "Datei fehlt", (20, 512),
                     cv2.FONT_HERSHEY_SIMPLEX, 1.0, (0, 0, 200), 2)
         return vis
 
-    data = np.load(str(npz_path))
-    crop = data['crop']                        # (H, W) uint8
-    bbox = data['bbox']                        # (x, y, w, h) im Originalbild
-    x0, y0 = int(bbox[0]), int(bbox[1])
+    vis = cv2.imread(str(tif_path), cv2.IMREAD_COLOR)
+    if vis is None:
+        vis = np.zeros((1024, 1024, 3), dtype=np.uint8)
+        cv2.putText(vis, f"Lesefehler: {tif_path.name}", (20, 512),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 200), 2)
+        return vis
 
-    vis = cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR)
-
-    # ── Außenring zeichnen (fest, alle Frames gleich) ─────────────────────────
+    # ── Außenring zeichnen (Originalkoordinaten) ──────────────────────────────
     if outer_ring is not None:
-        or_cx  = int(round(outer_ring['x'] - x0))
-        or_cy  = int(round(outer_ring['y'] - y0))
+        or_cx  = int(round(outer_ring['x']))
+        or_cy  = int(round(outer_ring['y']))
         or_a   = int(round(outer_ring['a']))
         or_b   = int(round(outer_ring['b']))
         or_ang = float(outer_ring['angle_deg'])
@@ -192,11 +195,10 @@ def render_frame(npz_path: Path,
             cv2.ellipse(vis, (or_cx, or_cy), (or_a, or_b),
                         or_ang, 0, 360, C_OUTER, 2, cv2.LINE_AA)
 
-    # ── Käfig-Ellipse zeichnen (Koordinaten in Crop-System) ──────────────────
+    # ── Käfig-Ellipse zeichnen (Originalkoordinaten aus CSV) ─────────────────
     if row['status'] == 'ok':
-        # CSV hat Originalkoordinaten → in Crop-Koordinaten umrechnen
-        cx  = float(row['x_center']) - x0
-        cy  = float(row['y_center']) - y0
+        cx  = float(row['x_center'])
+        cy  = float(row['y_center'])
         a   = float(row['a'])
         b   = float(row['b'])
         ang = float(row['angle_deg'])
@@ -208,14 +210,12 @@ def render_frame(npz_path: Path,
             cv2.ellipse(vis, (cx_i, cy_i), (a_i, b_i),
                         ang, 0, 360, C_CAGE, 2, cv2.LINE_AA)
 
-        # Käfig-Mittelpunkt-Fadenkreuz
         cv2.line(vis, (cx_i-12, cy_i), (cx_i+12, cy_i),
                  C_CENTER, 2, cv2.LINE_AA)
         cv2.line(vis, (cx_i, cy_i-12), (cx_i, cy_i+12),
                  C_CENTER, 2, cv2.LINE_AA)
         cv2.circle(vis, (cx_i, cy_i), 3, C_CENTER, -1, cv2.LINE_AA)
     else:
-        # Fehler-Frame: roten Rand
         cv2.rectangle(vis, (2, 2), (vis.shape[1]-2, vis.shape[0]-2),
                       (0, 0, 200), 3)
 
@@ -225,7 +225,7 @@ def render_frame(npz_path: Path,
 
     lines = [
         f"{'PAUSE' if paused else 'PLAY '}  {fps_disp:.0f} fps ({wait_ms}ms)",
-        f"Frame {frame_idx+1:>5} / {n_frames}   ({row['filename']})",
+        f"Frame {int(row['frame_nr']):>6} / {n_frames}   ({row['filename']})",
     ]
     if outer_ring is not None:
         lines.append(
@@ -274,10 +274,11 @@ def _draw_progress(img, idx, n):
 # Haupt-Player-Loop
 # ─────────────────────────────────────────────────────────────────────────────
 
-def run_player(out_dir: Path, wait_ms: int = DEFAULT_WAIT_MS) -> None:
+def run_player(out_dir: Path, tif_dir: Path,
+               wait_ms: int = DEFAULT_WAIT_MS) -> None:
 
     print(f"\nLade Daten aus {out_dir.name}...")
-    npz_paths, df, coarse_mask = load_data(out_dir)
+    tif_paths, df = load_data(out_dir, tif_dir)
     outer_ring = load_outer_ring(out_dir)
     n = len(df)
 
@@ -287,14 +288,7 @@ def run_player(out_dir: Path, wait_ms: int = DEFAULT_WAIT_MS) -> None:
 
     win = f"Ouellet – {out_dir.name}  [Space=Pause  +/-=FPS  ←→=Step  Q=Quit]"
     cv2.namedWindow(win, cv2.WINDOW_NORMAL)
-
-    # Fenstergröße aus erstem Bild
-    if npz_paths[0] is not None:
-        first = np.load(str(npz_paths[0]))
-        fh, fw = first['crop'].shape[:2]
-        max_w, max_h = 1024, 1024
-        s = min(max_w/fw, max_h/fh, 1.0)
-        cv2.resizeWindow(win, int(fw*s), int(fh*s))
+    cv2.resizeWindow(win, 1024, 1024)
 
     idx    = 0
     paused = False
@@ -305,9 +299,8 @@ def run_player(out_dir: Path, wait_ms: int = DEFAULT_WAIT_MS) -> None:
     print("  Space=Pause  +/-=FPS  ←→=Schritt  R=Reset  S=Screenshot  Q=Quit\n")
 
     while True:
-        # Frame rendern
         frame = render_frame(
-            npz_paths[idx], df.iloc[idx],
+            tif_paths[idx], df.iloc[idx],
             idx, n, wait_ms, paused,
             outer_ring=outer_ring,
         )
@@ -372,11 +365,13 @@ def run_player(out_dir: Path, wait_ms: int = DEFAULT_WAIT_MS) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(
-        description='Ellipsen-Video-Player')
+    parser = argparse.ArgumentParser(description='Ouellet Ellipsen-Video-Player')
     parser.add_argument('--output', default=None,
-                        help='Output-Ordner (z.B. Output/Output_Bilder). '
-                             'Falls nicht angegeben: Finder öffnet sich.')
+                        help='Output-Ordner mit CSV + roi_cache.json. '
+                             'Falls nicht angegeben: Dialog öffnet sich.')
+    parser.add_argument('--tif', default=None,
+                        help='TIF-Bildordner (Aufnahme-Ordner). '
+                             'Falls nicht angegeben: Dialog öffnet sich.')
     parser.add_argument('--fps', type=float, default=None,
                         help=f'Startgeschwindigkeit in fps '
                              f'(Standard: {1000/DEFAULT_WAIT_MS:.0f} fps)')
@@ -385,13 +380,21 @@ if __name__ == '__main__':
     if args.output:
         out_dir = Path(args.output)
         if not out_dir.exists():
-            print(f"Ordner nicht gefunden: {out_dir}")
+            print(f"Output-Ordner nicht gefunden: {out_dir}")
             sys.exit(1)
     else:
         out_dir = find_output_folder()
+
+    if args.tif:
+        tif_dir = Path(args.tif)
+        if not tif_dir.exists():
+            print(f"TIF-Ordner nicht gefunden: {tif_dir}")
+            sys.exit(1)
+    else:
+        tif_dir = find_tif_folder()
 
     wait_ms = DEFAULT_WAIT_MS
     if args.fps:
         wait_ms = max(MIN_WAIT_MS, min(MAX_WAIT_MS, int(1000 / args.fps)))
 
-    run_player(out_dir, wait_ms)
+    run_player(out_dir, tif_dir, wait_ms)

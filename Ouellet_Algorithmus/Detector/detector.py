@@ -10,50 +10,26 @@ from typing import Optional
 from Ouellet_Algorithmus.Detector.gradient import compute_gradient_lines
 from Ouellet_Algorithmus.Detector.dual_conic_fit import fit_dual_conic
 from Ouellet_Algorithmus.Detector.ellipse_params import build_result, EllipseResult
-from Ouellet_Algorithmus.ROI.roi_auto import create_ring_mask
 
 
 class OuelletEllipseDetector:
     """
-    Usage mit Ring-ROI (empfohlen):
-    --------------------------------
-    roi_data = select_roi(image)
-    result   = detector.fit_ring(image, roi_data)
-
-    Usage ohne ROI (ganzes Bild):
-    ------------------------------
-    result = detector.fit(image)
+    Verwendung (Standardablauf):
+    ----------------------------
+    fine_mask, _ = compute_auto_mask(crop, coarse_crop)
+    result       = OuelletEllipseDetector().fit(crop, mask=fine_mask)
     """
-
-
-    # ------------------------------------------------------------------
-    def fit_ring(self, image: np.ndarray, roi_data: dict) -> EllipseResult:
-        """
-        Hauptmethode: Verarbeitet NUR Pixel im Ring zwischen
-        innerer und äußerer Ellipse.
-
-        Parameters
-        ----------
-        image    : Originalbild (Graustufen oder BGR)
-        roi_data : dict von select_roi() mit Schlüsseln:
-                   'ellipse_fit', 'offset_outer', 'offset_inner'
-        """
-        gray = self._to_gray(image)
-
-        cx, cy, a, b, ang = roi_data['ellipse_fit']
-        off_out = roi_data['offset_outer']
-        off_in  = roi_data['offset_inner']
-
-        # Ring-Maske erstellen
-        ring_mask = create_ring_mask(
-            gray.shape, cx, cy, a, b, ang, off_out, off_in)
-
-        return self._run(gray, ring_mask)
 
     def fit(self, image: np.ndarray,
             mask: Optional[np.ndarray] = None) -> EllipseResult:
         """
-        .
+        Fittet eine Ellipse an die Gradientenlinien im Bild.
+
+        Parameters
+        ----------
+        image : Graustufenbild oder BGR-Bild (crop oder Vollbild)
+        mask  : uint8-Maske (255 = aktiv). Typischerweise fine_mask
+                aus compute_auto_mask(). Falls None: alle Pixel.
         """
         gray = self._to_gray(image)
         return self._run(gray, mask)

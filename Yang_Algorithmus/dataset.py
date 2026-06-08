@@ -45,6 +45,7 @@ Datenfluss pro Sample:
 """
 
 import csv
+import re
 import sys
 import numpy as np
 import cv2
@@ -177,6 +178,9 @@ class CageBearingDataset(Dataset):
                 except (KeyError, ValueError):
                     centroids[image_id] = (0.0, 0.0)
 
+        samples.sort(
+            key=lambda s: int(re.search(r'(-?\d+)', s['image_id']).group(1))
+        )
         return samples, centroids
 
     def __len__(self) -> int:

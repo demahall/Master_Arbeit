@@ -8,7 +8,7 @@ Alle Funktionen nutzen den normierten elliptischen Radius ρ auf der x-Achse.
 
 Funktionen
 ----------
-show_gradient(gray, mask, roi_data)
+show_gradient(gray, mask, result)
     Gradientenmagnitude als radiales Profil + 2D Heatmap (Hover aktiv)
 
 show_residuals(gray, result, mask, roi_data)
@@ -36,13 +36,12 @@ import matplotlib.gridspec as gridspec
 import matplotlib.patches as mpatches
 from matplotlib.ticker import AutoMinorLocator, MaxNLocator
 from matplotlib.patches import Ellipse as MEllipse
+from matplotlib.collections import LineCollection
 from typing import Optional
 
 
-from Ouellet_Algorithmus.Detector.gradient import compute_gradient_lines
-from Ouellet_Algorithmus.Detector.dual_conic_fit import fit_dual_conic, build_coefficient_vectors
-from Ouellet_Algorithmus.Detector.detector import OuelletEllipseDetector
-from Ouellet_Algorithmus.Detector.gradient import _KX, _KY
+from Ouellet_Algorithmus.Detector.gradient import compute_gradient_lines, _KX, _KY
+from Ouellet_Algorithmus.Detector.dual_conic_fit import build_coefficient_vectors
 from Ouellet_Algorithmus.ROI.roi_auto import compute_auto_mask, create_ring_mask, bounding_box
 
 # ─── Stil ────────────────────────────────────────────────────────────────────
@@ -296,10 +295,34 @@ def show_angular_residuals(gray: np.ndarray,
 
 def show_gradient(gray: np.ndarray,
                   mask: Optional[np.ndarray] = None,
-                  roi_data: Optional[dict] = None):
-    """Gradientenmagnitude: 2D Heatmap + radiales Profil."""
+                  result=None):
+    """Gradientenmagnitude: 2D Heatmap + radiales Profil.
+
+    Nutzt compute_gradient_lines direkt — zeigt exakt die Pixel,
+    die der Detektor verwendet (grad_mag > 0 innerhalb Maske).
+
+    Parameters
+    ----------
+    result : EllipseResult, optional
+        Detektor-Ergebnis. Falls angegeben, wird ρ auf der detektierten
+        Ellipse normiert (nicht auf dem ROI-JSON-Ellipsenfit).
+    """
     gray = _to_gray(gray)
-    mag = _gradient_mag(gray)
+    g = gray.astype(np.float64)
+
+    lines, weights, positions = compute_gradient_lines(g, mask)
+    mag_vals = np.sqrt(weights)  # ||∇I|| pro aktivem Pixel
+
+    # 2D-Bild aus aktiven Pixeln aufbauen
+    h, w = gray.shape
+    mag_img    = np.zeros((h, w), dtype=np.float64)
+    active_mask = np.zeros((h, w), dtype=np.uint8)
+    if len(positions):
+        us = positions[:, 0].astype(int)
+        vs = positions[:, 1].astype(int)
+        valid = (us >= 0) & (us < w) & (vs >= 0) & (vs < h)
+        mag_img[vs[valid], us[valid]]    = mag_vals[valid]
+        active_mask[vs[valid], us[valid]] = 255
 
     fig, axes = plt.subplots(1, 2, figsize=(14, 6), facecolor=_BG)
     fig.suptitle("Gradientenmagnitude  ||∇I||",
@@ -307,34 +330,39 @@ def show_gradient(gray: np.ndarray,
 
     # ── Links: 2D Heatmap ─────────────────────────────────────────────────
     ax = axes[0]
-    disp = mag.copy()
-    if mask is not None:
-        disp[mask == 0] = 0
-    rgb = _mag_to_rgb_with_inactive(disp, mask)
-    im_plot = ax.imshow(rgb, interpolation='nearest', origin='upper')
+    rgb = _mag_to_rgb_with_inactive(mag_img, active_mask)
+    ax.imshow(rgb, interpolation='nearest', origin='upper')
 
-    # Colorbar mit korrektem Mapping
     from matplotlib.cm import ScalarMappable
     from matplotlib.colors import Normalize
-    vmax_m = disp.max() or 1.0
+    vmax_m = mag_img.max() or 1.0
     sm = ScalarMappable(cmap='inferno', norm=Normalize(0, vmax_m))
     sm.set_array([])
     _add_colorbar(fig, ax, sm, label='||∇I||  [Graustufen/px]')
 
     _style_image_ax(ax,
-                    title='2D Heatmap  (grau = inaktiv)',
+                    title='2D Heatmap  (grau = inaktiv / kein Gradient)',
                     xlabel='u [px]', ylabel='v [px]')
-    # Legende: inaktiv = grau
     patch = mpatches.Patch(facecolor=_C_INACT, edgecolor=_SPINE,
                            linewidth=0.8, label='Inaktiv (außerh. ROI)')
     ax.legend(handles=[patch], fontsize=8, labelcolor=_TC,
               facecolor='white', edgecolor=_SPINE, loc='lower right')
-    _add_hover(fig, ax, disp, '||∇I||')
+    _add_hover(fig, ax, mag_img, '||∇I||')
 
     # ── Rechts: Radiales Profil ───────────────────────────────────────────
     ax = axes[1]
-    if roi_data is not None and mask is not None:
-        rho, mag_vals = _get_radial_values(mag, mask, roi_data)
+    if result is not None and len(positions):
+        cx = result.x_center
+        cy = result.y_center
+        a  = result.a
+        b  = result.b
+        ang_rad = np.radians(result.angle_deg)
+        cos_a, sin_a = np.cos(-ang_rad), np.sin(-ang_rad)
+        du = positions[:, 0] - cx
+        dv = positions[:, 1] - cy
+        du_r = du * cos_a - dv * sin_a
+        dv_r = du * sin_a + dv * cos_a
+        rho = np.sqrt((du_r / a) ** 2 + (dv_r / b) ** 2)
         rho_bins, means, stds = _bin_profile(rho, mag_vals)
 
         ax.scatter(rho, mag_vals, s=2.0, alpha=0.35, color=_C_SCATTER,
@@ -345,13 +373,12 @@ def show_gradient(gray: np.ndarray,
         ax.plot(rho_bins, means, color=_C_MEAN, linewidth=2.0,
                 label='Mittelwert  ± 1σ')
         ax.axvline(1.0, color='#555555', linewidth=1.0,
-                   linestyle=':', label='ρ = 1  (Ellipsenkante)')
+                   linestyle=':', label='ρ = 1  (detektierte Ellipse)')
 
         _sigma_annotation(ax, rho_bins, means, stds)
         _legend(ax)
     else:
-        vals = mag[mask > 0] if mask is not None else mag.flatten()
-        ax.hist(vals, bins=64, color='#4a90d9',
+        ax.hist(mag_vals, bins=64, color='#4a90d9',
                 edgecolor='white', linewidth=0.3, alpha=0.85)
 
     _style_profile(ax,
@@ -368,8 +395,7 @@ def show_gradient(gray: np.ndarray,
 
 def show_residuals(gray: np.ndarray,
                    result,
-                   mask: Optional[np.ndarray] = None,
-                   roi_data: Optional[dict] = None):
+                   mask: Optional[np.ndarray] = None):
 
     """Fit-Residuen: 2D Heatmap + radiales Profil."""
 
@@ -427,9 +453,10 @@ def show_residuals(gray: np.ndarray,
 
     # ── Rechts: Radiales Profil ───────────────────────────────────────────
     ax = axes[1]
-    if roi_data is not None and mask is not None and len(positions):
-        cx2, cy2, a2, b2, ang2 = roi_data['ellipse_fit']
-        ang_r2 = np.radians(ang2)
+    if len(positions):
+        cx2, cy2 = result.x_center, result.y_center
+        a2, b2   = result.a, result.b
+        ang_r2   = np.radians(result.angle_deg)
         ca, sa = np.cos(-ang_r2), np.sin(-ang_r2)
         du = positions[:, 0] - cx2
         dv = positions[:, 1] - cy2
@@ -445,7 +472,7 @@ def show_residuals(gray: np.ndarray,
         ax.plot(rho_bins, means, color=_C_RESID, linewidth=2.0,
                 label='Mittl. Residuum  ± 1σ')
         ax.axvline(1.0, color='#555555', linewidth=1.0,
-                   linestyle=':', label='ρ = 1  (Ellipsenkante)')
+                   linestyle=':', label='ρ = 1  (detektierte Ellipse)')
 
         _sigma_annotation(ax, rho_bins, means, stds,
                           label_text='±1σ: Streuung der\nResiduen um\nden Mittelwert')
@@ -455,6 +482,142 @@ def show_residuals(gray: np.ndarray,
                    xlabel='Normierter elliptischer Radius  ρ',
                    ylabel='Residuum  |K_i · Θ|',
                    title='Radiales Profil  Residuum vs ρ')
+
+    plt.tight_layout(rect=[0, 0, 1, 0.95])
+    plt.show(block=True)
+    plt.close('all')
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# show_weighted_tangenten_linien
+# ─────────────────────────────────────────────────────────────────────────────
+
+def show_weighted_tangenten_linien(gray: np.ndarray,
+                                   result,
+                                   mask: np.ndarray,
+                                   n_show: int = 400,
+                                   seg_len: int = 14):
+    """Gewichtete Tangentiallinien l_i: Übersicht + Zoom auf Tangentialität.
+
+    Links : alle n_show zufällig gewählten Linien mit Gewicht als Alpha/Farbe.
+    Rechts: Zoom auf einen Bogenausschnitt der detektierten Ellipse — Linien
+            verlängert gezeichnet, sichtbar tangential an der Kante.
+    """
+    gray = _to_gray(gray)
+    g = gray.astype(np.float64)
+
+    # 1) Operator-Linien — identisch mit dem Detektor (KEINE Nachrechnung)
+    lines, weights, positions = compute_gradient_lines(g, mask)
+
+    # 2) Gewichte robust normieren: 99. Perzentil als Obergrenze
+    w_clip = np.clip(weights, 0.0, np.percentile(weights, 99))
+    w_norm = w_clip / (w_clip.max() + 1e-10)
+
+    # 3) Figur aufbauen
+    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=(14, 6), facecolor=_BG)
+    fig.suptitle("Gewichtete Tangentiallinien  l_i  (Schritt 3)",
+                 color=_TC, fontsize=13, fontweight='bold')
+
+    # ── Panel Links: Übersicht ────────────────────────────────────────────
+    ax_l.imshow(gray, cmap='gray', origin='upper')
+
+    # Subsample: gleichverteilt zufällig; Gewicht steckt in Alpha/Farbe, NICHT
+    # in der Auswahl → keine visuelle Verzerrung bei schwachen Linien
+    rng = np.random.default_rng(seed=0)
+    idx = rng.choice(len(lines), size=min(n_show, len(lines)), replace=False)
+
+    # Tangentialrichtung: Normale = (a, b) bereits normiert → t = (-b, a)
+    segs = []
+    for i in idx:
+        a_i, b_i = lines[i, 0], lines[i, 1]
+        u, v = positions[i]
+        t = np.array([-b_i, a_i])
+        p1 = np.array([u, v]) - (seg_len / 2.0) * t
+        p2 = np.array([u, v]) + (seg_len / 2.0) * t
+        segs.append([p1, p2])
+
+    # LineCollection unterstützt kein alpha-Array direkt →
+    # RGBA-Farben mit pro-Element-Alpha über den A-Kanal
+    cmap_fn = plt.cm.inferno
+    colors = cmap_fn(w_norm[idx])               # (N, 4) RGBA
+    colors[:, 3] = 0.1 + 0.6 * w_norm[idx]     # Alpha ∝ Gewicht
+    lwidths = 0.6 + 1.2 * w_norm[idx]
+
+    lc = LineCollection(segs, colors=colors, linewidths=lwidths)
+    ax_l.add_collection(lc)
+
+    # Colorbar: ScalarMappable weil LineCollection mit colors-Array keine Norm hat
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.colors import Normalize
+    sm = ScalarMappable(cmap='inferno',
+                        norm=Normalize(weights[idx].min(), weights[idx].max()))
+    sm.set_array([])
+    _add_colorbar(fig, ax_l, sm, label='Gewicht  ω_i = ||∇I||²')
+
+    # Detektierte Ellipse als Referenz
+    if result.a > 0 and result.b > 0:
+        e = MEllipse((result.x_center, result.y_center),
+                     2 * result.a, 2 * result.b,
+                     angle=result.angle_deg,
+                     fill=False, edgecolor='#2ecc71', linewidth=1.5)
+        ax_l.add_patch(e)
+        ax_l.plot(result.x_center, result.y_center, '+',
+                  color='#2ecc71', markersize=12, markeredgewidth=1.5)
+
+    _style_image_ax(ax_l,
+                    title='Tangentiallinien umhüllen die Ellipse',
+                    xlabel='u [px]', ylabel='v [px]')
+    _add_hover(fig, ax_l, gray.astype(np.float32), 'I [Graustufen]')
+
+    # ── Panel Rechts: Zoom auf Tangentialität ────────────────────────────
+    # Zoom-Zentrum: Punkt auf detektierter Ellipse bei θ₀ = 45°
+    # Parametrisch: u = cx + a·cos(θ)·cos(φ) − b·sin(θ)·sin(φ)
+    #               v = cy + a·cos(θ)·sin(φ) + b·sin(θ)·cos(φ)
+    theta0  = np.pi / 4
+    phi     = np.radians(result.angle_deg)
+    zoom_u  = (result.x_center
+               + result.a * np.cos(theta0) * np.cos(phi)
+               - result.b * np.sin(theta0) * np.sin(phi))
+    zoom_v  = (result.y_center
+               + result.a * np.cos(theta0) * np.sin(phi)
+               + result.b * np.sin(theta0) * np.cos(phi))
+
+    box_half = 2.5 * seg_len
+    u_lo, u_hi = zoom_u - box_half, zoom_u + box_half
+    v_lo, v_hi = zoom_v - box_half, zoom_v + box_half
+
+    ax_r.imshow(gray, cmap='gray', origin='upper')
+
+    # Nur Linien, deren Pixel in der Box liegt — verlängert zeichnen
+    L_lang = 4.0 * seg_len
+    for i, (pos, line) in enumerate(zip(positions, lines)):
+        u, v = pos
+        if u_lo <= u <= u_hi and v_lo <= v <= v_hi:
+            a_i, b_i = line[0], line[1]
+            t = np.array([-b_i, a_i])
+            p1 = np.array([u, v]) - L_lang * t
+            p2 = np.array([u, v]) + L_lang * t
+            ax_r.plot([p1[0], p2[0]], [p1[1], p2[1]],
+                      color=cmap_fn(float(w_norm[i])),
+                      alpha=float(0.15 + 0.70 * w_norm[i]),
+                      linewidth=0.8)
+
+    # Ellipsenbogen: matplotlib clippt auf xlim/ylim → sichtbar tangential
+    if result.a > 0 and result.b > 0:
+        e_z = MEllipse((result.x_center, result.y_center),
+                       2 * result.a, 2 * result.b,
+                       angle=result.angle_deg,
+                       fill=False, edgecolor='#2ecc71', linewidth=2.0)
+        ax_r.add_patch(e_z)
+
+    # v_hi > v_lo im set_ylim wegen invertierter Bildachse (v=0 oben)
+    ax_r.set_xlim(u_lo, u_hi)
+    ax_r.set_ylim(v_hi, v_lo)
+
+    _style_image_ax(ax_r,
+                    title='Zoom: Linien tangential an der Kante  (lᵢᵀ C* lᵢ = 0)',
+                    xlabel='u [px]', ylabel='v [px]')
+    _add_hover(fig, ax_r, gray.astype(np.float32), 'I [Graustufen]')
 
     plt.tight_layout(rect=[0, 0, 1, 0.95])
     plt.show(block=True)
@@ -565,35 +728,6 @@ def _plot_radial_gradient(ax, mag, mask, roi_data):
     _style_profile(ax)
 
 
-def _plot_radial_data(ax, vals, positions, roi_data,
-                      ylabel, c_scatter, c_mean,
-                      label_data, label_mean):
-    cx, cy, a, b, ang_deg = roi_data['ellipse_fit']
-    ang_rad = np.radians(ang_deg)
-    cos_a, sin_a = np.cos(-ang_rad), np.sin(-ang_rad)
-    du = positions[:, 0] - cx
-    dv = positions[:, 1] - cy
-    du_r = du * cos_a - dv * sin_a
-    dv_r = du * sin_a + dv * cos_a
-    rho = np.sqrt((du_r / a) ** 2 + (dv_r / b) ** 2)
-    rho_bins, means, stds = _bin_profile(rho, vals)
-
-    ax.scatter(rho, vals, s=2.0, alpha=0.35, color=c_scatter,
-               linewidths=0, label=label_data, rasterized=True)
-    ax.fill_between(rho_bins, np.clip(means - stds, 0, None), means + stds,
-                    alpha=0.25, color=c_mean)
-    ax.plot(rho_bins, means, color=c_mean, linewidth=2.0, label=label_mean)
-    ax.axvline(1.0, color='#555555', linewidth=1.0,
-               linestyle=':', label='ρ = 1')
-    ax.set_xlabel('Normierter elliptischer Radius  ρ', color=_TC)
-    ax.set_ylabel(ylabel, color=_TC)
-    _legend(ax);
-    _style_profile(ax)
-
-
-    ax.set_xlabel('||∇I||', color=_TC)
-    ax.set_ylabel('Häufigkeit', color=_TC)
-    _style_profile(ax)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -727,13 +861,6 @@ def _to_gray(img):
     return img
 
 
-def _gradient_mag(gray):
-
-    g = gray.astype(np.float64)
-    return np.sqrt(cv2.filter2D(g, cv2.CV_64F, _KX) ** 2 +
-                   cv2.filter2D(g, cv2.CV_64F, _KY) ** 2)
-
-
 def _gradient_full(gray):
 
     g = gray.astype(np.float64)
@@ -744,15 +871,39 @@ def _gradient_full(gray):
 
 
 def _compute_residual_image(gray, result, mask):
-
     g = gray.astype(np.float64)
-    lines, weights, positions = compute_gradient_lines(g, mask)
-    lines_n, _ = OuelletEllipseDetector._normalize(lines, positions)
-    weights_n = weights / (weights.max() + 1e-10)
-    theta, _ = fit_dual_conic(lines_n, weights_n)
-    K_prime, c_sq = build_coefficient_vectors(lines_n)
-    K_full = np.column_stack([K_prime, c_sq])
-    residuals = np.abs(K_full @ np.append(theta, 1.0))
+    lines, _, positions = compute_gradient_lines(g, mask)
+
+    if result.artifacts is not None and result.artifacts.T_line is not None:
+        # Residuen im normierten Fitting-Raum berechnen (O(1) statt O(250 000))
+        # C*_orig hat F*=1; C*_norm = T_inv^T @ (C*_orig * s²) @ T_inv
+        T_line = result.artifacts.T_line
+        s = T_line[2, 2]                          # Skalierungsfaktor aus Normalisierung
+        lines_n = (T_line @ lines.T).T            # Linien normieren: l_n = T_line · l
+
+        A, B, C, D, E = result.theta_prime
+        C_star_orig = np.array([
+            [A,     B / 2, D / 2],
+            [B / 2, C,     E / 2],
+            [D / 2, E / 2, 1.0 ],
+        ])
+        T_inv = np.linalg.inv(T_line)
+        C_star_norm = T_inv.T @ (C_star_orig * s ** 2) @ T_inv  # F*_norm = 1
+        theta_norm = np.array([
+            C_star_norm[0, 0],
+            2 * C_star_norm[0, 1],
+            C_star_norm[1, 1],
+            2 * C_star_norm[0, 2],
+            2 * C_star_norm[1, 2],
+        ])
+        K_prime, c_sq = build_coefficient_vectors(lines_n)
+        K_full = np.column_stack([K_prime, c_sq])
+        residuals = np.abs(K_full @ np.append(theta_norm, 1.0))
+    else:
+        K_prime, c_sq = build_coefficient_vectors(lines)
+        K_full = np.column_stack([K_prime, c_sq])
+        residuals = np.abs(K_full @ np.append(result.theta_prime, 1.0))
+
     res_img = np.zeros(g.shape, dtype=np.float32)
     h, w = g.shape
     for i, (px, py) in enumerate(positions):

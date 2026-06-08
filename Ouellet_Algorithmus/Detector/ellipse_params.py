@@ -29,6 +29,16 @@ from typing import Optional
 
 
 @dataclass
+class FitArtifacts:
+    """Interne Fit-Daten – nur für Diagnose und Visualisierung.
+
+    Wird von build_result() befüllt und von _compute_residual_image()
+    genutzt, um Residuen korrekt im normierten Fitting-Raum zu berechnen.
+    """
+    T_line: np.ndarray  # Normalisierungsmatrix (3×3) aus _normalize()
+
+
+@dataclass
 class EllipseResult:
     """Ergebnis der Ouellet-Ellipsendetektion."""
     # Mittelpunkt in Bildkoordinaten
@@ -36,16 +46,19 @@ class EllipseResult:
     y_center: float
 
     # Klassische Ellipsenparameter (F1-konform)
-    a: float      # a (große Halbachse)
-    b: float      # b (kleine Halbachse)
-    angle_deg: float       # θ in Grad (Orientierung)
+    a: float            # große Halbachse
+    b: float            # kleine Halbachse
+    angle_deg: float    # Orientierung in Grad
 
-    # Duale Parameter
+    # Duale Parameter (Bildkoordinaten, rücktransformiert)
     theta_prime: np.ndarray  # (A'*, B'*, C'*, D'*, E'*)
 
     # Unsicherheit
     covariance_center: Optional[np.ndarray] = None  # 2×2 Kovarianzmatrix
-    covariance_theta: Optional[np.ndarray] = None    # 5×5 Kovarianzmatrix
+    covariance_theta:  Optional[np.ndarray] = None  # 5×5 Kovarianzmatrix
+
+    # Interne Fit-Artefakte (optional, nur für Visualisierung/Diagnose)
+    artifacts: Optional[FitArtifacts] = None
 
     @property
     def center(self):
@@ -266,6 +279,8 @@ def build_result(theta_prime: np.ndarray,
         S_theta = None
         S_center_img = None
 
+    artifacts = FitArtifacts(T_line=T_line) if T_line is not None else None
+
     return EllipseResult(
         x_center=u_c,
         y_center=v_c,
@@ -275,4 +290,5 @@ def build_result(theta_prime: np.ndarray,
         theta_prime=theta_orig,
         covariance_center=S_center_img,
         covariance_theta=S_theta,
+        artifacts=artifacts,
     )

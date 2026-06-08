@@ -48,15 +48,16 @@ def load_mat_file(mat_path) -> EvalParams:
 
 
 def load_csv_file(csv_path):
-    """Lädt eine CSV-Datei der implementierten Methode."""
+    """Lädt eine CSV-Datei der implementierten Methode, sortiert nach frame_nr."""
     df = pd.read_csv(csv_path)
-    required = {"x_center", "y_center"}
+    required = {"x_center", "y_center", "frame_nr"}
     missing = required - set(df.columns)
     if missing:
         raise ValueError(
             f"CSV '{os.path.basename(csv_path)}' fehlt Spalten: {missing}\n"
             f"Vorhandene Spalten: {list(df.columns)}"
         )
+    df = df.sort_values('frame_nr').reset_index(drop=True)
     return df
 
 
@@ -129,14 +130,15 @@ def circle_point_distances(rows, cols, cx, cy, radius):
     return np.abs(np.sqrt((cols - cx) ** 2 + (rows - cy) ** 2) - radius)
 
 
-def get_impl_row(csv_df, f_idx):
-    """
-    Holt eine Zeile aus der CSV anhand Frame-Index.
-    """
-
-    if f_idx < len(csv_df):
-        return csv_df.iloc[f_idx]
-    return None
+def get_impl_row(csv_by_frame_nr, frame_nr):
+    """Holt eine Zeile aus der CSV anhand frame_nr (signed int)."""
+    try:
+        row = csv_by_frame_nr.loc[frame_nr]
+        if isinstance(row, pd.DataFrame):
+            row = row.iloc[0]
+        return row
+    except KeyError:
+        return None
 
 
 # ===========================================================================
@@ -176,7 +178,7 @@ def plot_center_distance(frames, distances, base_name, plot_dir, unit="px"):
     ax.annotate(f"{median_d:.3f}", xy=(frames[-1], median_d),
                 xytext=(5, -12), textcoords="offset points",
                 color="#2ca02c", fontsize=9)
-    ax.set_xlabel("Frame-Index [–]", fontsize=12)
+    ax.set_xlabel("Frame-Nr. [–]", fontsize=12)
     ax.set_ylabel(f"Euklidischer Abstand [{unit}]", fontsize=12)
     ax.set_title("Zeitverlauf", fontsize=11)
     ax.legend(fontsize=10, loc="upper right")
@@ -214,30 +216,33 @@ def plot_center_distance(frames, distances, base_name, plot_dir, unit="px"):
 # PLOT 2b: Overlay-Einzelframes (2x2 Grid, 4 Frames)
 # ===========================================================================
 
-def compute_rmse(frames, mat_data, csv_df, n_rmse_samples):
+def compute_rmse(frame_nrs, mat_data, csv_by_frame_nr, n_rmse_samples):
     """
-    Berechnet RMSE fuer n_rmse_sample gleichmaessig verteilte Frames.
-    Gibt (rmse_frames, rmse_holland, rmse_impl) zurueck.
+    Berechnet RMSE für n_rmse_samples gleichmäßig verteilte Frames.
+    Gibt (sample_frame_nrs, sample_h_positions, rmse_holland, rmse_impl) zurück.
+
+    frame_nrs       : signed-integer Frame-Nummern (x-Achse, Ouellet-Lookup-Key)
+    sample_h_positions : 0-basierte Holland-Array-Positionen (für mat_data-Zugriff)
     """
-    n_frames = len(frames)
+    n_frames    = len(frame_nrs)
+    samples_pos = np.linspace(0, n_frames - 1, min(n_rmse_samples, n_frames), dtype=int)
+    sample_frame_nrs   = frame_nrs[samples_pos]
+    rmse_holland = np.full(len(samples_pos), np.nan)
+    rmse_methode = np.full(len(samples_pos), np.nan)
 
-    samples_idx     = np.linspace(0, n_frames - 1, min(n_rmse_samples, n_frames), dtype=int)
-    samples_frames  = frames[samples_idx]
-    samples_frames_holland = np.full(len(samples_frames), np.nan)
-    samples_frames_methode    = np.full(len(samples_frames), np.nan)
-
-    for i, f_idx in enumerate(samples_frames):
-        rows, cols_px = extract_edge_points(mat_data.outer_cage_edge, f_idx)
+    for i, pos in enumerate(samples_pos):
+        frame_nr = frame_nrs[pos]
+        rows, cols_px = extract_edge_points(mat_data.outer_cage_edge, pos)
         if rows is None or len(rows) == 0:
             continue
 
-        hx = mat_data.outer_x_center[f_idx]
-        hy = mat_data.outer_y_center[f_idx]
-        hr = mat_data.outer_radius[f_idx]
+        hx = mat_data.outer_x_center[pos]
+        hy = mat_data.outer_y_center[pos]
+        hr = mat_data.outer_radius[pos]
         d_h = circle_point_distances(rows, cols_px, hx, hy, hr)
-        samples_frames_holland[i] = np.sqrt(np.mean(d_h ** 2))
+        rmse_holland[i] = np.sqrt(np.mean(d_h ** 2))
 
-        row_impl = get_impl_row(csv_df, f_idx)
+        row_impl = get_impl_row(csv_by_frame_nr, frame_nr)
         if row_impl is None:
             continue
         cu = float(row_impl["x_center"])
@@ -246,9 +251,9 @@ def compute_rmse(frames, mat_data, csv_df, n_rmse_samples):
         b  = float(row_impl["b"])
         th = float(row_impl["angle_deg"]) * np.pi / 180.0
         d_i = ellipse_point_distances(rows, cols_px, cu, cv, a, b, th)
-        samples_frames_methode[i] = np.sqrt(np.mean(d_i ** 2))
+        rmse_methode[i] = np.sqrt(np.mean(d_i ** 2))
 
-    return samples_frames, samples_frames_holland, samples_frames_methode
+    return sample_frame_nrs, samples_pos, rmse_holland, rmse_methode
 
 
 def plot_rmse(samples_frames, samples_frames_holland, samples_frames_methode, base_name, plot_dir,
@@ -280,7 +285,7 @@ def plot_rmse(samples_frames, samples_frames_holland, samples_frames_methode, ba
     ax.axhline(mean_i, color="#1f77b4", linewidth=1.5, linestyle="-.",
                label=f"Mittelwert Impl. = {mean_i:.3f} {unit}")
 
-    ax.set_xlabel("Frame-Index [–]", fontsize=12)
+    ax.set_xlabel("Frame-Nr. [–]", fontsize=12)
     ax.set_ylabel(f"RMSE der Außenkantenpunkte [{unit}]", fontsize=12)
     ax.legend(fontsize=10, loc="upper right")
     ax.grid(True, which="both", linestyle="--", linewidth=0.5, alpha=0.7)
@@ -296,43 +301,42 @@ def plot_rmse(samples_frames, samples_frames_holland, samples_frames_methode, ba
     return out
 
 
-def plot_overlay(samples_frames, mat_data, csv_df, base_name, plot_dir):
+def plot_overlay(sample_frame_nrs, sample_h_positions, mat_data, csv_by_frame_nr,
+                 base_name, plot_dir):
     """
-    Plot 2b: Overlay 4 zufaellig gleichmaessig verteilte Frames (2x2 Grid).
+    Plot 2b: Overlay 4 gleichmäßig verteilte Frames (2x2 Grid).
     Kantenpunkte + Holland-Kreis + Implementierte Ellipse.
+
+    sample_frame_nrs   : signed frame-nrs (für Titel + Ouellet-Lookup)
+    sample_h_positions : 0-basierte Holland-Array-Positionen (für mat_data-Zugriff)
     """
     N_OV = 4
-    ov_idx    = np.linspace(0, len(samples_frames) - 1, N_OV, dtype=int)
-    ov_frames = [int(samples_frames[i]) for i in ov_idx]
+    ov_idx    = np.linspace(0, len(sample_frame_nrs) - 1, N_OV, dtype=int)
+    ov_frame_nrs = [int(sample_frame_nrs[i]) for i in ov_idx]
+    ov_h_pos     = [int(sample_h_positions[i]) for i in ov_idx]
 
     fig, axes = plt.subplots(2, 2, figsize=(16, 14))
-    #fig.suptitle(
-    #    "Visualisierung über vier gleichmäßig verteilte Frames:\n"
-    #    "Gefittete Kontur (Holland-Algorithmus und Implementierte Methode)\n"
-    #    "vs. Außenkantenpunkte (outerCageInnerEdge)",
-    #    fontsize=13, fontweight="bold",
-    #)
 
-    for plot_pos, f_idx in enumerate(ov_frames):
+    for plot_pos, (frame_nr, h_pos) in enumerate(zip(ov_frame_nrs, ov_h_pos)):
         ax = axes[plot_pos // 2][plot_pos % 2]
 
         # Kantenpunkte
-        rows, cols_px = extract_edge_points(mat_data["outerCageInnerEdge"], f_idx)
+        rows, cols_px = extract_edge_points(mat_data["outerCageInnerEdge"], h_pos)
         if rows is not None and len(rows) > 0:
             ax.scatter(cols_px, rows, s=0.5, color="black", alpha=0.35,
                        label="Außenkantenpunkte", zorder=1, rasterized=True)
 
         # Holland-Kreis
-        hx = mat_data.outer_x_center[f_idx]
-        hy = mat_data.outer_y_center[f_idx]
-        hr = mat_data.outer_radius[f_idx]
+        hx = mat_data.outer_x_center[h_pos]
+        hy = mat_data.outer_y_center[h_pos]
+        hr = mat_data.outer_radius[h_pos]
         t  = np.linspace(0, 2 * np.pi, 360)
         ax.plot(hx + hr * np.cos(t), hy + hr * np.sin(t),
                 color="#d62728", linewidth=2.0, label="Holland-Algorithmus (Kreis)", zorder=3)
         ax.plot(hx, hy, "x", color="#d62728", markersize=10, markeredgewidth=2, zorder=4)
 
         # Implementierte Ellipse
-        row_impl = get_impl_row(csv_df, f_idx)
+        row_impl = get_impl_row(csv_by_frame_nr, frame_nr)
         if row_impl is not None:
             cu = float(row_impl["x_center"])
             cv = float(row_impl["y_center"])
@@ -349,7 +353,7 @@ def plot_overlay(samples_frames, mat_data, csv_df, base_name, plot_dir):
         ax.set_xlim(0, 1024)
         ax.set_ylim(1024, 0)
         ax.set_aspect("equal")
-        ax.set_title(f"Frame {f_idx}", fontsize=12, fontweight="bold")
+        ax.set_title(f"Frame {frame_nr}", fontsize=12, fontweight="bold")
         ax.set_xlabel("u [px]", fontsize=11)
         ax.set_ylabel("v [px]", fontsize=11)
         ax.tick_params(axis="both", labelsize=10)
@@ -590,16 +594,17 @@ class ValidationGUI:
                 self._set_status(f"[{i+1}/{n_pairs}] Lade: {base}…")
 
                 mat_data = load_mat_file(mat_path)
-                csv_df   = load_csv_file(csv_path)
+                csv_df   = load_csv_file(csv_path)          # bereits nach frame_nr sortiert
+                csv_by_frame_nr = csv_df.set_index('frame_nr')
 
-                n_frames = min(mat_data.n_frames, len(csv_df))
-                frames   = np.arange(n_frames)
+                n_common  = min(mat_data.n_frames, len(csv_df))
+                frame_nrs = csv_df['frame_nr'].values[:n_common]  # signed ints: x-Achse
 
-                # Mittelpunkt-Abstand
-                hu = mat_data.outer_x_center[:n_frames]
-                hv = mat_data.outer_y_center[:n_frames]
-                iu = csv_df["x_center"].values[:n_frames]
-                iv = csv_df["y_center"].values[:n_frames]
+                # Mittelpunkt-Abstand (positionell ausgerichtet, da beide nach frame_nr sortiert)
+                hu = mat_data.outer_x_center[:n_common]
+                hv = mat_data.outer_y_center[:n_common]
+                iu = csv_df["x_center"].values[:n_common]
+                iv = csv_df["y_center"].values[:n_common]
                 dist_px = euclidean_distance(hu, hv, iu, iv)
 
                 scale = mat_data.pixel_to_mm if use_mm else 1.0
@@ -607,24 +612,25 @@ class ValidationGUI:
                 dist_plot = dist_px * scale
 
                 self._set_status(f"[{i+1}/{n_pairs}] Plot 1/2: Mittelpunkt-Abstand…")
-                p1 = plot_center_distance(frames, dist_plot, base, plot_dir, unit)
+                p1 = plot_center_distance(frame_nrs, dist_plot, base, plot_dir, unit)
                 saved.append(p1)
                 self._set_progress((i + 0.5) / n_pairs * 100)
 
                 if mat_data.outer_cage_edge is not None:
                     self._set_status(f"[{i+1}/{n_pairs}] RMSE berechnen ({n_frames_samples} Frames)…")
-                    samples_frames, rmse_h_px, rmse_i_px = compute_rmse(
-                        frames, mat_data, csv_df, n_frames_samples)
+                    sample_frame_nrs, sample_h_pos, rmse_h_px, rmse_i_px = compute_rmse(
+                        frame_nrs, mat_data, csv_by_frame_nr, n_frames_samples)
                     rmse_h_plot = rmse_h_px * scale
                     rmse_i_plot = rmse_i_px * scale
 
                     self._set_status(f"[{i+1}/{n_pairs}] Plot 2a: RMSE-Verlauf…")
-                    p2a = plot_rmse(samples_frames, rmse_h_plot, rmse_i_plot,
+                    p2a = plot_rmse(sample_frame_nrs, rmse_h_plot, rmse_i_plot,
                                     base, plot_dir, n_frames_samples, unit)
                     saved.append(p2a)
 
                     self._set_status(f"[{i+1}/{n_pairs}] Plot 2b: Overlay-Frames…")
-                    p2b = plot_overlay(samples_frames, mat_data, csv_df, base, plot_dir)
+                    p2b = plot_overlay(sample_frame_nrs, sample_h_pos,
+                                       mat_data, csv_by_frame_nr, base, plot_dir)
                     saved.append(p2b)
                 else:
                     self._set_status("⚠ outerCageInnerEdge nicht verfügbar – Plot 2 übersprungen.")

@@ -22,6 +22,7 @@ Speichern : Enter   (S ist für Pan reserviert!)
 Abbruch   : ESC
 """
 
+import re
 import sys
 import json
 import cv2
@@ -52,9 +53,8 @@ class ROISelector:
         self.H, self.W = self.src.shape[:2]
         self.title = title
 
-        s = min(860 / self.W, 860 / self.H, 1.0)
-        self.dw = max(1, int(self.W * s))
-        self.dh = max(1, int(self.H * s))
+        self.dw = self.W   # Fenster in originaler Bildgröße
+        self.dh = self.H
 
         self.zoom  = 1.0
         self.pan_x = 0
@@ -456,13 +456,17 @@ class ROIManager:
         }
 
     def _find_first_tif(self) -> Path:
-        """Gibt das erste TIF-Bild im Quellordner zurück (nach Name sortiert)."""
-        files = sorted(self.folder.glob(self.TIF_PATTERN_PRIMARY))
+        """Gibt das TIF mit der niedrigsten frame_nr zurück (signed integer aus Dateiname)."""
+        def _frame_nr(p: Path) -> int:
+            m = re.search(r'(-?\d+)\.tif$', p.name)
+            return int(m.group(1)) if m else 0
+
+        files = list(self.folder.glob(self.TIF_PATTERN_PRIMARY))
         if not files:
-            files = sorted(self.folder.glob(self.TIF_PATTERN_FALLBACK))
+            files = list(self.folder.glob(self.TIF_PATTERN_FALLBACK))
         if not files:
             raise FileNotFoundError(f"Keine .tif-Dateien in {self.folder}")
-        return files[0]
+        return min(files, key=_frame_nr)
 
     @staticmethod
     def _print_loaded(cache: dict) -> None:

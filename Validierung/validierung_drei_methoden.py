@@ -10,11 +10,11 @@ Vergleich der Mittelpunkt-Genauigkeit auf denselben Testframes:
                enthält 'frame_nr'-Spalte)
 
 Frame-Matching-Logik:
-    Yang-CSV enthält 'filename' als primären Join-Key (z.B. 'frame_0001.tif').
-    Darüber werden Holland und Ouellet auf dieselben Frames reduziert.
-    Holland-Array-Index wird aus der Zahl im Dateinamen abgeleitet (- offset).
-    Ouellet-Join erfolgt per 'filename'-Spalte; 'frame_nr' nur als Fallback
-    für ältere CSVs ohne 'filename'-Spalte.
+    Alle drei CSVs werden nach frame_nr (signed integer) sortiert.
+    frame_nr ist der primäre Join-Key für Holland, Ouellet und Yang.
+    Holland-Array-Position i = i-te Zeile der nach frame_nr sortierten Ouellet-CSV.
+    Yang enthält nur Testframes (Teilmenge); gemeinsame frame_nr-Werte
+    bilden die Schnittmenge aller drei Methoden.
 
 Plots:
     A) Abweichungsvergleich (Zeitverlauf + Histogramm)
@@ -53,7 +53,7 @@ def load_mat_file(mat_path) -> EvalParams:
 
 
 def load_csv_file(csv_path, required_cols):
-    """Lädt CSV und prüft Pflicht-Spalten."""
+    """Lädt CSV, prüft Pflicht-Spalten und sortiert nach frame_nr."""
     df = pd.read_csv(csv_path)
     missing = required_cols - set(df.columns)
     if missing:
@@ -61,6 +61,7 @@ def load_csv_file(csv_path, required_cols):
             f"CSV '{os.path.basename(csv_path)}' fehlt Spalten: {missing}\n"
             f"Vorhandene Spalten: {list(df.columns)}"
         )
+    df = df.sort_values('frame_nr').reset_index(drop=True)
     return df
 
 
@@ -68,48 +69,34 @@ def load_csv_file(csv_path, required_cols):
 # FRAME-MATCHING: Holland / Ouellet / Yang auf gemeinsame Testframes
 # ===========================================================================
 
-def build_aligned_arrays(mat_data, ouellet_df, yang_df, frame_nr_offset):
+def build_aligned_arrays(mat_data, ouellet_df, yang_df):
     """
-    Baut gemeinsame, nach filename ausgerichtete Arrays für alle drei Methoden.
+    Baut gemeinsame, nach frame_nr ausgerichtete Arrays für alle drei Methoden.
 
-    Yang-CSV enthält 'filename' als primären Anker (z.B. 'frame_0001.tif').
-    Holland und Ouellet werden auf genau diese Frames reduziert.
-    Der Holland-Array-Index wird aus der Zahl im Dateinamen abgeleitet.
+    Alle CSVs sind bereits nach frame_nr (signed int) sortiert.
+    Holland-Array-Position i = i-te Zeile der sortierten Ouellet-CSV.
+    Yang enthält nur Testframes; gemeinsame frame_nr-Werte bilden die Schnittmenge.
 
     Parameter
     ----------
-    mat_data         : dict aus load_mat_file()
-    ouellet_df       : DataFrame aus Ouellet-CSV (bevorzugt 'filename'-Spalte)
-    yang_df          : DataFrame aus Yang-CSV (muss 'filename' enthalten)
-    frame_nr_offset  : int, 0 oder 1
-                       1 → Dateinamen beginnen bei frame_0001 (Standard)
-                           Holland-Index = Dateinummer - 1
-                       0 → Dateinamen beginnen bei frame_0000
-                           Holland-Index = Dateinummer
+    mat_data   : EvalParams aus load_mat_file()
+    ouellet_df : DataFrame (muss 'frame_nr', 'x_center', 'y_center' enthalten)
+    yang_df    : DataFrame (muss 'frame_nr', 'x_center', 'y_center' enthalten)
 
     Rückgabe
     --------
-    frames   : np.ndarray [N]  – Dateinummern der gemeinsamen Testframes
-    hu, hv   : np.ndarray [N]  – Holland x/y
-    ou, ov   : np.ndarray [N]  – Ouellet x/y
-    yu, yv   : np.ndarray [N]  – Yang x/y  (NaN wenn kein Mittelpunkt)
-    n_skipped: int              – übersprungene Frames
+    frames   : np.ndarray [N] int – frame_nr der gemeinsamen Testframes
+    hu, hv   : np.ndarray [N]     – Holland x/y
+    ou, ov   : np.ndarray [N]     – Ouellet x/y
+    yu, yv   : np.ndarray [N]     – Yang x/y (NaN wenn kein Mittelpunkt)
+    n_skipped: int
     """
-    n_holland = mat_data.n_frames
+    # Lookup-Strukturen (beide bereits sortiert durch load_csv_file)
+    ouellet_by_fnr = ouellet_df.set_index('frame_nr')
+    yang_by_fnr    = yang_df.set_index('frame_nr')
 
-    # Yang-Filenames als primärer Anker
-    yang_filenames = yang_df["filename"].values  # z.B. 'frame_0001.tif'
-
-    # Ouellet: filename bevorzugen, frame_nr als Fallback für ältere CSVs
-    if "filename" in ouellet_df.columns:
-        ouellet_indexed = ouellet_df.set_index("filename")
-        ouellet_key = "filename"
-    elif "frame_nr" in ouellet_df.columns:
-        ouellet_indexed = ouellet_df.set_index("frame_nr")
-        ouellet_key = "frame_nr"
-    else:
-        ouellet_indexed = None
-        ouellet_key = None
+    # Holland-Position: frame_nr → 0-basierter Array-Index (via sortierter Ouellet-Reihenfolge)
+    holland_pos = {int(fnr): i for i, fnr in enumerate(ouellet_df['frame_nr'].values)}
 
     frames_list = []
     hu_list, hv_list = [], []
@@ -117,68 +104,56 @@ def build_aligned_arrays(mat_data, ouellet_df, yang_df, frame_nr_offset):
     yu_list, yv_list = [], []
     n_skipped = 0
 
-    for i, fname in enumerate(yang_filenames):
-        # Holland-Index aus Dateiname ableiten
-        m = re.search(r'(\d+)', str(fname))
-        if m is None:
-            print(f"  [WARN] Keine Zahl in Dateiname '{fname}' – übersprungen.")
+    for frame_nr in yang_df['frame_nr'].values:
+        frame_nr = int(frame_nr)
+
+        # Holland-Position ermitteln
+        if frame_nr not in holland_pos:
+            print(f"  [WARN] frame_nr={frame_nr} nicht in Ouellet-CSV – übersprungen.")
             n_skipped += 1
             continue
-        fn = int(m.group(1))
-        h_idx = fn - frame_nr_offset
-        if h_idx < 0 or h_idx >= n_holland:
-            print(f"  [WARN] filename={fname} → Holland-Index {h_idx} außerhalb "
-                  f"[0, {n_holland-1}] – übersprungen.")
+        h_pos = holland_pos[frame_nr]
+        if h_pos >= mat_data.n_frames:
+            print(f"  [WARN] frame_nr={frame_nr} → Holland-Pos {h_pos} außerhalb – übersprungen.")
             n_skipped += 1
             continue
 
-        # Holland
-        hu_val = float(mat_data.outer_x_center[h_idx])
-        hv_val = float(mat_data.outer_y_center[h_idx])
+        hu_val = float(mat_data.outer_x_center[h_pos])
+        hv_val = float(mat_data.outer_y_center[h_pos])
 
-        # Ouellet – Lookup per filename (primär) oder frame_nr (Fallback)
-        if ouellet_indexed is not None:
-            lookup_key = fname if ouellet_key == "filename" else fn
-            if lookup_key in ouellet_indexed.index:
-                row_o = ouellet_indexed.loc[lookup_key]
-                if isinstance(row_o, pd.DataFrame):
-                    row_o = row_o.iloc[0]
-                    print(f"  [WARN] filename={fname} hat mehrere Ouellet-Einträge – ersten verwendet.")
-                ou_val = float(row_o["x_center"])
-                ov_val = float(row_o["y_center"])
-            else:
-                print(f"  [WARN] filename={fname} nicht in Ouellet-CSV – NaN gesetzt.")
-                ou_val = ov_val = np.nan
-        else:
-            o_idx = fn - frame_nr_offset
-            if 0 <= o_idx < len(ouellet_df):
-                row_o  = ouellet_df.iloc[o_idx]
-                ou_val = float(row_o["x_center"])
-                ov_val = float(row_o["y_center"])
-            else:
-                print(f"  [WARN] filename={fname} → Ouellet-Zeile {o_idx} "
-                      f"außerhalb [0, {len(ouellet_df)-1}] – NaN gesetzt.")
-                ou_val = ov_val = np.nan
+        # Ouellet
+        try:
+            row_o = ouellet_by_fnr.loc[frame_nr]
+            if isinstance(row_o, pd.DataFrame):
+                row_o = row_o.iloc[0]
+            ou_val = float(row_o["x_center"])
+            ov_val = float(row_o["y_center"])
+        except KeyError:
+            print(f"  [WARN] frame_nr={frame_nr} nicht in Ouellet-CSV – NaN gesetzt.")
+            ou_val = ov_val = np.nan
 
-        # Yang (NaN-Werte aus CSV bleiben erhalten)
-        yang_row = yang_df.iloc[i]
-        yu_val_raw = yang_row["x_center"]
-        yv_val_raw = yang_row["y_center"]
-        yu_val = float(yu_val_raw) if pd.notna(yu_val_raw) else np.nan
-        yv_val = float(yv_val_raw) if pd.notna(yv_val_raw) else np.nan
+        # Yang
+        try:
+            row_y = yang_by_fnr.loc[frame_nr]
+            if isinstance(row_y, pd.DataFrame):
+                row_y = row_y.iloc[0]
+            yu_val = float(row_y["x_center"]) if pd.notna(row_y["x_center"]) else np.nan
+            yv_val = float(row_y["y_center"]) if pd.notna(row_y["y_center"]) else np.nan
+        except KeyError:
+            yu_val = yv_val = np.nan
 
-        frames_list.append(fn)
-        hu_list.append(hu_val);  hv_list.append(hv_val)
-        ou_list.append(ou_val);  ov_list.append(ov_val)
-        yu_list.append(yu_val);  yv_list.append(yv_val)
+        frames_list.append(frame_nr)
+        hu_list.append(hu_val); hv_list.append(hv_val)
+        ou_list.append(ou_val); ov_list.append(ov_val)
+        yu_list.append(yu_val); yv_list.append(yv_val)
 
     frames = np.array(frames_list, dtype=int)
-    hu = np.array(hu_list);   hv = np.array(hv_list)
-    ou = np.array(ou_list);   ov = np.array(ov_list)
-    yu = np.array(yu_list);   yv = np.array(yv_list)
+    hu = np.array(hu_list); hv = np.array(hv_list)
+    ou = np.array(ou_list); ov = np.array(ov_list)
+    yu = np.array(yu_list); yv = np.array(yv_list)
 
     print(f"  Frame-Matching: {len(frames)} gemeinsame Testframes"
-          f"{f', {n_skipped} uebersprungen' if n_skipped else ''}.")
+          f"{f', {n_skipped} übersprungen' if n_skipped else ''}.")
 
     return frames, hu, hv, ou, ov, yu, yv, n_skipped
 
@@ -453,36 +428,25 @@ class ValidationGUI:
         tk.Radiobutton(unit_frame, text="Millimeter [mm]",
                        variable=self.unit_var, value="mm").pack(side="left", padx=(12, 0))
 
-        # Frame-Nr. Offset
-        tk.Label(self.root, text="Frame-Nr. startet bei:",
-                 font=("Helvetica", 11)).grid(row=8, column=0, sticky="w", **pad)
-        self.frame_offset_var = tk.IntVar(value=1)
-        frame_offset_frame = tk.Frame(self.root)
-        frame_offset_frame.grid(row=8, column=1, sticky="w", padx=(0, 6), pady=6)
-        tk.Radiobutton(frame_offset_frame, text="1  (frame_0001.tif)",
-                       variable=self.frame_offset_var, value=1).pack(side="left")
-        tk.Radiobutton(frame_offset_frame, text="0  (frame_0000.tif)",
-                       variable=self.frame_offset_var, value=0).pack(side="left", padx=(12, 0))
-
         ttk.Separator(self.root, orient="horizontal").grid(
-            row=9, column=0, columnspan=3, sticky="ew", padx=10, pady=6
+            row=8, column=0, columnspan=3, sticky="ew", padx=10, pady=6
         )
 
         self.summary_label = tk.Label(
             self.root, text="", font=("Helvetica", 10), fg="#333333", justify="left",
         )
-        self.summary_label.grid(row=10, column=0, columnspan=3, sticky="w", padx=12, pady=2)
+        self.summary_label.grid(row=9, column=0, columnspan=3, sticky="w", padx=12, pady=2)
 
         self.progress_var = tk.DoubleVar()
         ttk.Progressbar(
             self.root, variable=self.progress_var,
             maximum=100, length=450, mode="determinate",
-        ).grid(row=11, column=0, columnspan=3, padx=12, pady=6)
+        ).grid(row=10, column=0, columnspan=3, padx=12, pady=6)
 
         self.status_label = tk.Label(
             self.root, text="", font=("Helvetica", 10), fg="#555555"
         )
-        self.status_label.grid(row=12, column=0, columnspan=3, pady=2)
+        self.status_label.grid(row=11, column=0, columnspan=3, pady=2)
 
         self.run_btn = tk.Button(
             self.root,
@@ -492,7 +456,7 @@ class ValidationGUI:
             padx=20, pady=8,
             command=self._start_analysis,
         )
-        self.run_btn.grid(row=13, column=0, columnspan=3, pady=(10, 16))
+        self.run_btn.grid(row=12, column=0, columnspan=3, pady=(10, 16))
 
     # ------------------------------------------------------------------
     def _select_mat(self):
@@ -599,8 +563,6 @@ class ValidationGUI:
 
         use_mm = self.unit_var.get() == "mm"
 
-        frame_nr_offset = self.frame_offset_var.get()
-
         self.run_btn.config(state="disabled")
         self.progress_var.set(0)
         self._set_status("Analyse läuft...")
@@ -609,12 +571,12 @@ class ValidationGUI:
             list(self.mat_paths),
             list(self.csv_paths),
             list(self.yang_paths) if self.yang_paths else None,
-            plot_dir, use_mm, frame_nr_offset,
+            plot_dir, use_mm,
         )
 
     # ------------------------------------------------------------------
     def _run_analysis(self, mat_paths, csv_paths, yang_paths,
-                      plot_dir, use_mm, frame_nr_offset):
+                      plot_dir, use_mm):
         os.makedirs(plot_dir, exist_ok=True)
         n_pairs  = len(mat_paths)
         has_yang = yang_paths is not None
@@ -626,7 +588,8 @@ class ValidationGUI:
                 self._set_status(f"[{i+1}/{n_pairs}] Lade Daten: {base}...")
 
                 mat_data   = load_mat_file(mat_path)
-                ouellet_df = load_csv_file(csv_path, required_cols={"x_center", "y_center"})
+                ouellet_df = load_csv_file(
+                    csv_path, required_cols={"frame_nr", "x_center", "y_center"})
 
                 # Yang laden (optional)
                 yang_df = None
@@ -634,7 +597,7 @@ class ValidationGUI:
                     self._set_status(f"[{i+1}/{n_pairs}] Lade Yang-CSV...")
                     yang_df = load_csv_file(
                         yang_paths[i],
-                        required_cols={"filename", "x_center", "y_center"},
+                        required_cols={"frame_nr", "x_center", "y_center"},
                     )
 
                 # Frame-Matching
@@ -642,27 +605,26 @@ class ValidationGUI:
 
                 if has_yang:
                     frames, hu, hv, ou, ov, yu, yv, n_skip = build_aligned_arrays(
-                        mat_data, ouellet_df, yang_df, frame_nr_offset
+                        mat_data, ouellet_df, yang_df
                     )
                     if len(frames) == 0:
                         messagebox.showerror(
                             "Fehler",
-                            f"Kein einziger gemeinsamer Frame nach Matching!\n"
-                            f"Prüfe frame_nr-Offset (aktuell: {frame_nr_offset}) "
-                            f"und Spalten der CSVs."
+                            "Kein einziger gemeinsamer Frame nach Matching!\n"
+                            "Prüfe frame_nr-Spalten in Ouellet- und Yang-CSV."
                         )
                         return
                 else:
-                    # Nur Holland + Ouellet: sequentielles Matching
-                    n_frames = min(mat_data.n_frames, len(ouellet_df))
-                    frames = np.arange(n_frames)
-                    hu = mat_data.outer_x_center[:n_frames]
-                    hv = mat_data.outer_y_center[:n_frames]
-                    ou = ouellet_df["x_center"].values[:n_frames].astype(float)
-                    ov = ouellet_df["y_center"].values[:n_frames].astype(float)
-                    yu = np.full(n_frames, np.nan)
-                    yv = np.full(n_frames, np.nan)
-                    print(f"  Sequentielles Matching: {n_frames} Frames.")
+                    # Nur Holland + Ouellet: positionell ausgerichtet (beide nach frame_nr sortiert)
+                    n_common = min(mat_data.n_frames, len(ouellet_df))
+                    frames = ouellet_df['frame_nr'].values[:n_common]
+                    hu = mat_data.outer_x_center[:n_common]
+                    hv = mat_data.outer_y_center[:n_common]
+                    ou = ouellet_df["x_center"].values[:n_common].astype(float)
+                    ov = ouellet_df["y_center"].values[:n_common].astype(float)
+                    yu = np.full(n_common, np.nan)
+                    yv = np.full(n_common, np.nan)
+                    print(f"  Sequentielles Matching (Ouellet): {n_common} Frames.")
 
                 # Abweichungen von Holland
                 dist_ouellet = euclidean_distance(hu, hv, ou, ov)

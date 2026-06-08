@@ -151,15 +151,10 @@ class MaskQuality:
 # DATEN LADEN – aus .mat (Hauptweg) oder CSV (Fallback)
 # ===========================================================================
 
-def _sort_key(filename: str) -> tuple:
-    """
-    Sortierschlüssel: numerischer Index aufsteigend,
-    Bindestrich-Dateien zuletzt.
-    """
-    has_dash = '-' in filename
-    match = re.search(r'(\d+)', filename)
-    num = int(match.group(1)) if match else 0
-    return (has_dash, num)
+def _sort_key(filename: str) -> int:
+    """Vorzeichenbehafteter Frame-Index aus Dateiname: 'Y Camera-001500.tif' → -1500."""
+    m = re.search(r'(-?\d+)', filename)
+    return int(m.group(1)) if m else 0
 
 def load_from_mat(mat_path: str, csv_path: str) -> list[HollandResult]:
     """

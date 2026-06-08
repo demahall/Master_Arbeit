@@ -16,8 +16,8 @@ Verwendung (aus Projektstamm):
     python Yang_Algorithmus/mittelpunkt_csv.py --checkpoint <pfad>
 
 CSV-Spalten:
-    filename          Dateiname (z.B. 'frame_0001.tif')  ← primärer Join-Key
-    frame_nr          Framenummer als Integer (aus Dateiname)
+    filename          Echter Dateiname (z.B. 'Y Camera-000001.tif')
+    frame_nr          Vorzeichenbehafteter Frame-Index (aus Dateiname; negativ = vor Trigger)
     x_center          Mittelpunkt x [Original-px, 0–1024]
     y_center          Mittelpunkt y [Original-px, 0–1024]
     inferenz_zeit_ms  Inferenz + Kreisfit pro Bild [ms]
@@ -67,7 +67,10 @@ class InferenceDataset(Dataset):
     def __init__(self, tif_dir: Path, image_size: int = 512):
         self.tif_dir    = Path(tif_dir)
         self.image_size = image_size
-        self.image_paths = sorted(self.tif_dir.glob("*.tif"))
+        self.image_paths = sorted(
+            self.tif_dir.glob("*.tif"),
+            key=lambda p: int(re.search(r'(-?\d+)\.tif$', p.name).group(1))
+        )
         if not self.image_paths:
             raise FileNotFoundError(f"Keine .tif-Dateien gefunden in: {tif_dir}")
 
@@ -107,9 +110,9 @@ class InferenceDataset(Dataset):
 # ===========================================================================
 
 def _parse_frame_nr(image_id: str) -> int:
-    """'frame_0001.tif' → 1.  Kein Muster gefunden → -1."""
-    m = re.search(r'(\d+)', image_id)
-    return int(m.group(1)) if m else -1
+    """'Y Camera-000001.tif' → -1,  'Y Camera000001.tif' → 1.  Kein Muster → 0."""
+    m = re.search(r'(-?\d+)\.tif$', image_id)
+    return int(m.group(1)) if m else 0
 
 
 @torch.no_grad()
