@@ -238,10 +238,12 @@ def compute_rmse(frame_nrs, mat_data, csv_by_frame_nr, n_rmse_samples):
         if rows is None or len(rows) == 0:
             continue
 
-        hx = mat_data.outer_x_center[pos]
-        hy = mat_data.outer_y_center[pos]
-        hr = mat_data.outer_radius[pos]
-        d_h = circle_point_distances(rows, cols_px, hx, hy, hr)
+        hx = mat_data.cage_outer.x_center[pos]
+        hy = mat_data.cage_outer.y_center[pos]
+        ha = mat_data.cage_outer.a[pos]
+        hb = mat_data.cage_outer.b[pos]
+        ht = mat_data.cage_outer.alpha[pos]
+        d_h = ellipse_point_distances(rows, cols_px, hx, hy, ha, hb, ht)
         rmse_holland[i] = np.sqrt(np.mean(d_h ** 2))
 
         row_impl = get_impl_row(csv_by_frame_nr, frame_nr)
@@ -276,7 +278,7 @@ def plot_rmse(samples_frames, samples_frames_holland, samples_frames_methode, ba
     ax.plot(samples_frames, samples_frames_holland,
             color="#d62728", linewidth=1.2, alpha=0.85,
             marker="o", markersize=4,
-            label="Holland-Algorithmus (Newton-Kreis)")
+            label="Holland-Algorithmus (Zhou-Ellipse)")
     ax.plot(samples_frames, samples_frames_methode,
             color="#1f77b4", linewidth=1.2, alpha=0.85,
             marker="s", markersize=4,
@@ -329,13 +331,17 @@ def plot_overlay(sample_frame_nrs, sample_h_positions, mat_data, csv_by_frame_nr
             ax.scatter(cols_px, rows, s=0.5, color="black", alpha=0.35,
                        label="Außenkantenpunkte", zorder=1, rasterized=True)
 
-        # Holland-Kreis
-        hx = mat_data.outer_x_center[h_pos]
-        hy = mat_data.outer_y_center[h_pos]
-        hr = mat_data.outer_radius[h_pos]
-        t  = np.linspace(0, 2 * np.pi, 360)
-        ax.plot(hx + hr * np.cos(t), hy + hr * np.sin(t),
-                color="#d62728", linewidth=2.0, label="Holland-Algorithmus (Kreis)", zorder=3)
+        # Holland-Ellipse (Zhou)
+        hx = mat_data.cage_outer.x_center[h_pos]
+        hy = mat_data.cage_outer.y_center[h_pos]
+        ha = mat_data.cage_outer.a[h_pos]
+        hb = mat_data.cage_outer.b[h_pos]
+        ht = mat_data.cage_outer.alpha[h_pos]
+        t_h = np.linspace(0, 2 * np.pi, 360)
+        xe_h = hx + ha * np.cos(t_h) * np.cos(ht) - hb * np.sin(t_h) * np.sin(ht)
+        ye_h = hy + ha * np.cos(t_h) * np.sin(ht) + hb * np.sin(t_h) * np.cos(ht)
+        ax.plot(xe_h, ye_h,
+                color="#d62728", linewidth=2.0, label="Holland-Algorithmus (Zhou-Ellipse)", zorder=3)
         ax.plot(hx, hy, "x", color="#d62728", markersize=10, markeredgewidth=2, zorder=4)
 
         # Implementierte Ellipse
@@ -606,11 +612,11 @@ class ValidationGUI:
                 valid_in_csv  = valid_idx[valid_idx < len(csv_df)]
                 csv_valid     = csv_df.iloc[valid_in_csv].reset_index(drop=True)
 
-                n_common  = min(len(mat_data.outer_x_center), len(csv_valid))
+                n_common  = min(len(mat_data.cage_outer.x_center), len(csv_valid))
                 frame_nrs = csv_valid['frame_nr'].values[:n_common]  # signed ints: x-Achse
 
-                hu = mat_data.outer_x_center[:n_common]
-                hv = mat_data.outer_y_center[:n_common]
+                hu = mat_data.cage_outer.x_center[:n_common]
+                hv = mat_data.cage_outer.y_center[:n_common]
                 iu = csv_valid["x_center"].values[:n_common]
                 iv = csv_valid["y_center"].values[:n_common]
                 dist_px = euclidean_distance(hu, hv, iu, iv)

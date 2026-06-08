@@ -27,6 +27,7 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 - [ ] **`by_config=True`** in `test_dataset.py` – Verify or remove; not in actual `split_dataset` signature
 - [ ] **`check_point_path` resume logic** in `run.py` – Clarify: always active or only explicit?
 - [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline).
+- [ ] **Circle Fit -> EllipseFit** – evalparams.py nehmen die Zhou Werten für den Mittelpunkt und andere Ellipsenparameter. Bitte checken für betroffene Skript wie mask_generator in Yang_Algorithmus sowie Validierung und Visualisierungsskript
       
 
 **Not yet:** CircleFit → EllipseFit, Phase 7 (domain adaptation), Kontaktstelle derivation.

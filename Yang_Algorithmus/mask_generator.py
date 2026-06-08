@@ -23,7 +23,7 @@ Schritt 3 – TIF-Bildverzeichnis auswählen
     und optional für Debug-Overlays.
 
 Schritt 4 – Parameter laden und zusammenführen (intern)
-    mat_loader lädt cageNewtonInner und cageNewtonOuter aus der .mat.
+    mat_loader lädt cageZhouInner und cageZhouOuter aus der .mat.
     Bildnamen aus der CSV werden den Frames zugeordnet.
 
 Schritt 5 – Masken erzeugen
@@ -196,17 +196,18 @@ def load_from_mat(mat_path: str, csv_path: str) -> list[HollandResult]:
     # -- HollandResult-Liste bauen --
 
     for i in range(n):
+        # TODO Task 3: CircleFit → EllipseFit; generate_ring_mask → cv2.ellipse(cage_outer/inner)
         results.append(HollandResult(
             image_id=filenames[i],
             inner_circle=CircleFit(
-                cx=float(params.inner_x_center[i]) if params.inner_x_center is not None else 0.0,
-                cy=float(params.inner_y_center[i]) if params.inner_y_center is not None else 0.0,
-                r=float(params.inner_radius[i])    if params.inner_radius    is not None else 0.0,
+                cx=float(params.cage_inner.x_center[i]) if params.cage_inner is not None else 0.0,
+                cy=float(params.cage_inner.y_center[i]) if params.cage_inner is not None else 0.0,
+                r=float((params.cage_inner.a[i] + params.cage_inner.b[i]) / 2) if params.cage_inner is not None else 0.0,
             ),
             outer_circle=CircleFit(
-                cx=float(params.outer_x_center[i]),
-                cy=float(params.outer_y_center[i]),
-                r=float(params.outer_radius[i]),
+                cx=float(params.cage_outer.x_center[i]),
+                cy=float(params.cage_outer.y_center[i]),
+                r=float((params.cage_outer.a[i] + params.cage_outer.b[i]) / 2),
             ),
         ))
 

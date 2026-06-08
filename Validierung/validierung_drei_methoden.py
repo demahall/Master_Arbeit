@@ -126,8 +126,8 @@ def build_aligned_arrays(mat_data, ouellet_df, yang_df):
             n_skipped += 1
             continue
 
-        hu_val = float(mat_data.outer_x_center[h_pos])
-        hv_val = float(mat_data.outer_y_center[h_pos])
+        hu_val = float(mat_data.cage_outer.x_center[h_pos])
+        hv_val = float(mat_data.cage_outer.y_center[h_pos])
 
         # Ouellet
         try:
@@ -627,10 +627,10 @@ class ValidationGUI:
                     valid_idx     = mat_data.valid_frame_indices
                     valid_in_csv  = valid_idx[valid_idx < len(ouellet_df)]
                     ouellet_valid = ouellet_df.iloc[valid_in_csv].reset_index(drop=True)
-                    n_common = min(len(mat_data.outer_x_center), len(ouellet_valid))
+                    n_common = min(len(mat_data.cage_outer.x_center), len(ouellet_valid))
                     frames = ouellet_valid['frame_nr'].values[:n_common]
-                    hu = mat_data.outer_x_center[:n_common]
-                    hv = mat_data.outer_y_center[:n_common]
+                    hu = mat_data.cage_outer.x_center[:n_common]
+                    hv = mat_data.cage_outer.y_center[:n_common]
                     ou = ouellet_valid["x_center"].values[:n_common].astype(float)
                     ov = ouellet_valid["y_center"].values[:n_common].astype(float)
                     yu = np.full(n_common, np.nan)

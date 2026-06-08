@@ -17,7 +17,7 @@ Usage
     params = EvalParams.from_mat("path/to/evalParam.mat")
     scale  = params.pixel_to_mm
     cx, cy = params.bearing_center
-    x_arr  = params.outer_x_center   # np.ndarray [N_frames]
+    x_arr  = params.cage_outer.x_center  # np.ndarray [N_frames]
     params.close()
 
     # Mit Kantenpunkt-Masken – Context-Manager empfohlen:
@@ -120,6 +120,21 @@ def explore_mat(mat_path: str | Path, verbose: bool = True) -> str:
 # ===========================================================================
 
 @dataclass
+class CageEllipse:
+    """
+    Per-Frame Zhou-Operator Käfig-Ellipsenparameter aus evalParam.cageZhouInner/Outer.
+
+    alpha ist in rad (native MATLAB-Einheit).
+    Beim Zeichnen konvertieren: angle_deg = np.degrees(alpha)
+    """
+    x_center: np.ndarray  # [N_frames] float64, [px]
+    y_center: np.ndarray  # [N_frames] float64, [px]
+    a:        np.ndarray  # [N_frames] float64, große Halbachse [px]
+    b:        np.ndarray  # [N_frames] float64, kleine Halbachse [px]
+    alpha:    np.ndarray  # [N_frames] float64, Rotationswinkel [rad]
+
+
+@dataclass
 class BearingInfo:
     """
     Fertigungsparameter aus evalParam.bearing (MATLAB struct).
@@ -152,14 +167,11 @@ class EvalParams:
     guidboard_clearance_mm/px            – Führungsspiel [mm / px]
     bearing                              – BearingInfo (Fertigungsparameter)
 
-    Per-Frame-Arrays (Holland-Zeitreihen)
-    --------------------------------------
-    outer_x_center  – [N] Käfig-Mittelpunkt x aus cageNewtonOuter [px]
-    outer_y_center  – [N] Käfig-Mittelpunkt y [px]
-    outer_radius    – [N] Käfig-Radius [px]
-    inner_x_center  – [N] innere Käfigkante x aus cageNewtonInner (None wenn nicht vorhanden)
-    inner_y_center  – [N] innere Käfigkante y
-    inner_radius    – [N] innere Käfig-Radius
+    Per-Frame-Arrays (Zhou-Operator, Käfig-Ellipse)
+    ------------------------------------------------
+    cage_outer       – CageEllipse aus cageZhouOuter (xCenter, yCenter, a, b, alpha [rad])
+    cage_inner       – CageEllipse aus cageZhouInner (None wenn nicht vorhanden)
+    t_zhou_detection – Gesamt-Verarbeitungszeit Zhou-Operator [s] (None wenn fehlt)
 
     Lazy Edge Masks
     ---------------
@@ -186,22 +198,17 @@ class EvalParams:
     # ── Lager-Metadaten ───────────────────────────────────────────────────────
     bearing: Optional[BearingInfo]
 
-    # ── Per-Frame Holland-Ergebnisse (cageNewtonOuter) ────────────────────────
-    outer_x_center: np.ndarray   # [N_frames] float64
-    outer_y_center: np.ndarray   # [N_frames] float64
-    outer_radius:   np.ndarray   # [N_frames] float64
-
-    # ── Per-Frame Holland-Ergebnisse (cageNewtonInner) – optional ─────────────
-    inner_x_center: Optional[np.ndarray] = None  # [N_frames] float64
-    inner_y_center: Optional[np.ndarray] = None
-    inner_radius:   Optional[np.ndarray] = None
-
     # ── Valide Frame-Indices (nach NaN/Inf-Filterung) ────────────────────────
     # Enthält die Original-Array-Indices (0-basiert) der validen Frames.
     # Leer = noch nicht gefiltert (sollte nicht vorkommen nach from_mat()).
     valid_frame_indices: np.ndarray = field(
         default_factory=lambda: np.array([], dtype=np.intp), repr=False, compare=False
     )
+
+    # ── Per-Frame-Käfig-Ellipsen (Zhou-Operator) ─────────────────────────────
+    cage_outer: Optional[CageEllipse] = None   # cageZhouOuter – Pflichtfeld in from_mat()
+    cage_inner: Optional[CageEllipse] = None   # cageZhouInner – optional
+    t_zhou_detection: Optional[float] = None   # [s] Verarbeitungszeit Zhou-Operator
 
     # ── Lazy Kantenpunkt-Masken ───────────────────────────────────────────────
     outer_cage_edge: Optional[LazyEdgeMasks] = None  # outerCageInnerEdge
@@ -215,7 +222,9 @@ class EvalParams:
     @property
     def n_frames(self) -> int:
         """Anzahl der Frames (Länge der per-Frame-Arrays)."""
-        return len(self.outer_x_center)
+        if self.cage_outer is not None:
+            return len(self.cage_outer.x_center)
+        return 0
 
     @property
     def bearing_center(self) -> tuple[float, float]:
@@ -280,35 +289,32 @@ class EvalParams:
             # ── Lager-Struct ──────────────────────────────────────────────────
             bearing = _read_bearing(ep)
 
-            # ── Per-Frame-Arrays (cageNewtonOuter / cageNewtonInner) ──────────
-            outer_group = ep.get("cageNewtonOuter")
-            inner_group = ep.get("cageNewtonInner")
+            # ── Per-Frame-Arrays (cageZhouOuter / cageZhouInner) ─────────────
+            cage_outer_raw = _read_ellipse_struct(ep.get("cageZhouOuter"), f)
+            cage_inner_raw = _read_ellipse_struct(ep.get("cageZhouInner"), f)
 
-            outer_xc, outer_yc, outer_r = _read_circle_struct(outer_group, f)
-            inner_xc, inner_yc, inner_r = _read_circle_struct(inner_group, f)
-
-            if outer_xc is None:
+            if cage_outer_raw is None:
                 raise KeyError(
-                    f"'evalParam.cageNewtonOuter' nicht gefunden in "
+                    f"'evalParam.cageZhouOuter' nicht gefunden in "
                     f"'{Path(mat_path).name}'. Pflichtfeld für per-Frame-Arrays."
                 )
 
-            # ── NaN/Inf-Filterung ─────────────────────────────────────────────
+            # ── NaN/Inf-Filterung auf Zhou-Arrays ────────────────────────────
             valid_mask, valid_indices = _filter_invalid_frames({
-                "cx_outer": outer_xc,
-                "cy_outer": outer_yc,
-                "r_outer":  outer_r,
-                "cx_inner": inner_xc,
-                "cy_inner": inner_yc,
-                "r_inner":  inner_r,
+                "cx_outer":    cage_outer_raw.x_center,
+                "cy_outer":    cage_outer_raw.y_center,
+                "a_outer":     cage_outer_raw.a,
+                "b_outer":     cage_outer_raw.b,
+                "alpha_outer": cage_outer_raw.alpha,
+                "cx_inner":    cage_inner_raw.x_center if cage_inner_raw else None,
+                "cy_inner":    cage_inner_raw.y_center if cage_inner_raw else None,
+                "a_inner":     cage_inner_raw.a        if cage_inner_raw else None,
+                "b_inner":     cage_inner_raw.b        if cage_inner_raw else None,
+                "alpha_inner": cage_inner_raw.alpha    if cage_inner_raw else None,
             })
-            outer_xc = outer_xc[valid_mask]
-            outer_yc = outer_yc[valid_mask]
-            outer_r  = outer_r[valid_mask]
-            if inner_xc is not None:
-                inner_xc = inner_xc[valid_mask]
-                inner_yc = inner_yc[valid_mask]
-                inner_r  = inner_r[valid_mask]
+            cage_outer = _apply_valid_mask_to_ellipse(cage_outer_raw, valid_mask)
+            cage_inner = _apply_valid_mask_to_ellipse(cage_inner_raw, valid_mask)
+            t_zhou = _scalar(ep, "tZhouDetection")
 
             # ── Lazy Kantenpunkt-Masken ───────────────────────────────────────
             outer_edge = _build_lazy_masks(ep.get("outerCageInnerEdge"), f)
@@ -330,13 +336,10 @@ class EvalParams:
             guidboard_clearance_mm=gb_clear_mm,
             guidboard_clearance_px=gb_clear_px,
             bearing=bearing,
-            outer_x_center=outer_xc,
-            outer_y_center=outer_yc,
-            outer_radius=outer_r,
-            inner_x_center=inner_xc,
-            inner_y_center=inner_yc,
-            inner_radius=inner_r,
             valid_frame_indices=valid_indices,
+            cage_inner=cage_inner,
+            cage_outer=cage_outer,
+            t_zhou_detection=t_zhou,
             outer_cage_edge=outer_edge,
             inner_cage_edge=inner_edge,
             _h5file=f,
@@ -416,20 +419,21 @@ def _deref_float_array(ds: h5py.Dataset, f: h5py.File) -> np.ndarray:
     return result
 
 
-def _read_circle_struct(
+
+def _read_ellipse_struct(
     group: Optional[h5py.Group],
     f: h5py.File,
-) -> tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[np.ndarray]]:
+) -> Optional["CageEllipse"]:
     """
-    Liest xCenter, yCenter, radius aus einer HDF5-Gruppe (MATLAB Struct-Array).
-    Gibt (None, None, None) wenn group=None.
+    Liest xCenter, yCenter, a, b, alpha aus einer HDF5-Gruppe (MATLAB Struct, Zhou-Operator).
+    Gibt None zurück wenn group=None. radius und u werden ignoriert.
     """
     if group is None:
-        return None, None, None
+        return None
 
     keys_lower = {k.lower(): k for k in group.keys()}
 
-    def read_field(candidates: list[str]) -> np.ndarray:
+    def read_field(candidates: list) -> np.ndarray:
         for c in candidates:
             if c in keys_lower:
                 return _deref_float_array(group[keys_lower[c]], f)
@@ -438,10 +442,39 @@ def _read_circle_struct(
             f"Verfügbare Felder: {list(group.keys())}"
         )
 
-    xc = read_field(["xcenter", "x_center", "centerx"])
-    yc = read_field(["ycenter", "y_center", "centery"])
-    r  = read_field(["radius", "r"])
-    return xc, yc, r
+    xc    = read_field(["xcenter", "x_center", "centerx"])
+    yc    = read_field(["ycenter", "y_center", "centery"])
+    a     = read_field(["a"])
+    b     = read_field(["b"])
+    alpha = read_field(["alpha"])
+    return CageEllipse(x_center=xc, y_center=yc, a=a, b=b, alpha=alpha)
+
+
+def _apply_valid_mask_to_ellipse(
+    ellipse: Optional["CageEllipse"],
+    valid_mask: np.ndarray,
+) -> Optional["CageEllipse"]:
+    """
+    Wendet valid_mask auf ein CageEllipse-Objekt an.
+    Längenunterschiede werden gewarnt; gibt None zurück wenn ellipse=None.
+    """
+    if ellipse is None:
+        return None
+    n_ellipse = len(ellipse.x_center)
+    n_mask    = len(valid_mask)
+    if n_ellipse != n_mask:
+        _logger.warning(
+            "Ellipse-Array-Länge (%d) weicht von Mask-Länge (%d) ab — kein Masking.",
+            n_ellipse, n_mask,
+        )
+        return ellipse
+    return CageEllipse(
+        x_center=ellipse.x_center[valid_mask],
+        y_center=ellipse.y_center[valid_mask],
+        a=ellipse.a[valid_mask],
+        b=ellipse.b[valid_mask],
+        alpha=ellipse.alpha[valid_mask],
+    )
 
 
 def _build_lazy_masks(
