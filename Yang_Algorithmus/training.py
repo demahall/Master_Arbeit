@@ -102,8 +102,8 @@ class TrainConfig:
     weight_decay:   float = 1e-4       # Algorithm 1, Zeile 3
     patience:       int   = 20
     min_delta:      float = 1e-4
-    checkpoint_dir: Path  = Path('./checkpoints')
-    log_dir:        Path  = Path('./runs')
+    checkpoint_dir: Path  = Path(__file__).parent / 'checkpoints'
+    log_dir:        Path  = Path(__file__).parent / 'runs'
     save_every_n:   int   = 10
     seed:           int   = 42
     num_workers:    int   = 4          # Mac: 0

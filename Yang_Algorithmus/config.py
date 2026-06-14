@@ -130,7 +130,7 @@ class TrainConfig:
     min_delta:          float = 1e-4            # Minimale Verbesserung
 
     # ── Checkpoints ──────────────────────────
-    checkpoint_dir:     Path  = Path('./checkpoints')
+    checkpoint_dir:     Path  = Path(__file__).parent / 'checkpoints'
     save_every_n:       int   = 10              # Alle N Epochen speichern
 
     # ── Reproduzierbarkeit ───────────────────

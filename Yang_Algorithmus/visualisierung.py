@@ -12,10 +12,10 @@ from model import SAMUNet
 from training import TrainConfig
 
 # ── Konfiguration ──────────────────────────────────────────
-from paths import get_recording_dir
+from paths import get_recording_dir, CHECK_POINT_PATH
 TIF_DIR = get_recording_dir()
 
-CHECKPOINT = r"Yang_Algorithmus\checkpoints\best_model.pt"
+CHECKPOINT = CHECK_POINT_PATH
 N_BILDER   = 3
 # ───────────────────────────────────────────────────────────
 
@@ -73,6 +73,7 @@ with torch.no_grad():
         axes[i, 2].axis('off')
 
 plt.tight_layout()
-plt.savefig(f"Yang_Algorithmus/checkpoints/visualisierung_ep{ckpt['epoch']}.svg", dpi=150, bbox_inches='tight')
+svg_path = CHECK_POINT_PATH.parent / f"visualisierung_ep{ckpt['epoch']}.svg"
+plt.savefig(str(svg_path), dpi=150, bbox_inches='tight')
 plt.show()
-print(f"Gespeichert: Yang_Algorithmus/checkpoints/visualisierung_ep{ckpt['epoch']}.svg")
+print(f"Gespeichert: {svg_path}")

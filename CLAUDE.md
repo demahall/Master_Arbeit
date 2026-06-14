@@ -25,12 +25,9 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 **Open TODOs (priority order):**
 - [ ] **Outer ring detection – Yang** – Two segmentation masks in one image (inner cage + outer ring channel)
 - [ ] **`by_config=True`** in `test_dataset.py` – Verify or remove; not in actual `split_dataset` signature
-- [ ] **`check_point_path` resume logic** in `run.py` – Clarify: always active or only explicit?
 - [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline).
-- [ ] **Circle Fit -> EllipseFit** – evalparams.py nehmen die Zhou Werten für den Mittelpunkt und andere Ellipsenparameter. Bitte checken für betroffene Skript wie mask_generator in Yang_Algorithmus sowie Validierung und Visualisierungsskript
-      
 
-**Not yet:** CircleFit → EllipseFit, Phase 7 (domain adaptation), Kontaktstelle derivation.
+**Not yet:** Phase 7 (domain adaptation), Kontaktstelle derivation.
 
 ---
 
@@ -282,7 +279,7 @@ python Validierung/validierung_holland_ouellet.py
 
 7. **Centroid extraction: outer contour → algebraic least-squares circle fit (SVD).** Currently circle fit — ellipse fit migration is a future step, not current priority.
 
-8. **`run.py` as entry point** with `if __name__ == '__main__':` guard for Windows multiprocessing compatibility.
+8. **`run.py` as entry point** with `if __name__ == '__main__':` guard for Windows multiprocessing compatibility. The `__main__` block always passes `--resume str(CHECK_POINT_PATH)` → training continues from the last best checkpoint when run interactively. Pass `--resume` explicitly via CLI to control this; omit it to start from scratch.
 
 ### Ouellet_Algorithmus specific
 
@@ -306,7 +303,15 @@ python Validierung/validierung_holland_ouellet.py
 
 17. **`frame_nr` (signed int) ist primärer Join-Key in allen CSVs.** Alle Pipelines extrahieren `frame_nr` per Regex (`re.search(r'(-?\d+)', filename)`) aus dem Dateinamen und schreiben ihn als zweite Spalte (nach `filename`). `filename` bleibt als Sekundärspalte. Alle Validierungsskripte joinen ausschließlich per `frame_nr`. Holland-Positionsindex (`h_pos`, 0-basiert in Validierung) ist explizit von `frame_nr` getrennt. ✅ Implementiert 08.06.2026.
 
-18. **`EvalParams.from_mat()` liefert ausschließlich NaN/Inf-freie per-Frame-Daten.** `_filter_invalid_frames()` läuft intern in `from_mat()` auf allen sechs Spalten (`cx_outer`, `cy_outer`, `r_outer`, `cx_inner`, `cy_inner`, `r_inner`). Downstream-Code (Validierungsskripte) darf **keine eigenen NaN/Inf-Checks** auf den per-Frame-Arrays durchführen — die gefilterten Arrays sind der Vertrag. `valid_frame_indices` (dtype `intp`, 0-basiert) ist das kanonische Mapping von gefiltertem Array-Index → Original-Array-Position. **Ausnahme:** `LazyEdgeMasks` (`outer_cage_edge`, `inner_cage_edge`) wird **nicht** gefiltert; Zugriff immer über `valid_frame_indices[filtered_pos]` als Original-Index. ✅ Implementiert 08.06.2026.
+18. **`EvalParams.from_mat()` liefert ausschließlich NaN/Inf-freie per-Frame-Daten.** `_filter_invalid_frames()` läuft intern in `from_mat()` auf allen zehn Zhou-Ellipsen-Feldern (`cx_outer`, `cy_outer`, `a_outer`, `b_outer`, `alpha_outer`, `cx_inner`, `cy_inner`, `a_inner`, `b_inner`, `alpha_inner`). Downstream-Code (Validierungsskripte) darf **keine eigenen NaN/Inf-Checks** auf den per-Frame-Arrays durchführen — die gefilterten Arrays sind der Vertrag. `valid_frame_indices` (dtype `intp`, 0-basiert) ist das kanonische Mapping von gefiltertem Array-Index → Original-Array-Position. **Ausnahme:** `LazyEdgeMasks` (`outer_cage_edge`, `inner_cage_edge`) wird **nicht** gefiltert; Zugriff immer über `valid_frame_indices[filtered_pos]` als Original-Index. ✅ Aktualisiert 09.06.2026 (Newton → Zhou).
+
+19. **`CageEllipse` ist die kanonische Käfig-Geometrie in `EvalParams`.** Felder: `x_center, y_center, a, b, alpha` (alle `np.ndarray`, N_frames, float64). `cage_outer` ist Pflichtfeld (`from_mat()` wirft `KeyError` wenn fehlend); `cage_inner` ist optional. `alpha` wird **immer in rad** gespeichert (native MATLAB-Einheit) — Konvertierung nach Grad **nur** beim Zeichnen: `np.degrees(alpha)` für `cv2.ellipse` und `matplotlib.patches.Ellipse`. Newton-Felder (`outer_x_center`, `outer_radius` etc.) existieren nicht mehr. ✅ Implementiert 09.06.2026.
+
+20. **metadata.csv-Schema (Yang `mask_generator.py`):** Spalten: `filename, frame_nr, cx_inner, cy_inner, a_inner, b_inner, alpha_inner, cx_outer, cy_outer, a_outer, b_outer, alpha_outer, flag, problem`. `alpha_*` in **rad**. Kein `r_inner`/`r_outer`. Ringmaske mit zwei `cv2.ellipse`-Aufrufen (äußere Ellipse weiß gefüllt, innere schwarz ausgestanzt). `dataset.py` liest nur `cx_inner, cy_inner, cx_outer, cy_outer` für den Mittelpunkt — unverändert. ✅ Implementiert 09.06.2026.
+
+21. **`validierung_holland_ouellet.py`: Nur Mittelpunkt-Vergleich.** Kein RMSE, keine `a/b/alpha`-Vergleiche. Zwei Ausgabe-Plots: `_center_distance.svg` (euklidischer Abstand Zeitverlauf + Histogramm) und `_overlay.svg` (4 gleichmäßig verteilte Frames, 2×2-Grid, Holland-Zhou-Ellipse + implementierte Ellipse). Funktionen `compute_rmse`, `plot_rmse`, `ellipse_point_distances`, `circle_point_distances` entfernt. ✅ Implementiert 09.06.2026.
+
+22. **`Path(__file__).parent` für interne Modul-Pfade in Yang-Dataclass-Defaults.** `TrainConfig.checkpoint_dir` und `TrainConfig.log_dir` (in `training.py`) sowie `TrainConfig.checkpoint_dir` (in `config.py`) verwenden `Path(__file__).parent / 'checkpoints'` bzw. `'runs'`. Nie `Path('./')` verwenden — das löst zum Laufzeit-CWD auf (bei Start aus Projektwurzel: `almahalli_thesis/checkpoints/` statt `Yang_Algorithmus/checkpoints/`). ✅ Implementiert 11.06.2026.
 
 ---
 
@@ -333,7 +338,7 @@ When asked to archive (trigger: "ARCHIVE SESSION"):
    If a conflict exists, ask explicitly which version applies before writing.
 4. Mark finished TODOs: `- [x] **Name** ✅ Erledigt (DD.MM.YYYY) – one-liner`
 5. Tag detail blocks: append `— ERLEDIGT DD.MM.YYYY` to their `###` heading.
-6. Run: `python claude_tool/archive_session.py`
+6. Run: `python claude_tools/archive_session.py`
 7. Integrity check: scan CLAUDE.md for ### blocks without a matching [ ] TODO
    → flag any orphaned blocks for manual review.
 8. Report: new TODOs added, rules promoted (incl. conflicts resolved), tasks archived.
