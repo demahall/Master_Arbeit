@@ -39,6 +39,17 @@ import cv2
 import numpy as np
 import pandas as pd
 
+_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+try:
+    from mat_loader.eval_params import EvalParams, CageEllipse
+    _HAS_EVAL_PARAMS = True
+except ImportError:
+    _HAS_EVAL_PARAMS = False
+    print("[WARN] mat_loader nicht gefunden – Holland-Overlay deaktiviert.")
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Konfiguration
@@ -53,7 +64,8 @@ STEP_MS          = 10     # Schrittweite pro +/- Tastendruck
 C_CAGE      = ( 50, 150, 255)  # Orange  – Käfig-Ellipse
 C_ELLIPSE   = C_CAGE           # Alias für Abwärtskompatibilität
 C_CENTER    = ( 50,  75, 226)  # Rot     – Käfig-Mittelpunkt
-C_OUTER     = ( 50, 210,  50)  # Grün   – Außenring
+C_OUTER     = ( 50, 210,  50)  # Grün    – Außenring
+C_HOLLAND   = (  0,   0, 255)  # Rot     – Holland Käfig-Referenzellipse
 C_TEXT_BG   = ( 20,  20,  20)
 C_TEXT_FG   = (220, 220, 220)
 C_PAUSE     = ( 30, 210, 210)  # Cyan bei Pause
@@ -120,6 +132,86 @@ def load_outer_ring(out_dir: Path) -> Optional[dict]:
     return result
 
 
+def find_mat_file(tif_dir: Path) -> Optional[Path]:
+    """Sucht evalParam.mat in <tif_dir>/Evaluation/Data/."""
+    eval_data = tif_dir / "Evaluation" / "Data"
+    if not eval_data.exists():
+        print(f"  [WARN] Kein Evaluation/Data-Ordner unter {tif_dir.name}/")
+        return None
+    mat_files = list(eval_data.glob("*.mat"))
+    if not mat_files:
+        print(f"  [WARN] Keine *.mat in {eval_data}")
+        return None
+    if len(mat_files) > 1:
+        print(f"  [INFO] {len(mat_files)} .mat-Dateien gefunden, nehme {mat_files[0].name}")
+    return mat_files[0]
+
+
+def _ellipse_tuple(cage: "CageEllipse", j: int) -> tuple:
+    return (
+        float(cage.x_center[j]),
+        float(cage.y_center[j]),
+        float(cage.a[j]),
+        float(cage.b[j]),
+        float(np.degrees(cage.alpha[j])),
+    )
+
+
+def build_holland_lookup(mat_data: "EvalParams", tif_dir: Path) -> dict:
+    """
+    Erstellt frame_nr → {'outer': (cx,cy,a,b,ang), 'inner': tuple|None} für valide Frames.
+
+    Zuordnung: TIF-Dateien sortiert nach frame_nr → Holland-Array-Index (0-basiert).
+    Nur Frames in valid_frame_indices werden in das Dict aufgenommen.
+    """
+    tif_frame_nrs = sorted(
+        int(m.group(1))
+        for p in tif_dir.glob("*.tif")
+        if (m := re.search(r'(-?\d+)', p.name))
+    )
+
+    cage_out  = mat_data.cage_outer
+    cage_in   = mat_data.cage_inner   # None wenn nicht vorhanden
+    valid_orig = mat_data.valid_frame_indices
+
+    lookup: dict[int, dict] = {}
+    for j, orig_i in enumerate(valid_orig):
+        orig_i = int(orig_i)
+        if orig_i < len(tif_frame_nrs):
+            fnr = tif_frame_nrs[orig_i]
+            lookup[fnr] = {
+                'outer': _ellipse_tuple(cage_out, j),
+                'inner': _ellipse_tuple(cage_in,  j) if cage_in is not None else None,
+            }
+
+    has_inner = cage_in is not None
+    print(f"  Holland: {len(lookup)} valide Frames "
+          f"({len(valid_orig)} valide / {len(tif_frame_nrs)} gesamt)"
+          f"  inner={'ja' if has_inner else 'nein'}")
+    return lookup
+
+
+def load_holland(tif_dir: Path) -> dict:
+    """
+    Lädt Holland-Ellipsendaten aus <tif_dir>/Evaluation/Data/*.mat.
+    Gibt leeres Dict zurück wenn mat nicht gefunden oder EvalParams fehlt.
+    """
+    if not _HAS_EVAL_PARAMS:
+        return {}
+    mat_path = find_mat_file(tif_dir)
+    if mat_path is None:
+        return {}
+    try:
+        print(f"  Holland mat: {mat_path.name}")
+        mat_data = EvalParams.from_mat(mat_path)
+        lookup = build_holland_lookup(mat_data, tif_dir)
+        mat_data.close()
+        return lookup
+    except Exception as e:
+        print(f"  [WARN] Holland-Laden fehlgeschlagen: {e}")
+        return {}
+
+
 def load_data(out_dir: Path, tif_dir: Path) -> tuple[list, pd.DataFrame]:
     """
     Lädt CSV aus dem Output-Ordner und ordnet TIF-Dateien per frame_nr zu.
@@ -165,10 +257,11 @@ def render_frame(tif_path: Optional[Path],
                  n_frames: int,
                  wait_ms: int,
                  paused: bool,
-                 outer_ring: Optional[dict] = None) -> np.ndarray:
+                 outer_ring: Optional[dict] = None,
+                 holland: Optional[dict] = None) -> np.ndarray:
     """
     Lädt ein originales TIF-Bild (1024×1024) und zeichnet
-    Außenring + Käfig-Ellipse + Info-Overlay in Originalkoordinaten.
+    Außenring + Holland-Referenzellipsen (rot: outer+inner) + Käfig-Ellipse (orange) + Info-Overlay.
     """
     # ── Bild laden ────────────────────────────────────────────────────────────
     if tif_path is None or not tif_path.exists():
@@ -194,6 +287,24 @@ def render_frame(tif_path: Optional[Path],
         if or_a > 0 and or_b > 0:
             cv2.ellipse(vis, (or_cx, or_cy), (or_a, or_b),
                         or_ang, 0, 360, C_OUTER, 2, cv2.LINE_AA)
+
+    # ── Holland-Referenzellipsen (rot: Außen- + Innenkante) ──────────────────
+    if holland is not None:
+        for key in ('outer', 'inner'):
+            params = holland.get(key)
+            if params is None:
+                continue
+            hx, hy, ha, hb, hang = params
+            ha_i, hb_i = int(round(ha)), int(round(hb))
+            if ha_i > 0 and hb_i > 0:
+                cv2.ellipse(vis, (int(round(hx)), int(round(hy))), (ha_i, hb_i),
+                            hang, 0, 360, C_HOLLAND, 2, cv2.LINE_AA)
+        # Kreuz auf Außenkante-Mittelpunkt
+        outer = holland.get('outer')
+        if outer:
+            hx_i, hy_i = int(round(outer[0])), int(round(outer[1]))
+            cv2.line(vis, (hx_i-12, hy_i), (hx_i+12, hy_i), C_HOLLAND, 2, cv2.LINE_AA)
+            cv2.line(vis, (hx_i, hy_i-12), (hx_i, hy_i+12), C_HOLLAND, 2, cv2.LINE_AA)
 
     # ── Käfig-Ellipse zeichnen (Originalkoordinaten aus CSV) ─────────────────
     if row['status'] == 'ok':
@@ -233,6 +344,16 @@ def render_frame(tif_path: Optional[Path],
             f"a={outer_ring['a']:.1f}  b={outer_ring['b']:.1f}  "
             f"θ={outer_ring['angle_deg']:.1f}°"
         )
+    if holland is not None:
+        for key, label in (('outer', 'Holland-O'), ('inner', 'Holland-I')):
+            params = holland.get(key)
+            if params is None:
+                continue
+            hx, hy, ha, hb, hang = params
+            lines.append(
+                f"[{label}]  x={hx:.1f}  y={hy:.1f}  "
+                f"a={ha:.1f}  b={hb:.1f}  θ={hang:.1f}°"
+            )
     if row['status'] == 'ok':
         lines += [
             f"[Käfig]  x={row['x_center']:.2f}  y={row['y_center']:.2f} px",
@@ -279,7 +400,16 @@ def run_player(out_dir: Path, tif_dir: Path,
 
     print(f"\nLade Daten aus {out_dir.name}...")
     tif_paths, df = load_data(out_dir, tif_dir)
-    outer_ring = load_outer_ring(out_dir)
+    outer_ring    = load_outer_ring(out_dir)
+    holland_lookup = load_holland(tif_dir)
+
+    # Auf Holland-valide Frames einschränken
+    if holland_lookup:
+        valid_mask = df['frame_nr'].isin(holland_lookup.keys()).values
+        df         = df[valid_mask].reset_index(drop=True)
+        tif_paths  = [p for p, keep in zip(tif_paths, valid_mask) if keep]
+        print(f"  Gefiltert auf {len(df)} Holland-valide Frames.")
+
     n = len(df)
 
     if n == 0:
@@ -299,10 +429,12 @@ def run_player(out_dir: Path, tif_dir: Path,
     print("  Space=Pause  +/-=FPS  ←→=Schritt  R=Reset  S=Screenshot  Q=Quit\n")
 
     while True:
+        row   = df.iloc[idx]
         frame = render_frame(
-            tif_paths[idx], df.iloc[idx],
+            tif_paths[idx], row,
             idx, n, wait_ms, paused,
             outer_ring=outer_ring,
+            holland=holland_lookup.get(int(row['frame_nr'])) if holland_lookup else None,
         )
         cv2.imshow(win, frame)
 

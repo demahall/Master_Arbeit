@@ -118,7 +118,8 @@ def _process_single_worker(args: tuple) -> dict:
         # ── 3. Ouellet-Fit ────────────────────────────────────────────────────
         t0 = time.perf_counter()
         detector = OuelletEllipseDetector()
-        result   = detector.fit(crop, mask=fine_mask) #detector funktioniert in bbox Bilder
+        #result   = detector.fit(crop, mask=fine_mask) #detector funktioniert in bbox Bilder
+        result = detector.fit(fine_mask,mask=coarse_crop)
         t_fit    = (time.perf_counter() - t0) * 1000
 
         # Koordinaten zurück vom gecroppten bbox ins Originalbild transformieren

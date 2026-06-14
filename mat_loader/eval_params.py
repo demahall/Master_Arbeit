@@ -2,7 +2,7 @@
 eval_params.py – EvalParams dataclass
 ======================================
 Einzige öffentliche Schnittstelle zu evalParam.mat.
-Kein anderes Skript darf mat_loader.mat_loader direkt importieren.
+
 
 Enthält:
     explore_mat(mat_path)  – Debug-Ausgabe der .mat-Struktur
