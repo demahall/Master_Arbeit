@@ -26,8 +26,84 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 - [ ] **Outer ring detection – Yang** – Two segmentation masks in one image (inner cage + outer ring channel)
 - [ ] **`by_config=True`** in `test_dataset.py` – Verify or remove; not in actual `split_dataset` signature
 - [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline).
+- [ ] **eval_params.py** – n_frames_raw exponieren: Rohlänge (vor NaN/Inf-Filterung) als öffentliches Attribut zugänglich machen.
+- [ ] **mat_loader/frame_alignment.py** – NEU: Zentrales Skript für Frame-Matching: eval_params + tif_dir → verifiziertes frame_nr-Mapping (einmal bauen, überall konsumieren). Inkl. Längenprüfung n_frames_raw == len(tif_sorted).
+- [ ] **mask_generator.py** – auf frame_alignment umstellen: Eigenes Ad-hoc-Matching durch Aufruf von frame_alignment ersetzen.
+- [ ] **visualisierung_komplett.py** – auf frame_alignment umstellen: build_holland_lookup durch frame_alignment ersetzen.
+- [ ] **validierung.py** – auf frame_alignment umstellen: Frame-Matching-Logik durch frame_alignment ersetzen.
+
 
 **Not yet:** Phase 7 (domain adaptation), Kontaktstelle derivation.
+
+---
+
+## Beschreibung  ToDos
+
+### eval_params.py – n_frames_raw exponieren
+Problem: Die Rohlänge der Holland-Arrays (vor NaN/Inf-Filterung) ist nach dem Filtering nicht mehr öffentlich zugänglich. Downstream braucht diesen Wert, um zu prüfen, ob len(TIF_sorted) == n_frames_raw (d. h. ob die positionelle Annahme Holland[i] ↔ TIF_sorted[i] überhaupt halten kann).
+Task:
+
+In eval_params.py die Rohlänge der Arrays vor der NaN/Inf-Filterung als Attribut speichern, z. B. self.n_frames_raw = len(cage_outer_raw.x_center).
+Sicherstellen, dass n_frames_raw (ungefiltert) und n_frames (gefiltert) klar unterscheidbar benannt sind.
+
+Affected files: eval_params.py
+Test: params.n_frames_raw >= params.n_frames ist immer wahr; bei einer Aufnahme mit bekannten NaN-Frames ist n_frames_raw > n_frames.
+
+### mat_loader/frame_alignment.py – Zentrales Frame-Matching (NEU)
+Problem: Jedes Downstream-Skript baut sich das Mapping Holland-Index ↔ TIF-Dateiname eigenständig zusammen. Die Mapping-Regel ist nirgends explizit definiert oder verifiziert. Bei unterschiedlichen Aufnahmen (z. B. Bereich −1500…+1500 vs. −500…+500) muss das Matching trotzdem korrekt funktionieren.
+Mapping-Regel (verbindlich):
+
+Holland .mat-Array-Index i entspricht dem i-ten TIF-Bild in aufsteigend nach frame_nr sortierter Reihenfolge. D. h. Index 0 = TIF mit der kleinsten (negativsten) Framenummer, aufwärts gezählt. Diese Zuordnung ist rein positionell und unabhängig von der absoluten Framenummer oder der Gesamtanzahl der Frames.
+Task:
+
+Neues Skript mat_loader/frame_alignment.py erstellen mit zentraler Funktion build_frame_alignment(eval_params, tif_dir):
+
+TIF-Dateinamen aus tif_dir sammeln und nach signed frame_nr aufsteigend sortieren (Regex aus Dateiname, Konvention Y Camera-001500 bis Y Camera001500).
+Positionelles Mapping: tif_sorted[i] ↔ Holland[i] — kein Name-basiertes Matching, rein über Sortierposition.
+Längenprüfung: eval_params.n_frames_raw == len(tif_sorted). Bei Mismatch: Warning loggen mit beiden Zahlen + kleinstem/größtem frame_nr der TIFs, ggf. Exception (konfigurierbar per Parameter strict=True/False).
+Alignment-Dict bauen, z. B.:
+
+
+
+python     {
+         frame_nr: {                        # signed int aus TIF-Dateiname
+             "tif_path": Path,
+             "tif_stem": str,
+             "holland_raw_idx": int,        # = Sortierposition i
+             "is_valid": bool,              # True wenn i in valid_frame_indices
+             "cage_outer": {...} or None,   # Holland-Daten (nur wenn is_valid)
+             "cage_inner": {...} or None,
+         }
+     }
+
+Convenience-Funktion get_valid_frames(alignment) die nur is_valid=True-Einträge zurückgibt.
+
+
+Sortier-/Regex-Logik für TIF-Dateinamen aus dem bestehenden Code in mask_generator.py oder visualisierung_komplett.py übernehmen und hier zentralisieren.
+mat_loader/__init__.py aktualisieren, damit frame_alignment importierbar ist.
+Mapping-Regel als Docstring in der Funktion dokumentieren:
+
+python   """
+   Mapping rule: Holland .mat array index i corresponds to the i-th TIF
+   image when sorted ascending by signed frame number extracted from the
+   filename. Index 0 = smallest (most negative) frame_nr, counting upward.
+   This is purely positional and independent of absolute frame numbers
+   or total frame count.
+   """
+Affected files: mat_loader/frame_alignment.py (NEU), mat_loader/__init__.py, eval_params.py (liefert Input via n_frames_raw + valid_frame_indices)
+Test: Aufruf auf bekannter Aufnahme liefert alignment-Dict mit len(alignment) == n_frames_raw; alignment[min(frame_nrs)]["holland_raw_idx"] == 0; alignment[max(frame_nrs)]["holland_raw_idx"] == n_frames_raw - 1; Frames mit bekannten NaN-Werten haben is_valid=False; bei synthetischem Mismatch (eine TIF gelöscht) kommt Warning/Exception.
+
+### Downstream-Skripte auf frame_alignment umstellen
+Problem: Redundantes Ad-hoc-Matching in drei Skripten → Single Point of Truth in mat_loader/frame_alignment.py.
+Task:
+
+mask_generator.py: load_from_mat-Schleife mit tif_stems[orig_i] durch Iteration über get_valid_frames(alignment) ersetzen. Kein eigenes TIF-Sortieren, kein eigener Index-Lookup mehr.
+visualisierung_komplett.py: build_holland_lookup durch Aufruf von build_frame_alignment() ersetzen. Plot-Logik iteriert über das Alignment-Dict statt über eigene Zuordnungslogik.
+validierung.py (alle Varianten): build_aligned_arrays() intern auf build_frame_alignment() umstellen, statt eigenes frame_nr-Matching.
+In jedem Skript prüfen, ob nach der Umstellung noch irgendwo TIF-Sortierung oder Holland-Index-Lookup dupliziert wird – falls ja, entfernen.
+
+Affected files: mask_generator.py, visualisierung_komplett.py, validierung.py / validierung_v3.py
+Test: Regressionscheck auf bekannter Aufnahme: Ausgaben (Masken, Plots, Vergleichswerte) sind identisch zum Stand vor dem Refactor. Kein Skript sortiert TIF-Dateien selbst oder baut einen eigenen Holland-Index-Lookup.
 
 ---
 
@@ -314,6 +390,10 @@ python Validierung/validierung_holland_ouellet.py
 22. **`Path(__file__).parent` für interne Modul-Pfade in Yang-Dataclass-Defaults.** `TrainConfig.checkpoint_dir` und `TrainConfig.log_dir` (in `training.py`) sowie `TrainConfig.checkpoint_dir` (in `config.py`) verwenden `Path(__file__).parent / 'checkpoints'` bzw. `'runs'`. Nie `Path('./')` verwenden — das löst zum Laufzeit-CWD auf (bei Start aus Projektwurzel: `almahalli_thesis/checkpoints/` statt `Yang_Algorithmus/checkpoints/`). ✅ Implementiert 11.06.2026.
 
 23. **`visualisierung_komplett.py`: Holland-Ellipsen-Overlay via Auto-Mat-Detect.** Mat wird automatisch aus `<tif_dir>/Evaluation/Data/*.mat` geladen (kein dritter Dialog). `build_holland_lookup` sortiert TIF-Dateien nach `frame_nr` → Holland-Array-Index-Mapping; liefert `dict[frame_nr → {'outer': (cx,cy,a,b,ang_deg), 'inner': tuple|None}]` (nur Frames aus `valid_frame_indices`). Video wird auf Holland-valide Frames gefiltert. `C_HOLLAND = (0,0,255)` (rot BGR) für `cage_outer` + `cage_inner`; Ouellet-Ellipse bleibt orange (`C_CAGE`). `cage_inner` ist `None` wenn nicht in mat vorhanden. ✅ Implementiert 15.06.2026.
+
+24. **`paths.py` stellt `find_mat_file()` und `load_mat_from_data_subfolder()` als zentrale Loader-Helfer bereit.** `find_mat_file(recording_dir)` sucht `*.mat` in `<recording_dir>/Evaluation/Data/` (gibt `None` zurück wenn nicht gefunden). `load_mat_from_data_subfolder(recording_dir)` kombiniert find + `EvalParams.from_mat()` und wirft `FileNotFoundError` bei fehlendem `.mat`. Alle Skripte die Holland-Daten laden importieren diese Funktionen aus `paths`. Kein direktes Suchen nach `.mat`-Dateien außerhalb von `paths.py`. ✅ Implementiert 15.06.2026.
+
+25. **`mask_generator.py:load_from_mat(recording_dir)` ist Dialog-frei.** Einziger Dialog: `get_recording_dir()` in `main()`. `.mat` via `load_mat_from_data_subfolder()`. Filenames aus `.tif`-Stems in `recording_dir`, sortiert per `_sort_key`. Frame-Matching positionell: `valid_frame_indices[j]` → `tif_stems[orig_i]`. Keine CSV-Abhängigkeit mehr. `visualisierung_komplett.py` importiert `find_mat_file` + `get_recording_dir` aus `paths` (redundante lokale Kopien entfernt). ✅ Implementiert 15.06.2026.
 
 ---
 

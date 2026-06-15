@@ -1,5 +1,6 @@
 # paths.py – Zentrale Pfadverwaltung
 from pathlib import Path
+from typing import Optional
 
 # ── Projektverzeichnis ───────────────────────────────────────────────────────
 PROJECT_DIR = Path(__file__).parent.resolve()
@@ -41,6 +42,35 @@ def get_recording_dir() -> Path:
     if not folder:
         raise SystemExit("Kein Ordner ausgewählt. Abbruch.")
     return Path(folder)
+
+
+def find_mat_file(recording_dir: Path) -> Optional[Path]:
+    """Sucht *.mat in <recording_dir>/Evaluation/Data/."""
+    eval_data = recording_dir / "Evaluation" / "Data"
+    if not eval_data.exists():
+        print(f"  [WARN] Kein Evaluation/Data-Ordner unter {recording_dir.name}/")
+        return None
+    mat_files = list(eval_data.glob("*.mat"))
+    if not mat_files:
+        print(f"  [WARN] Keine *.mat in {eval_data}")
+        return None
+    if len(mat_files) > 1:
+        print(f"  [INFO] {len(mat_files)} .mat-Dateien gefunden, nehme {mat_files[0].name}")
+    return mat_files[0]
+
+
+def load_mat_from_data_subfolder(recording_dir: Path) -> "EvalParams":
+    """
+    Lädt EvalParams aus <recording_dir>/Evaluation/Data/*.mat.
+    Wirft FileNotFoundError wenn kein .mat gefunden.
+    """
+    from mat_loader.eval_params import EvalParams
+    mat_path = find_mat_file(recording_dir)
+    if mat_path is None:
+        raise FileNotFoundError(
+            f"Keine .mat-Datei in {recording_dir / 'Evaluation' / 'Data'}"
+        )
+    return EvalParams.from_mat(mat_path)
 
 
 def get_output_dir(method: str, recording_dir: Path) -> Path:

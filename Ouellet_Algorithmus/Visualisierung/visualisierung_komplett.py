@@ -43,6 +43,8 @@ _ROOT = Path(__file__).resolve().parent.parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from paths import find_mat_file, get_recording_dir
+
 try:
     from mat_loader.eval_params import EvalParams, CageEllipse
     _HAS_EVAL_PARAMS = True
@@ -91,21 +93,6 @@ def find_output_folder() -> Path:
     return Path(folder)
 
 
-def find_tif_folder() -> Path:
-    """Öffnet Dialog zur Auswahl des TIF-Bildordners."""
-    root = tk.Tk()
-    root.withdraw()
-    root.attributes('-topmost', True)
-    folder = filedialog.askdirectory(
-        title="TIF-Bildordner auswählen (Aufnahme-Ordner mit *.tif)",
-        mustexist=True,
-    )
-    root.destroy()
-    if not folder:
-        print("Kein TIF-Ordner ausgewählt.")
-        sys.exit(0)
-    return Path(folder)
-
 
 def load_outer_ring(out_dir: Path) -> Optional[dict]:
     """
@@ -131,20 +118,6 @@ def load_outer_ring(out_dir: Path) -> Optional[dict]:
           f"a={result['a']:.1f}  b={result['b']:.1f}  θ={result['angle_deg']:.1f}°")
     return result
 
-
-def find_mat_file(tif_dir: Path) -> Optional[Path]:
-    """Sucht evalParam.mat in <tif_dir>/Evaluation/Data/."""
-    eval_data = tif_dir / "Evaluation" / "Data"
-    if not eval_data.exists():
-        print(f"  [WARN] Kein Evaluation/Data-Ordner unter {tif_dir.name}/")
-        return None
-    mat_files = list(eval_data.glob("*.mat"))
-    if not mat_files:
-        print(f"  [WARN] Keine *.mat in {eval_data}")
-        return None
-    if len(mat_files) > 1:
-        print(f"  [INFO] {len(mat_files)} .mat-Dateien gefunden, nehme {mat_files[0].name}")
-    return mat_files[0]
 
 
 def _ellipse_tuple(cage: "CageEllipse", j: int) -> tuple:
@@ -523,7 +496,7 @@ if __name__ == '__main__':
             print(f"TIF-Ordner nicht gefunden: {tif_dir}")
             sys.exit(1)
     else:
-        tif_dir = find_tif_folder()
+        tif_dir = get_recording_dir()
 
     wait_ms = DEFAULT_WAIT_MS
     if args.fps:

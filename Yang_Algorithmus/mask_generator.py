@@ -11,22 +11,15 @@ Methodische Entscheidung:
 ABLAUF
 ─────────────────────────────────────────────────────────────────────────
 
-Schritt 1 – .mat Datei auswählen
-    evalParam.mat wird geöffnet.
+Schritt 1 – Aufnahme-Ordner auswählen (einziger Dialog)
+    Ordner mit .tif-Bildern wählen.
+    evalParam.mat wird automatisch aus <ordner>/Evaluation/Data/*.mat geladen.
 
-Schritt 2 – Ergebnis-CSV auswählen
-    CSV mit Bildnamen (Spalte 'filename') aus dem Yang-Algorithmus.
-    Dient ausschließlich zur Zuordnung Bildname ↔ Frame-Index.
-
-Schritt 3 – TIF-Bildverzeichnis auswählen
-    Dient zur Ableitung des Ausgabepfads (MASK_DIR / <tif-ordner-name>/)
-    und optional für Debug-Overlays.
-
-Schritt 4 – Parameter laden und zusammenführen (intern)
+Schritt 2 – Parameter laden (intern)
     mat_loader lädt cageZhouInner und cageZhouOuter aus der .mat.
-    Bildnamen aus der CSV werden den Frames zugeordnet.
+    Bildnamen werden direkt aus .tif-Dateinamen abgeleitet (keine CSV nötig).
 
-Schritt 5 – Masken erzeugen
+Schritt 3 – Masken erzeugen
     Alle Bilder werden maskiert (kein Subset).
     Pro Bild: binäre Ringmaske (uint8, {0, 255}).
         Außenellipse weiß gefüllt, Innenellipse schwarz ausgestanzt.
@@ -82,13 +75,13 @@ VERWENDUNG
 
     Programmatisch:
         from mask_generator import load_from_mat, process_batch
-        data = load_from_mat("evalParam.mat", "ergebnis.csv")
+        data = load_from_mat(Path("/pfad/zur/aufnahme"))
         process_batch(data, tif_dir=Path("/pfad/zur/aufnahme"))
 """
 import csv
 import sys
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import messagebox
 from pathlib import Path
 from dataclasses import dataclass, field
 import numpy as np
@@ -100,8 +93,7 @@ import matplotlib.patches
 import matplotlib.pyplot as plt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from mat_loader.eval_params import EvalParams
-from paths import MASK_DIR
+from paths import MASK_DIR, get_recording_dir, load_mat_from_data_subfolder
 
 # ===========================================================================
 # KONFIGURATION
@@ -163,56 +155,52 @@ def _sort_key(filename: str) -> int:
     return int(m.group(1)) if m else 0
 
 
-def load_from_mat(mat_path: str, csv_path: str) -> list[HollandResult]:
+def load_from_mat(recording_dir: Path) -> list[HollandResult]:
     """
-    Lädt Holland-Parameter direkt aus evalParam.mat und ordnet Bildnamen zu.
+    Lädt Holland-Parameter aus <recording_dir>/Evaluation/Data/*.mat.
+    Filenames werden direkt aus den .tif-Dateien in recording_dir abgeleitet.
 
     Eingang
     -------
-    mat_path : str  – Pfad zur evalParam.mat
-    csv_path : str  – Pfad zur Ergebnis-CSV (muss Spalte 'filename' enthalten)
+    recording_dir : Path – Aufnahme-Ordner (enthält .tif-Dateien + Evaluation/Data/*.mat)
 
     Ausgang
     -------
     list[HollandResult]
-        Eine HollandResult-Instanz pro Frame/Bild.
+        Eine HollandResult-Instanz pro validen Frame.
     """
-    params = EvalParams.from_mat(mat_path)
-    n_mat = params.n_frames
+    params = load_mat_from_data_subfolder(recording_dir)
 
-    with open(csv_path, newline='', encoding='utf-8-sig') as f:
-        reader = csv.DictReader(f)
-        rows = list(reader)
-
-    filenames = sorted(
-        [r['filename'].strip() for r in rows],
+    tif_stems = sorted(
+        [p.stem for p in recording_dir.glob("*.tif") if re.search(r'-?\d+', p.name)],
         key=_sort_key,
     )
-    n_csv = len(filenames)
-
-    n = min(n_mat, n_csv)
-    if n_mat != n_csv:
-        print(f"  ⚠  Längen: mat={n_mat}, csv={n_csv} → min={n}")
+    n_tif = len(tif_stems)
+    print(f"  TIF-Dateien:           {n_tif}")
+    print(f"  Valide Holland-Frames: {params.n_frames}")
 
     results = []
-    for i in range(n):
-        fn = filenames[i]
+    for j, orig_i in enumerate(params.valid_frame_indices):
+        orig_i = int(orig_i)
+        if orig_i >= n_tif:
+            continue
+        fn = tif_stems[orig_i]
         results.append(HollandResult(
             filename=fn,
             frame_nr=_sort_key(fn),
             inner_ellipse=EllipseFit(
-                cx=float(params.cage_inner.x_center[i]) if params.cage_inner is not None else 0.0,
-                cy=float(params.cage_inner.y_center[i]) if params.cage_inner is not None else 0.0,
-                a=float(params.cage_inner.a[i])         if params.cage_inner is not None else 0.0,
-                b=float(params.cage_inner.b[i])         if params.cage_inner is not None else 0.0,
-                alpha=float(params.cage_inner.alpha[i]) if params.cage_inner is not None else 0.0,
+                cx=float(params.cage_inner.x_center[j]) if params.cage_inner is not None else 0.0,
+                cy=float(params.cage_inner.y_center[j]) if params.cage_inner is not None else 0.0,
+                a=float(params.cage_inner.a[j])         if params.cage_inner is not None else 0.0,
+                b=float(params.cage_inner.b[j])         if params.cage_inner is not None else 0.0,
+                alpha=float(params.cage_inner.alpha[j]) if params.cage_inner is not None else 0.0,
             ),
             outer_ellipse=EllipseFit(
-                cx=float(params.cage_outer.x_center[i]),
-                cy=float(params.cage_outer.y_center[i]),
-                a=float(params.cage_outer.a[i]),
-                b=float(params.cage_outer.b[i]),
-                alpha=float(params.cage_outer.alpha[i]),
+                cx=float(params.cage_outer.x_center[j]),
+                cy=float(params.cage_outer.y_center[j]),
+                a=float(params.cage_outer.a[j]),
+                b=float(params.cage_outer.b[j]),
+                alpha=float(params.cage_outer.alpha[j]),
             ),
         ))
 
@@ -525,42 +513,22 @@ def _try_save_debug(
 # ===========================================================================
 
 def main():
+    # Einziger Dialog: Aufnahme-Ordner auswählen (.mat wird automatisch gefunden)
+    recording_dir = get_recording_dir()
+
+    output_dir = MASK_DIR / recording_dir.name
+
     root = tk.Tk()
     root.withdraw()
-
-    # Schritt 1: .mat auswählen
-    mat_path = filedialog.askopenfilename(
-        title="Holland evalParam.mat auswählen",
-        filetypes=[("MATLAB Dateien", "*.mat"), ("Alle Dateien", "*.*")],
-    )
-    if not mat_path:
-        return
-
-    # Schritt 2: Ergebnis-CSV auswählen
-    csv_path = filedialog.askopenfilename(
-        title="Ergebnis-CSV auswählen",
-        filetypes=[("CSV Dateien", "*.csv"), ("Alle Dateien", "*.*")],
-    )
-    if not csv_path:
-        return
-
-    # Schritt 3: TIF-Bildverzeichnis auswählen
-    # → Ausgabepfad wird daraus abgeleitet: MASK_DIR / <tif-ordner-name>
-    tif_dir_str = filedialog.askdirectory(title="TIF-Bildverzeichnis auswählen")
-    if not tif_dir_str:
-        return
-    tif_dir = Path(tif_dir_str)
-
-    output_dir = MASK_DIR / tif_dir.name
-    confirm = messagebox.askyesno(
-        "Ausgabepfad bestätigen",
-        f"Masken werden gespeichert in:\n\n{output_dir}\n\nFortfahren?",
-    )
-    if not confirm:
-        return
-
     try:
-        holland_data = load_from_mat(mat_path, csv_path)
+        confirm = messagebox.askyesno(
+            "Ausgabepfad bestätigen",
+            f"Masken werden gespeichert in:\n\n{output_dir}\n\nFortfahren?",
+        )
+        if not confirm:
+            return
+
+        holland_data = load_from_mat(recording_dir)
 
         debug = messagebox.askyesno(
             "Debug-Overlays",
@@ -570,7 +538,7 @@ def main():
 
         process_batch(
             holland_data,
-            tif_dir=tif_dir,
+            tif_dir=recording_dir,
             save_debug_overlays=debug,
         )
 
@@ -582,6 +550,8 @@ def main():
     except Exception as e:
         messagebox.showerror("Fehler", str(e))
         raise
+    finally:
+        root.destroy()
 
 
 if __name__ == "__main__":
