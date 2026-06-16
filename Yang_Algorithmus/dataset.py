@@ -135,6 +135,8 @@ class CageBearingDataset(Dataset):
 
         samples   = []
         centroids = {}
+        # (image_id, tif_exists_on_disk, mask_exists_on_disk, problem_code)
+        excluded: list[tuple[str, bool, bool, str]] = []
 
         with open(self.metadata_csv, newline='', encoding='utf-8-sig') as f:
             reader = csv.DictReader(f)
@@ -143,26 +145,28 @@ class CageBearingDataset(Dataset):
             for row in reader:
                 row = {k.strip(): v.strip() for k, v in row.items()}
 
-                # Nur OK-Bilder
-                if row.get('flag', '') != 'OK':
-                    continue
-
                 image_id = row['filename']
 
-                # TIF-Pfad suchen
-                tif_path = None
-                p = self.tif_dir / f"{image_id}"
-
-                if not p.exists():
+                # Nur OK-Bilder (flag != 'OK' = fehlerhafte Geometrie / CHECK)
+                if row.get('flag', '') != 'OK':
+                    # Prüfe ob TIF und Maske physisch existieren → werden NICHT geladen
+                    excluded.append((
+                        image_id,
+                        (self.tif_dir  / f"{image_id}.tif").exists(),
+                        (self.mask_dir / f"{image_id}_mask.png").exists(),
+                        row.get('problem', ''),
+                    ))
                     continue
 
-                tif_path = p
+                # TIF-Pfad: metadata.csv speichert Stem ohne Extension
+                tif_path = self.tif_dir / f"{image_id}.tif"
+                if not tif_path.exists():
+                    continue
 
                 # Masken-Pfad
                 mask_path = self.mask_dir / f"{image_id}_mask.png"
-
-                if tif_path is None or not mask_path.exists():
-                    continue  # Fehlende Datei → überspringen
+                if not mask_path.exists():
+                    continue
 
                 samples.append({
                     'image_id':  image_id,
@@ -177,6 +181,15 @@ class CageBearingDataset(Dataset):
                     centroids[image_id] = (cx, cy)
                 except (KeyError, ValueError):
                     centroids[image_id] = (0.0, 0.0)
+
+        if excluded:
+            n_tif  = sum(1 for _, t, _, _ in excluded if t)
+            n_mask = sum(1 for _, _, m, _ in excluded if m)
+            print(
+                f"[EXCLUDE] {len(excluded)} Frames mit flag!='OK' ausgeschlossen "
+                f"(TIF auf Disk: {n_tif}/{len(excluded)}, "
+                f"Masken-PNG auf Disk: {n_mask}/{len(excluded)}) → werden nicht geladen."
+            )
 
         samples.sort(
             key=lambda s: int(re.search(r'(-?\d+)', s['image_id']).group(1))

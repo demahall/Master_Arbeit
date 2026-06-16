@@ -85,7 +85,6 @@ from tkinter import messagebox
 from pathlib import Path
 from dataclasses import dataclass, field
 import numpy as np
-import re
 import cv2
 import matplotlib
 matplotlib.use('Agg')
@@ -94,6 +93,7 @@ import matplotlib.pyplot as plt
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from paths import MASK_DIR, get_recording_dir, load_mat_from_data_subfolder
+from mat_loader.frame_alignment import build_frame_alignment, get_valid_frames
 
 # ===========================================================================
 # KONFIGURATION
@@ -149,12 +149,6 @@ class MaskQuality:
 # DATEN LADEN – aus .mat (Hauptweg)
 # ===========================================================================
 
-def _sort_key(filename: str) -> int:
-    """Vorzeichenbehafteter Frame-Index aus Dateiname: 'Y Camera-001500.tif' → -1500."""
-    m = re.search(r'(-?\d+)', filename)
-    return int(m.group(1)) if m else 0
-
-
 def load_from_mat(recording_dir: Path) -> list[HollandResult]:
     """
     Lädt Holland-Parameter aus <recording_dir>/Evaluation/Data/*.mat.
@@ -170,37 +164,32 @@ def load_from_mat(recording_dir: Path) -> list[HollandResult]:
         Eine HollandResult-Instanz pro validen Frame.
     """
     params = load_mat_from_data_subfolder(recording_dir)
+    alignment = build_frame_alignment(params, recording_dir)
+    valid = get_valid_frames(alignment)
 
-    tif_stems = sorted(
-        [p.stem for p in recording_dir.glob("*.tif") if re.search(r'-?\d+', p.name)],
-        key=_sort_key,
-    )
-    n_tif = len(tif_stems)
-    print(f"  TIF-Dateien:           {n_tif}")
-    print(f"  Valide Holland-Frames: {params.n_frames}")
+    print(f"  TIF-Dateien:           {len(alignment)}")
+    print(f"  Valide Holland-Frames: {len(valid)}")
 
     results = []
-    for j, orig_i in enumerate(params.valid_frame_indices):
-        orig_i = int(orig_i)
-        if orig_i >= n_tif:
-            continue
-        fn = tif_stems[orig_i]
+    for fnr, entry in valid.items():
+        co = entry["cage_outer"]
+        ci = entry["cage_inner"]
         results.append(HollandResult(
-            filename=fn,
-            frame_nr=_sort_key(fn),
+            filename=entry["tif_stem"],
+            frame_nr=fnr,
             inner_ellipse=EllipseFit(
-                cx=float(params.cage_inner.x_center[j]) if params.cage_inner is not None else 0.0,
-                cy=float(params.cage_inner.y_center[j]) if params.cage_inner is not None else 0.0,
-                a=float(params.cage_inner.a[j])         if params.cage_inner is not None else 0.0,
-                b=float(params.cage_inner.b[j])         if params.cage_inner is not None else 0.0,
-                alpha=float(params.cage_inner.alpha[j]) if params.cage_inner is not None else 0.0,
+                cx=ci["cx"]    if ci is not None else 0.0,
+                cy=ci["cy"]    if ci is not None else 0.0,
+                a=ci["a"]      if ci is not None else 0.0,
+                b=ci["b"]      if ci is not None else 0.0,
+                alpha=ci["alpha"] if ci is not None else 0.0,
             ),
             outer_ellipse=EllipseFit(
-                cx=float(params.cage_outer.x_center[j]),
-                cy=float(params.cage_outer.y_center[j]),
-                a=float(params.cage_outer.a[j]),
-                b=float(params.cage_outer.b[j]),
-                alpha=float(params.cage_outer.alpha[j]),
+                cx=co["cx"],
+                cy=co["cy"],
+                a=co["a"],
+                b=co["b"],
+                alpha=co["alpha"],
             ),
         ))
 
