@@ -130,7 +130,7 @@ class CageBearingDataset(Dataset):
         if not self.metadata_csv.exists():
             raise FileNotFoundError(
                 f"metadata.csv nicht gefunden:\n  {self.metadata_csv}\n"
-                f"  → mask_generator.py zuerst ausführen."
+                f"  -> mask_generator.py zuerst ausführen."
             )
 
         samples   = []
@@ -188,7 +188,7 @@ class CageBearingDataset(Dataset):
             print(
                 f"[EXCLUDE] {len(excluded)} Frames mit flag!='OK' ausgeschlossen "
                 f"(TIF auf Disk: {n_tif}/{len(excluded)}, "
-                f"Masken-PNG auf Disk: {n_mask}/{len(excluded)}) → werden nicht geladen."
+                f"Masken-PNG auf Disk: {n_mask}/{len(excluded)}) -> werden nicht geladen."
             )
 
         samples.sort(
