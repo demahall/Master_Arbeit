@@ -23,17 +23,151 @@ This thesis develops faster alternatives that match or exceed Holland's accuracy
 Validate both methods as-is on real bearing images. Do not modify algorithms before confirming they work.
 
 **Open TODOs (priority order):**
-- [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline).
-- [ ] **analyse_fg_bg_ratio.py entfernen** – Einmalige T8-Diagnostik, Ergebnis in Design Decision #5 dokumentiert; Datei ist obsolet.
-- [ ] **visualisierung.py reparieren** – `get_recording_dir()` wird beim Import aufgerufen (GUI-Dialog bei Import); APMT-Checkpoints werden nicht geladen.
+- [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline). ✅ D-1 Fehlerkarte erledigt (01.07.2026) – `diagnostics/error_map.py`.
+- [ ] **B0 – Housekeeping** – DD-Revisionen einpflegen; SOURCE_RECORDING + TARGET_RECORDINGS in paths.py; alte checkpoints/ + runs/ LÖSCHEN; config.py: split_seed/init_seed entkoppeln, pos_weight=1.0, experiment_name-Pfad (selbst prüfen/ändern)
+- [ ] **B1 – confirm_crop() auf allen 7 Aufnahmen** – Crop pro Aufnahme visuell bestätigen (Prüfstand-Umbau → Mittelpunkt verschoben); wo Default danebenliegt → Override in crop_config.json
+- [ ] **B2 – Masken für alle 7** – mask_generator.py (Dialog, pro Aufnahme einzeln) → Ellipsen-Ringmasken + metadata.csv; nur Aufnahmen mit Zhou-Params
+- [ ] **B3 – Supervised-Baseline, 3× from scratch auf Source** – run.py manuell, nur GMNL_127N_6-5k_noAir, alle validen Frames, fixer Split/variable Init, --resume weglassen, pro Lauf eigener experiments/-Ordner
+- [ ] **B4 – Verdeckte Cross-Domain-Eval-Harness (APMT-kompatibel)** – trainiertes Modell (NICHT Teacher) → je Target; Masken-Metrik im 512-Crop, Centroid 512→1024→mm; Holland-Match nur saubere Frames; eval_frame_set-Parameter
+- [ ] **B5 – Aggregation für Bewertungsmatrix** – 3 Läufe × (1 In-Domain + 6 Cross-Domain) → avg/min/max/range über Läufe; px UND mm; L→S-Transfer getrennt ausweisen
+- [ ] **DEFERRED (bis Christiane)** – APMT-Code + APMT-Decisions NICHT vor validiertem Baseline (CLAUDE.md „Do NOT: Phase 7")
+
+**Ausstehend:** Kontaktstelle-Ableitung (nicht im Scope der aktuellen Validierungsphase).
 
 ---
 
-## APMT Extension – Abgeschlossen
+## Beschreibung ToDos T1-T8
 
-Alle 15 Tasks (T-APMT-01 bis T-APMT-15) erledigt 29.–30.06.2026. Detail-Dokumentation in `claude_log.md`.
+### B0 – Housekeeping & Konfiguration
 
-**Ausstehend:** Kontaktstelle-Ableitung (nicht im Scope der aktuellen Validierungsphase).
+**Problem:** Vor dem Retrain müssen die stale DDs korrigiert, die Aufnahme-Listen
+zentralisiert und die confounded Alt-Checkpoints entfernt sein — sonst greift der
+--resume-Trap (DD#7) oder es wird mit pos_weight=6.25 trainiert.
+
+**Task:**
+- DD-Revisionen (Teil 0) in CLAUDE.md „Design Decisions" einpflegen.
+- paths.py: zwei kanonische Listen (DD#1-konform, SSOT):
+    SOURCE_RECORDING  = "GMNL_127N_6-5k_noAir"
+    TARGET_RECORDINGS = ["GMNS_6_5k_127N_noAir_norattle",  # kontrollierter L→S
+                         "GMNL_127N_6-5k_Air", "GMNS_6_5k_127N_withAir_tickle",
+                         "GMNS_6_5k_221_noAir", "GMNS_6_5k_221_withAir",
+                         "GMNL_127N_7-5k_Air"]
+- Alte Yang_Algorithmus/checkpoints/ + runs/ LÖSCHEN (confounded, DD#8-Retrain).
+- config.py (selbst prüfen/ändern): split_seed(=42) von init_seed trennen;
+  pos_weight=1.0; experiment_name → experiments/<arch>_<methode>/run<k>_seed<s>/.
+
+**Affected files:** CLAUDE.md, paths.py, config.py, Yang_Algorithmus/checkpoints/, runs/
+
+**Test:** paths-Listen importierbar; alte Checkpoints weg; config liefert getrennte
+Seeds; checkpoint_dir zeigt in experiments/-Struktur.
+
+
+### B1 – confirm_crop() auf allen 7 Aufnahmen
+
+**Problem:** Prüfstand wird bei anderer Vorspannung umgebaut (Notiz 28.05 #14) →
+Lagermittelpunkt liegt NICHT bei allen 7 Aufnahmen an derselben Pixelposition.
+Ein globaler zentrierter 920×920-Default-Crop trifft evtl. nicht alle. Falscher
+Crop verfälscht Training (Source) UND Inferenz (Targets).
+
+**Task:**
+- confirm_crop() (T8c) pro Aufnahme: Original-Frame mit Crop-Box + gecropptes
+  Ergebnis nebeneinander, visuell bestätigen (Ring vollständig im Crop).
+- Wo Default danebenliegt → Per-Recording-Override in crop_config.json (T8d).
+- Crop quadratisch halten (920×920) → isotroper Scale (920/512) in x und y.
+  Falls ein Override nicht-quadratisch nötig wird → Back-Transform muss scale_x
+  und scale_y getrennt anwenden (Konsistenzcheck in B4).
+
+**Affected files:** crop_selector.py (confirm_crop), crop_config.json
+
+**Test:** Für alle 7 zeigt der Confirm-Schritt den Ring vollständig; crop_config.json
+enthält Default + nötige Overrides; Overrides sind (bevorzugt) quadratisch.
+
+
+### B2 – Masken für alle 7 Aufnahmen generieren
+
+**Problem:** Cross-Domain-Eval braucht Holland-Ellipsenmasken + metadata.csv für
+Source und alle 6 Targets. Nur Aufnahmen mit Zhou-Ellipsenparametern („Ja") sind
+verwendbar; 239N (nur Kreisparameter, abgelaufen) und „No eval"-Ordner sind Tier 2
+(deferred, qualitativ).
+
+**Task:**
+- mask_generator.py Dialog-basiert PRO AUFNAHME einzeln (DD#23 bleibt — Dialog
+  verhindert, dass Aufnahmen ohne .mat/Zhou-Params in den Batch geraten).
+- Ellipsen-Ringmasken (DD#18: zwei cv2.ellipse, alpha in rad), kein Kreis.
+
+**Affected files:** mask_generator.py, MASK_DIR/<aufnahme>/
+
+**Test:** metadata.csv je Aufnahme; Maskenanzahl == valide Frames (n_frames_raw −
+Exklusionen); 3 Frames je Aufnahme visuell (Ring auf Käfigkante).
+
+
+### B3 – Supervised-Baseline, 3× from scratch auf Source
+
+**Problem:** Baseline trainiert AUSSCHLIESSLICH auf der Source (eine Domäne), alle
+validen Frames, fixer Split / variable Init. --resume per Default (DD#7 alt) würde
+sonst stillschweigend fortsetzen und die Lauf-Unabhängigkeit brechen.
+
+**Task:**
+- run.py manuell auf SOURCE_RECORDING; verifizieren, dass NUR diese Aufnahme
+  geladen wird (kein Multi-Recording-Pool → sonst leaken Targets ins Training).
+- --resume EXPLIZIT weglassen beim Erststart jedes Laufs → Epoch 0.
+- 3 Läufe, split_seed=42 fix, init_seed=1/2/3; Ausgabe je Lauf in
+  experiments/sam_unet_supervised/run<k>_seed<init>/{checkpoints,runs}/.
+- Bei Early-Stopping/Unterbrechung: --resume NUR auf denselben Lauf-Ordner.
+
+**Affected files:** run.py, training.py, config.py, dataset.py
+
+**Test:** 3 Lauf-Ordner mit best_model.pt; Log zeigt Epoch-0-Start (kein globaler
+resume); geladene Frames == valide Source-Frames; Testsplit-frame_nr identisch über
+alle 3 Läufe (fixer split_seed verifiziert).
+
+
+### B4 – Verdeckte Cross-Domain-Eval-Harness (APMT-kompatibel)
+
+**Problem:** K1 (Source-Testsplit) und K3 (6 Targets) brauchen: trainiertes Modell
+→ Inferenz → Vergleich gegen verdecktes Holland. APMT-kompatibel via
+eval_frame_set-Parameter. Zwei Koordinatenräume (Maske 512-Crop, Centroid 1024/mm)
+dürfen nicht vermischt werden.
+
+**Task:**
+- mittelpunkt_csv.py manuell je Aufnahme: TRAINIERTES Modell (NICHT Teacher).
+- eval_frame_set-Parameter: Source = 10%-Testsplit-frame_nr; Target = alle validen
+  frame_nr.
+- Holland-Match per frame_nr (DD#15) in BEIDEN Fällen; nur saubere Holland-Frames
+  (Invalid/Mask ausgeschlossen) → Yang-Centroid an dieselben sauberen Frames joinen.
+- Masken-Metriken (Acc/Prec/Recall/F1/IoU) NATIV im 512-Crop (Pred-512 vs.
+  gecroppte+resizte GT-512).
+- Centroid: im 512-Crop berechnen → Koordinate nach 1024 transformieren
+  (Scale + Crop-Offset, T8b; scale_x/scale_y getrennt falls nicht-quadratisch)
+  → mm via aufnahme-EIGENEM UmrechenfaktorPx2mm aus DER Aufnahme-.mat (DD#14).
+- Ausgabe px UND mm.
+
+**Affected files:** mittelpunkt_csv.py, evaluate.py, Validierung/validierung_drei_methoden.py
+
+**Test:** 6 Target-Evals + 1 Source-In-Domain; frame_nr-Join ohne Positionsfehler;
+Masken-Metrik in 512, Centroid-Abweichung in 1024 UND mm; jede Aufnahme nutzt ihren
+eigenen mm-Faktor (nicht den Source-Faktor); Round-Trip eines Testpunkts 512→1024
+exakt.
+
+### B5 – Aggregation für Bewertungsmatrix
+
+**Problem:** K1/K2/K3 über die 3 Läufe aggregieren und als Tabelle für
+Bewertungsmatrix + Ouellet-Vergleich vorlegen. Kontrollierter L→S-Transfer getrennt.
+
+**Task:**
+- Je Aufnahme: die 6 Metriken über Frames gemittelt (ein Wert je Lauf).
+- Über die 3 Läufe: avg / min / max / min-max-Range je (Aufnahme, Metrik)
+  → Reproduzierbarkeit (Frame-Level-Verteilung liegt bereits in
+  validierung_drei_methoden.py).
+- Tabelle: Source-In-Domain (K1-Ceiling) getrennt von 6 Targets (K3); L→S-Zwilling
+  (127N/6.5k/noAir) markiert, andere 5 als confoundiert gekennzeichnet.
+- Centroid-Abweichung in px UND mm; K2 (Laufzeit) je Aufnahme mitloggen.
+
+**Affected files:** neues Skript (z.B. Validierung/aggregate_yang.py), evaluate.py
+(Output-Format vereinheitlichen)
+
+**Test:** Tabelle avg/min/max/range für 7 Aufnahmen × {K1, K3, K2} in px+mm; Werte
+konsistent mit Einzelläufen; Source-Zeile als In-Domain getrennt.
 
 ---
 
@@ -49,30 +183,38 @@ almahalli_thesis/
 │   └── frame_alignment.py          # build_frame_alignment, build_alignment_from_frame_nrs, get_valid_frames
 │
 ├── Yang_Algorithmus/
+│   ├── __init__.py
 │   ├── config.py                   # TrainConfig (APMT-erweitert): mode, alpha_ema, source/target_recording, eval_mode
-│   ├── mask_generator.py           # Phase 0: Holland .mat → binary ring masks + metadata.csv
-│   ├── dataset.py                  # Phase 1: CageBearingDataset + UnlabeledCageDataset + split + DataLoader
-│   ├── model.py                    # Phase 2: SAMUNet (use_sam Flag) + MeanTeacherWrapper (EMA)
-│   ├── training.py                 # Phase 3 (supervised): SGD + cosine LR + BCE+Dice loss
-│   ├── training_utils.py           # Shared: compute_seg_loss, cosine_lr, Checkpoint-I/O (T-APMT-05)
-│   ├── training_apmt.py            # Phase 3 (APMT/WSMT): APMTTrainer, Algorithm 1, Augmentation
-│   ├── evaluate.py                 # Phase 4: Acc/Prec/Recall/F1/IoU + centroid deviation
-│   ├── centroid.py                 # Phase 5: Mask → circle contour → least-squares centroid
-│   ├── run.py                      # Entry point: supervised→training.py / apmt→training_apmt.py + validate_apmt_preconditions
-│   ├── visualisierung.py           # Checkpoint → prediction vs GT  [TODO: APMT-Checkpoint-Support + Import-Bug]
-│   ├── mittelpunkt_csv.py          # General inference: any recording → CSV; APMT Teacher + supervised compat
-│   ├── test_dataset.py             # Unit tests: CageBearingDataset + UnlabeledCageDataset
-│   ├── test_model.py               # Unit tests: SAMUNet shapes + gradients + MeanTeacherWrapper
-│   ├── test_config.py              # Unit tests: TrainConfig APMT-Felder + Validierung
-│   ├── test_training_utils.py      # Unit tests: compute_seg_loss, cosine_lr, Checkpoint-I/O
-│   ├── test_training_apmt.py       # Unit tests: APMTTrainer Augmentation + Threshold + Loss
-│   ├── test_run.py                 # Unit tests: validate_apmt_preconditions eval_mode-Routing
-│   ├── test_mittelpunkt_csv.py     # Unit tests: _load_model_from_checkpoint APMT + supervised
-│   ├── verify_algorithm1.py        # Verifikation Algorithm 1 (16 Checks, synthet. Daten, T-APMT-14)
-│   ├── verify_dataflow.py          # Verifikation Datenfluss end-to-end (37 Checks, T-APMT-15)
-│   ├── analyse_fg_bg_ratio.py      # [OBSOLET] T8-Diagnostik, Ergebnis in DD-5 dokumentiert
-│   ├── crop_selector.py            # T8a–T8d: CropSelector GUI + CropManager + confirm_crop + load_crop_for_recording
-│   └── checkpoints/                # best_model.pt, checkpoint_epoch_N.pt
+│   ├── run.py                      # Entry point: supervised→pipeline.training / apmt→pipeline.training_apmt
+│   ├── checkpoints/                # best_model.pt, checkpoint_epoch_N.pt
+│   ├── pipeline/
+│   │   ├── __init__.py
+│   │   ├── mask_generator.py       # Phase 0: Holland .mat → binary ring masks + metadata.csv
+│   │   ├── dataset.py              # Phase 1: CageBearingDataset + UnlabeledCageDataset + split + DataLoader
+│   │   ├── model.py                # Phase 2: SAMUNet (use_sam Flag) + MeanTeacherWrapper (EMA)
+│   │   ├── training.py             # Phase 3 (supervised): SGD + cosine LR + BCE+Dice loss
+│   │   ├── training_utils.py       # Shared: compute_seg_loss, cosine_lr, Checkpoint-I/O (T-APMT-05)
+│   │   ├── training_apmt.py        # Phase 3 (APMT/WSMT): APMTTrainer, Algorithm 1, Augmentation
+│   │   ├── evaluate.py             # Phase 4: Acc/Prec/Recall/F1/IoU + centroid deviation
+│   │   └── centroid.py             # Phase 5: Mask → circle contour → least-squares centroid
+│   ├── tools/
+│   │   ├── __init__.py
+│   │   ├── crop_selector.py        # CropSelector GUI + CropManager + confirm_crop + load_crop_for_recording
+│   │   ├── mittelpunkt_csv.py      # General inference: any recording → CSV; APMT Teacher + supervised compat
+│   │   └── visualisierung.py       # Checkpoint → prediction vs GT (APMT + supervised)
+│   ├── tests/
+│   │   ├── __init__.py
+│   │   ├── test_config.py          # Unit tests: TrainConfig APMT-Felder + Validierung
+│   │   ├── test_dataset.py         # Unit tests: CageBearingDataset + UnlabeledCageDataset
+│   │   ├── test_model.py           # Unit tests: SAMUNet shapes + gradients + MeanTeacherWrapper
+│   │   ├── test_training_utils.py  # Unit tests: compute_seg_loss, cosine_lr, Checkpoint-I/O
+│   │   ├── test_training_apmt.py   # Unit tests: APMTTrainer Augmentation + Threshold + Loss
+│   │   ├── test_run.py             # Unit tests: validate_apmt_preconditions eval_mode-Routing
+│   │   └── test_mittelpunkt_csv.py # Unit tests: _load_model_from_checkpoint APMT + supervised
+│   └── verification/
+│       ├── __init__.py
+│       ├── verify_algorithm1.py    # Verifikation Algorithm 1 (16 Checks, synthet. Daten, T-APMT-14)
+│       └── verify_dataflow.py      # Verifikation Datenfluss end-to-end (37 Checks, T-APMT-15)
 │
 ├── Ouellet_Algorithmus/
 │   ├── run.py                      # Interactive entry point (GUI, 4 steps)
@@ -221,9 +363,9 @@ Both methods share these modules — changes here affect everything:
 
 | Module | Used by |
 |--------|---------|
-| `paths.py` | Yang: `dataset.py`, `mask_generator.py`, `run.py`, `visualisierung.py`, `mittelpunkt_csv.py`; Ouellet: `run.py` |
-| `mat_loader/eval_params.py` | `mask_generator.py`, both Validierung scripts |
-| `mat_loader/frame_alignment.py` | `mask_generator.py`, `visualisierung_komplett.py`, both Validierung scripts |
+| `paths.py` | Yang: `pipeline/dataset.py`, `pipeline/mask_generator.py`, `run.py`, `tools/visualisierung.py`, `tools/mittelpunkt_csv.py`, `tools/crop_selector.py`; Ouellet: `run.py` |
+| `mat_loader/eval_params.py` | `pipeline/mask_generator.py`, both Validierung scripts |
+| `mat_loader/frame_alignment.py` | `pipeline/mask_generator.py`, `visualisierung_komplett.py`, both Validierung scripts |
 
 For method-internal import trees: read the source files directly.
 
@@ -250,15 +392,30 @@ get_output_dir(method: str, aufnahme: str) -> Path  # OUTPUT_DIR / method / aufn
 
 ### Yang_Algorithmus
 
-```powershell
-# Step 0: Generate masks (GUI – needs evalParam.mat + ergebnis.csv + TIF folder)
-python Yang_Algorithmus/mask_generator.py
+Alle Befehle aus der **Projektwurzel** (`almahalli_thesis/`) ausführen.
 
-# Step 1–4: Train + evaluate
-python Yang_Algorithmus/run.py --tif_dir "D:\..." --epochs 600
+```powershell
+# Step 0: Generate masks (GUI – needs evalParam.mat + TIF folder)
+python -m Yang_Algorithmus.pipeline.mask_generator
+
+# Step 1–4: Train + evaluate (supervised)
+python -m Yang_Algorithmus.run --tif_dir "D:\..." --epochs 600
+
+# Step 1–4: Train + evaluate (APMT)
+python -m Yang_Algorithmus.run --mode apmt --source_recording GMNL_127N_6-5k_noAir --target_recording GMNS_6_5k_127N_noAir_norattle --epochs 100
 
 # Export centroids CSV for validation
-python Yang_Algorithmus/mittelpunkt_csv.py
+python -m Yang_Algorithmus.tools.mittelpunkt_csv
+
+# Visualise checkpoint predictions
+python -m Yang_Algorithmus.tools.visualisierung
+
+# Run unit tests (requires pytest)
+python -m pytest Yang_Algorithmus/tests/
+
+# Run verification scripts (no pytest needed)
+python -m Yang_Algorithmus.verification.verify_algorithm1
+python -m Yang_Algorithmus.verification.verify_dataflow
 
 # 3-method validation
 python Validierung/validierung_drei_methoden.py
@@ -289,15 +446,24 @@ python Validierung/validierung_holland_ouellet.py
 
 2. **Masks generated once from Holland.** `mask_generator.py` creates binary ring masks from `evalParam.mat`. Masks are not regenerated per experiment.
 
-3. **Train/val/test split: 75/15/10%, seed=42, at image level.**
+3. **Train/val/test split: 75/15/10%, seed=42, at image level.** Split bleibt random image-level 75/15/10 mit split_seed=42 (FIX über alle Läufe).
+NEU entkoppelt: init_seed variiert pro Lauf (Gewichts-Init + Batch-Shuffle).
+→ 3 Läufe = identisches Testset, verschiedene Init. Misst Reproduzierbarkeit,
+nicht Split-Varianz.
 
 4. **Augmentation only on training data.** Two separate Dataset objects: `augment=True` for train, `augment=False` for val/test. This is structural, not just a flag.
 
-5. **Loss = BCE (pos_weight=1.0) + Dice** on cage channel (channel 1 of 2-channel output). pos_weight war vorher 6.25; wurde auf 1.0 gesenkt nachdem Crop-then-Resize (T8b) die FG-Ratio von ~9.88% auf ~12.1% erhöht hat und starkes Overweighting nicht mehr nötig ist. Bei Trainings-Kollaps (Modell sagt nur Hintergrund): pos_weight = 1/FG_ratio ≈ 7.2 als dokumentierte Abweichung reaktivieren.
+5. **Loss = BCE (pos_weight=1.0) + Dice** (29.06.2026) hat pos_weight via crop-then-resize auf 1.0 gesetzt (FG-Ratio
+~12%). Der alte Wert 6.25 war reaktiver Workaround für die 1024→512-Resize-
+Imbalance und ist obsolet. Retrain nutzt 1.0.
 
 6. **Centroid extraction: outer contour → algebraic least-squares circle fit (SVD).** Currently circle fit — ellipse fit migration is a future step, not current priority.
 
-7. **`run.py` as entry point** with `if __name__ == '__main__':` guard for Windows multiprocessing compatibility. The `__main__` block always passes `--resume str(CHECK_POINT_PATH)` → training continues from the last best checkpoint when run interactively. Pass `--resume` explicitly via CLI to control this; omit it to start from scratch.
+7. **`run.py` as entry point** with `if __name__ == '__main__':` guard for Windows multiprocessing compatibility. The `__main__` block always passes `--resume str(CHECK_POINT_PATH)` und ist LAUF-spezifisch, nie global
+--resume darf NUR auf experiments/<exp>/run<k>_seed<s>/checkpoints/ zeigen,
+NIE auf globale CHECK_POINT_PATH. Erststart jedes Laufs = OHNE --resume
+(frische Init, Epoch 0). --resume nur zur Fortsetzung nach Unterbrechung
+innerhalb desselben Lauf-Ordners. Sonst bricht die Unabhängigkeit der 3 Läufe.
 
 ### Ouellet_Algorithmus specific
 
@@ -327,7 +493,11 @@ python Validierung/validierung_holland_ouellet.py
 
 19. **`validierung_holland_ouellet.py`: Nur Mittelpunkt-Vergleich.** Kein RMSE, keine `a/b/alpha`-Vergleiche. Zwei Ausgabe-Plots: `_center_distance.svg` (euklidischer Abstand Zeitverlauf + Histogramm) und `_overlay.svg` (4 gleichmäßig verteilte Frames, 2×2-Grid, Holland-Zhou-Ellipse + implementierte Ellipse).
 
-20. **`Path(__file__).parent` für interne Modul-Pfade in Yang-Dataclass-Defaults.** `TrainConfig.checkpoint_dir` und `TrainConfig.log_dir` (in `training.py`) sowie `TrainConfig.checkpoint_dir` (in `config.py`) verwenden `Path(__file__).parent / 'checkpoints'` bzw. `'runs'`. Nie `Path('./')` verwenden — das löst zum Laufzeit-CWD auf (bei Start aus Projektwurzel: `almahalli_thesis/checkpoints/` statt `Yang_Algorithmus/checkpoints/`).
+20. **`Path(__file__).parent` für interne Modul-Pfade in Yang-Dataclass-Defaults.** `TrainConfig.checkpoint_dir` und `TrainConfig.log_dir` (in `training.py`) sowie `TrainConfig.checkpoint_dir` (in `config.py`) verwenden `Path(__file__).parent / 'checkpoints'` bzw. `'runs'`. Nie `Path('./')` verwenden — das löst zum Laufzeit-CWD auf (bei Start aus Projektwurzel: `almahalli_thesis/checkpoints/` statt `Yang_Algorithmus/checkpoints/`). checkpoint_dir/log_dir werden parametrisch:
+  Yang_Algorithmus/experiments/<arch>_<methode>/run<k>_seed<s>/{checkpoints,runs}/
+Top-Level = Architektur + Methode (sam_unet_supervised, unet_supervised,
+sam_unet_apmt, ...). Verhindert Verwechslung welches Modell zu welcher
+Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 
 21. **`visualisierung_komplett.py`: Holland-Ellipsen-Overlay via Auto-Mat-Detect.** Mat wird automatisch aus `<tif_dir>/Evaluation/Data/*.mat` geladen (kein dritter Dialog). `load_holland` ruft `build_frame_alignment(mat_data, tif_dir)` auf und konvertiert valide Frames in `dict[frame_nr → {'outer': (cx,cy,a,b,ang_deg), 'inner': tuple|None}]` für `render_frame`. Video wird auf Holland-valide Frames gefiltert. `C_HOLLAND = (0,0,255)` (rot BGR) für `cage_outer` + `cage_inner`; Ouellet-Ellipse bleibt orange (`C_CAGE`). `cage_inner` ist `None` wenn nicht in mat vorhanden.
 

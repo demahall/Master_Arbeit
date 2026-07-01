@@ -7,23 +7,11 @@ Keine echte Datei-IO oder GUI-Aufrufe (synthetische Temp-Verzeichnisse).
 """
 
 import sys
-import types
 import tempfile
 import os
 from pathlib import Path
 
-# Stub fuer GUI-abhaengige Module damit run.py importierbar bleibt
-_stub = types.ModuleType
-for _name in ('crop_selector',):
-    if _name not in sys.modules:
-        m = _stub(_name)
-        m.confirm_crop          = lambda *a, **kw: True
-        m.load_crop_for_recording = lambda *a, **kw: (None, None)
-        sys.modules[_name] = m
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from run import build_parser, resolve_source_dir, validate_apmt_preconditions
+from Yang_Algorithmus.run import build_parser, resolve_source_dir, validate_apmt_preconditions
 
 
 # ===========================================================================

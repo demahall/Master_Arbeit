@@ -28,7 +28,6 @@ from __future__ import annotations
 import argparse
 import csv
 import re
-import sys
 import time
 from pathlib import Path
 from typing import Optional
@@ -39,11 +38,9 @@ import torch
 from torch.utils.data import Dataset, DataLoader
 from tqdm import tqdm
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from centroid import extract_centroid_from_mask
-from model import SAMUNet
-from crop_selector import confirm_crop, load_crop_for_recording
+from Yang_Algorithmus.pipeline.centroid import extract_centroid_from_mask
+from Yang_Algorithmus.pipeline.model import SAMUNet
+from Yang_Algorithmus.tools.crop_selector import confirm_crop, load_crop_for_recording
 from paths import CHECK_POINT_PATH, get_recording_dir, get_output_dir
 
 
@@ -164,7 +161,7 @@ def _load_model_from_checkpoint(
                  f"best_teacher_iou={iou:.4f}  use_sam={use_sam}")
     else:
         # ── Supervised-Checkpoint: bisheriges Format ──────────────────────
-        from training import TrainConfig as SupervisedTrainConfig
+        from Yang_Algorithmus.pipeline.training import TrainConfig as SupervisedTrainConfig
         cfg = SupervisedTrainConfig()
 
         model = SAMUNet(

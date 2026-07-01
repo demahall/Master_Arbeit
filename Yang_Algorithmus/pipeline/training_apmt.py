@@ -234,8 +234,8 @@ class APMTTrainer:
         Speichert Ergebnis als self.mt, self.optimizer, self.scheduler.
         Muss vor _run_loop() aufgerufen werden.
         """
-        from model import SAMUNet, MeanTeacherWrapper
-        from training_utils import cosine_lr
+        from .model import SAMUNet, MeanTeacherWrapper
+        from .training_utils import cosine_lr
 
         cfg = self.config
 
@@ -271,7 +271,7 @@ class APMTTrainer:
 
         Rückgabe: {'loss': float, 'iou': float}
         """
-        from training_utils import compute_seg_loss
+        from .training_utils import compute_seg_loss
 
         model.eval()
         tot_loss = tot_iou = 0.0
@@ -322,7 +322,7 @@ class APMTTrainer:
         best_teacher_iou : Bisher bester Teacher-IoU (für Best-Model-Selektion)
         writer           : TensorBoard SummaryWriter oder None
         """
-        from training_utils import compute_seg_loss, save_checkpoint
+        from .training_utils import compute_seg_loss, save_checkpoint
 
         cfg       = self.config
         device    = self.device
@@ -493,9 +493,9 @@ class APMTTrainer:
         resume_from    : Pfad zu bestehendem APMT-Checkpoint oder None
         crop_config    : Crop-Parameter dict (aus crop_selector) oder None
         """
-        from model import SAMUNet, MeanTeacherWrapper
-        from training_utils import load_checkpoint, make_writer
-        from dataset import get_dataloaders, UnlabeledCageDataset
+        from .model import SAMUNet, MeanTeacherWrapper
+        from .training_utils import load_checkpoint, make_writer
+        from .dataset import get_dataloaders, UnlabeledCageDataset
 
         cfg    = self.config
         device = self.device
@@ -531,7 +531,7 @@ class APMTTrainer:
         start_iteration  = 0
         best_teacher_iou = 0.0
         if resume_from:
-            from training_utils import check_config_compat
+            from .training_utils import check_config_compat
             ckpt = load_checkpoint(resume_from, device=device)
 
             if 'teacher_state_dict' in ckpt:

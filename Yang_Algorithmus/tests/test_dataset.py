@@ -14,7 +14,7 @@ from pathlib import Path
 import csv
 
 # Eigene Module
-from dataset import CageBearingDataset, UnlabeledCageDataset, split_dataset, get_dataloaders
+from Yang_Algorithmus.pipeline.dataset import CageBearingDataset, UnlabeledCageDataset, split_dataset, get_dataloaders
 
 
 def create_synthetic_dataset(

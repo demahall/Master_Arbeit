@@ -48,7 +48,6 @@ Datenfluss pro Sample:
 
 import csv
 import re
-import sys
 import numpy as np
 import cv2
 import torch
@@ -56,7 +55,6 @@ from torch.utils.data import Dataset, DataLoader, Subset
 from pathlib import Path
 from typing import Optional
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from paths import BASE_TIF_DIR, MASK_DIR
 
 # ===========================================================================

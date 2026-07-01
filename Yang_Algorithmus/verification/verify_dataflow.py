@@ -30,24 +30,20 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-# ── Sys-Path ─────────────────────────────────────────────────────────────────
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-# Stub GUI module
-for _name in ('crop_selector',):
+# Stub GUI module (OpenCV-Fenster beim Crop-Confirm)
+for _name in ('Yang_Algorithmus.tools.crop_selector',):
     if _name not in sys.modules:
         m = types.ModuleType(_name)
         m.confirm_crop            = lambda *a, **kw: True
         m.load_crop_for_recording = lambda *a, **kw: (None, None)
         sys.modules[_name] = m
 
-from model import SAMUNet, MeanTeacherWrapper
-from config import TrainConfig
-from training_apmt import (APMTTrainer, strong_augment,
-                            weak_augment, inverse_transform)
-from training_utils import compute_seg_loss, save_checkpoint, load_checkpoint
-from mittelpunkt_csv import _load_model_from_checkpoint
+from Yang_Algorithmus.pipeline.model import SAMUNet, MeanTeacherWrapper
+from Yang_Algorithmus.config import TrainConfig
+from Yang_Algorithmus.pipeline.training_apmt import (APMTTrainer, strong_augment,
+                                                      weak_augment, inverse_transform)
+from Yang_Algorithmus.pipeline.training_utils import compute_seg_loss, save_checkpoint, load_checkpoint
+from Yang_Algorithmus.tools.mittelpunkt_csv import _load_model_from_checkpoint
 
 # ── Konstanten ────────────────────────────────────────────────────────────────
 IMG_SIZE = 64     # Klein fuer Speed; echte Pipeline nutzt 512
@@ -151,7 +147,7 @@ print("=" * 70)
 print("\n[S1] Source DataLoader: CageBearingDataset -> DataLoader_l")
 # ============================================================================
 
-import dataset as dataset_mod
+import Yang_Algorithmus.pipeline.dataset as dataset_mod
 
 with tempfile.TemporaryDirectory() as _tmp:
     tmp = Path(_tmp)
@@ -165,7 +161,7 @@ with tempfile.TemporaryDirectory() as _tmp:
     dataset_mod.BASE_TIF_DIR = tmp / 'tif'
 
     try:
-        from dataset import CageBearingDataset
+        from Yang_Algorithmus.pipeline.dataset import CageBearingDataset
         from torch.utils.data import DataLoader
 
         ds_src = CageBearingDataset(tif_dir_src, image_size=IMG_SIZE, augment=False)
@@ -230,7 +226,7 @@ with tempfile.TemporaryDirectory() as _tmp:
     for i in range(5):
         _write_tif(tif_dir_tgt / f'frame_{i+1:03d}.tif')
 
-    from dataset import UnlabeledCageDataset
+    from Yang_Algorithmus.pipeline.dataset import UnlabeledCageDataset
 
     ds_tgt = UnlabeledCageDataset(tif_dir_tgt, image_size=IMG_SIZE)
 
@@ -490,7 +486,7 @@ with tempfile.TemporaryDirectory() as _tmp:
     # ── Supervised Checkpoint (backward-compat) ────────────────────────────
     # Muss mit denselben Defaults wie _load_model_from_checkpoint erstellt werden:
     # SupervisedTrainConfig().in_channels=3, n_classes=2, base_channels=16
-    from training import TrainConfig as SupervisedTrainConfig
+    from Yang_Algorithmus.pipeline.training import TrainConfig as SupervisedTrainConfig
     sup_cfg   = SupervisedTrainConfig()
     model_sup = SAMUNet(in_channels=sup_cfg.in_channels,
                         n_classes=sup_cfg.n_classes,
@@ -573,7 +569,7 @@ with tempfile.TemporaryDirectory() as _tmp:
     )
 
     # Vollstaendige run_inference Pipeline (kleines image_size=64)
-    from mittelpunkt_csv import run_inference
+    from Yang_Algorithmus.tools.mittelpunkt_csv import run_inference
     out_csv = tmp / 'inference_results.csv'
     n_ok, n_empty = run_inference(
         recording_dir   = inf_tif_dir,
@@ -609,7 +605,7 @@ with tempfile.TemporaryDirectory() as _tmp:
 print("\n[S7] eval_mode: validate_apmt_preconditions")
 # ============================================================================
 
-from run import validate_apmt_preconditions
+from Yang_Algorithmus.run import validate_apmt_preconditions
 
 with tempfile.TemporaryDirectory() as _tmp:
     tmp = Path(_tmp)

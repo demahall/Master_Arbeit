@@ -3,7 +3,7 @@ Test des SAM-UNet Modells – Verifizierung gegen Yang et al. (2026).
 """
 
 import torch
-from model import SAMUNet, MeanTeacherWrapper, count_parameters, model_summary, submodule_parameter_breakdown
+from Yang_Algorithmus.pipeline.model import SAMUNet, MeanTeacherWrapper, count_parameters, model_summary, submodule_parameter_breakdown
 
 
 def test_forward_pass():

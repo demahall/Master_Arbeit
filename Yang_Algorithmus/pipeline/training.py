@@ -30,8 +30,8 @@ import torch.optim as optim
 from pathlib import Path
 from dataclasses import dataclass
 
-from model import SAMUNet
-from training_utils import compute_seg_loss, cosine_lr, save_checkpoint, load_checkpoint, make_writer
+from .model import SAMUNet
+from .training_utils import compute_seg_loss, cosine_lr, save_checkpoint, load_checkpoint, make_writer
 
 
 # ===========================================================================
@@ -55,8 +55,8 @@ class TrainConfig:
     weight_decay:   float = 1e-4       # Algorithm 1, Zeile 3
     patience:       int   = 20
     min_delta:      float = 1e-4
-    checkpoint_dir: Path  = Path(__file__).parent / 'checkpoints'
-    log_dir:        Path  = Path(__file__).parent / 'runs'
+    checkpoint_dir: Path  = Path(__file__).parent.parent / 'checkpoints'
+    log_dir:        Path  = Path(__file__).parent.parent / 'runs'
     save_every_n:   int   = 10
     seed:           int   = 42
     num_workers:    int   = 4          # Mac: 0

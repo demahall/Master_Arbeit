@@ -11,7 +11,7 @@ import tempfile
 import torch
 from pathlib import Path
 
-from training_utils import compute_seg_loss, cosine_lr, save_checkpoint, load_checkpoint
+from Yang_Algorithmus.pipeline.training_utils import compute_seg_loss, cosine_lr, save_checkpoint, load_checkpoint
 
 
 # ===========================================================================

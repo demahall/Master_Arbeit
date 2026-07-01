@@ -3,14 +3,13 @@ T-APMT-06/07/08/09: Unit- und Integrationstests fuer training_apmt.py
 ========================================================================
 """
 
-import sys
 import tempfile
 import torch
 import torch.nn as nn
 from pathlib import Path
 from torch.utils.data import DataLoader, TensorDataset
 
-from training_apmt import (
+from Yang_Algorithmus.pipeline.training_apmt import (
     strong_augment, weak_augment, inverse_transform, APMTTrainer,
 )
 
@@ -194,7 +193,7 @@ if __name__ == '__main__':
 # T-APMT-07 Tests: APMTTrainer Adaptive Threshold (Gl. 5-7)
 # ===========================================================================
 
-from training_apmt import APMTTrainer
+from Yang_Algorithmus.pipeline.training_apmt import APMTTrainer
 
 
 class _MockConfig:
@@ -807,8 +806,8 @@ if __name__ == '__main__':
 # T-APMT-10 Tests: Extended Checkpointing
 # ===========================================================================
 
-from training_apmt import _config_to_dict
-from training_utils import check_config_compat, load_checkpoint, save_checkpoint
+from Yang_Algorithmus.pipeline.training_apmt import _config_to_dict
+from Yang_Algorithmus.pipeline.training_utils import check_config_compat, load_checkpoint, save_checkpoint
 
 
 def test_checkpoint_save_reload_identical_state():

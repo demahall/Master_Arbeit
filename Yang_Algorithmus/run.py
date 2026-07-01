@@ -29,12 +29,10 @@ import argparse
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 import torch
 from paths import (BASE_TIF_DIR, CHECK_POINT_PATH, MASK_DIR,
                    get_recording_dir, get_output_dir, find_mat_file)
-from crop_selector import confirm_crop, load_crop_for_recording
+from Yang_Algorithmus.tools.crop_selector import confirm_crop, load_crop_for_recording
 
 
 # ===========================================================================
@@ -218,8 +216,8 @@ def validate_apmt_preconditions(source_dir: Path, target_dir: Path, cfg,
 
 def run_supervised(args, device, crop_config):
     """Supervised SAM-UNet Baseline (bisheriger Haupt-Modus)."""
-    from training import TrainConfig, train
-    from evaluate import evaluate_model, save_results_csv
+    from Yang_Algorithmus.pipeline.training import TrainConfig, train
+    from Yang_Algorithmus.pipeline.evaluate import evaluate_model, save_results_csv
 
     source_dir = resolve_source_dir(args)
     if source_dir is None:
@@ -247,7 +245,7 @@ def run_supervised(args, device, crop_config):
     print(f"  Phase 4+5: Evaluation")
     print(f"{'='*55}")
 
-    from dataset import get_dataloaders
+    from Yang_Algorithmus.pipeline.dataset import get_dataloaders
     _, _, test_dl = get_dataloaders(
         tif_dir     = source_dir,
         batch_size  = args.batch_size,
@@ -272,8 +270,8 @@ def run_supervised(args, device, crop_config):
 
 def run_apmt(args, device, crop_config):
     """APMT oder WSMT Training via APMTTrainer."""
-    from config import TrainConfig
-    from training_apmt import APMTTrainer
+    from Yang_Algorithmus.config import TrainConfig
+    from Yang_Algorithmus.pipeline.training_apmt import APMTTrainer
 
     source_dir = resolve_source_dir(args)
     if source_dir is None:

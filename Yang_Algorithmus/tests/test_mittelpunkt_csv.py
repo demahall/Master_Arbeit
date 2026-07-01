@@ -15,18 +15,16 @@ from pathlib import Path
 import torch
 import numpy as np
 
-# Stub GUI-abhaengige Module
-for _name in ('crop_selector',):
+# Stub GUI-abhaengige Module (OpenCV-Fenster beim Crop-Confirm)
+for _name in ('Yang_Algorithmus.tools.crop_selector',):
     if _name not in sys.modules:
         m = types.ModuleType(_name)
         m.confirm_crop            = lambda *a, **kw: True
         m.load_crop_for_recording = lambda *a, **kw: (None, None)
         sys.modules[_name] = m
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from mittelpunkt_csv import _load_model_from_checkpoint
-from model import SAMUNet, MeanTeacherWrapper
+from Yang_Algorithmus.tools.mittelpunkt_csv import _load_model_from_checkpoint
+from Yang_Algorithmus.pipeline.model import SAMUNet, MeanTeacherWrapper
 
 
 # ---------------------------------------------------------------------------

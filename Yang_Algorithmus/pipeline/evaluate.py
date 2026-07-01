@@ -35,7 +35,7 @@ from torch.utils.data import DataLoader
 from pathlib import Path
 from dataclasses import dataclass
 
-from centroid import extract_centroid_from_mask
+from .centroid import extract_centroid_from_mask
 
 # ===========================================================================
 # METRIK-BERECHNUNG (Yang et al. Table 3)
@@ -317,7 +317,7 @@ def evaluate_model(
         all_metrics.append(bm)
 
         # Centroid Deviation (importiert aus centroid.py)
-        from centroid import extract_centroid_from_mask
+        from .centroid import extract_centroid_from_mask
         for b in range(images.shape[0]):
             mask_np = pred_binary[b].cpu().numpy().astype(np.uint8)
             pred_cx, pred_cy = extract_centroid_from_mask(mask_np)

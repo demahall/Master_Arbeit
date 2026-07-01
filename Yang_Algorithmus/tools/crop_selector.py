@@ -29,14 +29,12 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from pathlib import Path
 from typing import Optional
 
 import cv2
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from paths import get_recording_dir, get_output_dir
 
 CROP_DEFAULT = 920  # Standard-Cropgröße [px], quadratisch

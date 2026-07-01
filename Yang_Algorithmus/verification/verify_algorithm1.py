@@ -14,28 +14,16 @@ Exit-Code: 0 wenn alle Checks bestanden, 1 bei mindestens einem FAIL.
 """
 
 import sys
-import types
 from pathlib import Path
 
 import torch
 import torch.nn.functional as F
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-# Stub GUI module (crop_selector benoetigt OpenCV-GUI)
-for _name in ('crop_selector',):
-    if _name not in sys.modules:
-        m = types.ModuleType(_name)
-        m.confirm_crop            = lambda *a, **kw: True
-        m.load_crop_for_recording = lambda *a, **kw: (None, None)
-        sys.modules[_name] = m
-
-from model import SAMUNet, MeanTeacherWrapper
-from config import TrainConfig
-from training_apmt import (APMTTrainer, strong_augment,
-                            weak_augment, inverse_transform)
-from training_utils import compute_seg_loss
+from Yang_Algorithmus.pipeline.model import SAMUNet, MeanTeacherWrapper
+from Yang_Algorithmus.config import TrainConfig
+from Yang_Algorithmus.pipeline.training_apmt import (APMTTrainer, strong_augment,
+                                                      weak_augment, inverse_transform)
+from Yang_Algorithmus.pipeline.training_utils import compute_seg_loss
 
 # ── Konstanten ───────────────────────────────────────────────────────────────
 
