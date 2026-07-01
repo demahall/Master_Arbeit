@@ -23,87 +23,17 @@ This thesis develops faster alternatives that match or exceed Holland's accuracy
 Validate both methods as-is on real bearing images. Do not modify algorithms before confirming they work.
 
 **Open TODOs (priority order):**
-- [ ] **Outer ring detection – Yang** – Two segmentation masks in one image (inner cage + outer ring channel)
-- [ ] **`by_config=True`** in `test_dataset.py` – Verify or remove; not in actual `split_dataset` signature
 - [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline).
-- [ ] **eval_params.py** – n_frames_raw exponieren: Rohlänge (vor NaN/Inf-Filterung) als öffentliches Attribut zugänglich machen.
-- [ ] **mat_loader/frame_alignment.py** – NEU: Zentrales Skript für Frame-Matching: eval_params + tif_dir → verifiziertes frame_nr-Mapping (einmal bauen, überall konsumieren). Inkl. Längenprüfung n_frames_raw == len(tif_sorted).
-- [ ] **mask_generator.py** – auf frame_alignment umstellen: Eigenes Ad-hoc-Matching durch Aufruf von frame_alignment ersetzen.
-- [ ] **visualisierung_komplett.py** – auf frame_alignment umstellen: build_holland_lookup durch frame_alignment ersetzen.
-- [ ] **validierung.py** – auf frame_alignment umstellen: Frame-Matching-Logik durch frame_alignment ersetzen.
-
-
-**Not yet:** Phase 7 (domain adaptation), Kontaktstelle derivation.
+- [ ] **analyse_fg_bg_ratio.py entfernen** – Einmalige T8-Diagnostik, Ergebnis in Design Decision #5 dokumentiert; Datei ist obsolet.
+- [ ] **visualisierung.py reparieren** – `get_recording_dir()` wird beim Import aufgerufen (GUI-Dialog bei Import); APMT-Checkpoints werden nicht geladen.
 
 ---
 
-## Beschreibung  ToDos
+## APMT Extension – Abgeschlossen
 
-### eval_params.py – n_frames_raw exponieren
-Problem: Die Rohlänge der Holland-Arrays (vor NaN/Inf-Filterung) ist nach dem Filtering nicht mehr öffentlich zugänglich. Downstream braucht diesen Wert, um zu prüfen, ob len(TIF_sorted) == n_frames_raw (d. h. ob die positionelle Annahme Holland[i] ↔ TIF_sorted[i] überhaupt halten kann).
-Task:
+Alle 15 Tasks (T-APMT-01 bis T-APMT-15) erledigt 29.–30.06.2026. Detail-Dokumentation in `claude_log.md`.
 
-In eval_params.py die Rohlänge der Arrays vor der NaN/Inf-Filterung als Attribut speichern, z. B. self.n_frames_raw = len(cage_outer_raw.x_center).
-Sicherstellen, dass n_frames_raw (ungefiltert) und n_frames (gefiltert) klar unterscheidbar benannt sind.
-
-Affected files: eval_params.py
-Test: params.n_frames_raw >= params.n_frames ist immer wahr; bei einer Aufnahme mit bekannten NaN-Frames ist n_frames_raw > n_frames.
-
-### mat_loader/frame_alignment.py – Zentrales Frame-Matching (NEU)
-Problem: Jedes Downstream-Skript baut sich das Mapping Holland-Index ↔ TIF-Dateiname eigenständig zusammen. Die Mapping-Regel ist nirgends explizit definiert oder verifiziert. Bei unterschiedlichen Aufnahmen (z. B. Bereich −1500…+1500 vs. −500…+500) muss das Matching trotzdem korrekt funktionieren.
-Mapping-Regel (verbindlich):
-
-Holland .mat-Array-Index i entspricht dem i-ten TIF-Bild in aufsteigend nach frame_nr sortierter Reihenfolge. D. h. Index 0 = TIF mit der kleinsten (negativsten) Framenummer, aufwärts gezählt. Diese Zuordnung ist rein positionell und unabhängig von der absoluten Framenummer oder der Gesamtanzahl der Frames.
-Task:
-
-Neues Skript mat_loader/frame_alignment.py erstellen mit zentraler Funktion build_frame_alignment(eval_params, tif_dir):
-
-TIF-Dateinamen aus tif_dir sammeln und nach signed frame_nr aufsteigend sortieren (Regex aus Dateiname, Konvention Y Camera-001500 bis Y Camera001500).
-Positionelles Mapping: tif_sorted[i] ↔ Holland[i] — kein Name-basiertes Matching, rein über Sortierposition.
-Längenprüfung: eval_params.n_frames_raw == len(tif_sorted). Bei Mismatch: Warning loggen mit beiden Zahlen + kleinstem/größtem frame_nr der TIFs, ggf. Exception (konfigurierbar per Parameter strict=True/False).
-Alignment-Dict bauen, z. B.:
-
-
-
-python     {
-         frame_nr: {                        # signed int aus TIF-Dateiname
-             "tif_path": Path,
-             "tif_stem": str,
-             "holland_raw_idx": int,        # = Sortierposition i
-             "is_valid": bool,              # True wenn i in valid_frame_indices
-             "cage_outer": {...} or None,   # Holland-Daten (nur wenn is_valid)
-             "cage_inner": {...} or None,
-         }
-     }
-
-Convenience-Funktion get_valid_frames(alignment) die nur is_valid=True-Einträge zurückgibt.
-
-
-Sortier-/Regex-Logik für TIF-Dateinamen aus dem bestehenden Code in mask_generator.py oder visualisierung_komplett.py übernehmen und hier zentralisieren.
-mat_loader/__init__.py aktualisieren, damit frame_alignment importierbar ist.
-Mapping-Regel als Docstring in der Funktion dokumentieren:
-
-python   """
-   Mapping rule: Holland .mat array index i corresponds to the i-th TIF
-   image when sorted ascending by signed frame number extracted from the
-   filename. Index 0 = smallest (most negative) frame_nr, counting upward.
-   This is purely positional and independent of absolute frame numbers
-   or total frame count.
-   """
-Affected files: mat_loader/frame_alignment.py (NEU), mat_loader/__init__.py, eval_params.py (liefert Input via n_frames_raw + valid_frame_indices)
-Test: Aufruf auf bekannter Aufnahme liefert alignment-Dict mit len(alignment) == n_frames_raw; alignment[min(frame_nrs)]["holland_raw_idx"] == 0; alignment[max(frame_nrs)]["holland_raw_idx"] == n_frames_raw - 1; Frames mit bekannten NaN-Werten haben is_valid=False; bei synthetischem Mismatch (eine TIF gelöscht) kommt Warning/Exception.
-
-### Downstream-Skripte auf frame_alignment umstellen
-Problem: Redundantes Ad-hoc-Matching in drei Skripten → Single Point of Truth in mat_loader/frame_alignment.py.
-Task:
-
-mask_generator.py: load_from_mat-Schleife mit tif_stems[orig_i] durch Iteration über get_valid_frames(alignment) ersetzen. Kein eigenes TIF-Sortieren, kein eigener Index-Lookup mehr.
-visualisierung_komplett.py: build_holland_lookup durch Aufruf von build_frame_alignment() ersetzen. Plot-Logik iteriert über das Alignment-Dict statt über eigene Zuordnungslogik.
-validierung.py (alle Varianten): build_aligned_arrays() intern auf build_frame_alignment() umstellen, statt eigenes frame_nr-Matching.
-In jedem Skript prüfen, ob nach der Umstellung noch irgendwo TIF-Sortierung oder Holland-Index-Lookup dupliziert wird – falls ja, entfernen.
-
-Affected files: mask_generator.py, visualisierung_komplett.py, validierung.py / validierung_v3.py
-Test: Regressionscheck auf bekannter Aufnahme: Ausgaben (Masken, Plots, Vergleichswerte) sind identisch zum Stand vor dem Refactor. Kein Skript sortiert TIF-Dateien selbst oder baut einen eigenen Holland-Index-Lookup.
+**Ausstehend:** Kontaktstelle-Ableitung (nicht im Scope der aktuellen Validierungsphase).
 
 ---
 
@@ -113,22 +43,35 @@ Test: Regressionscheck auf bekannter Aufnahme: Ausgaben (Masken, Plots, Vergleic
 almahalli_thesis/
 ├── paths.py                        # Central path config – ALL modules import this
 ├── mat_loader/
+│   ├── __init__.py                 # Re-exports EvalParams + frame_alignment public API
 │   ├── mat_loader.py               # HDF5/MATLAB .mat reader (shared)
-│   └── eval_params.py              # EvalParams + BearingInfo dataclasses
+│   ├── eval_params.py              # EvalParams + BearingInfo dataclasses
+│   └── frame_alignment.py          # build_frame_alignment, build_alignment_from_frame_nrs, get_valid_frames
 │
 ├── Yang_Algorithmus/
-│   ├── config.py                   # DataConfig, TrainConfig, EvalConfig
+│   ├── config.py                   # TrainConfig (APMT-erweitert): mode, alpha_ema, source/target_recording, eval_mode
 │   ├── mask_generator.py           # Phase 0: Holland .mat → binary ring masks + metadata.csv
-│   ├── dataset.py                  # Phase 1: CageBearingDataset + split + DataLoader
-│   ├── model.py                    # Phase 2: SAM-UNet (ConvBlock, SAM, SAMUNet)
-│   ├── training.py                 # Phase 3: SGD + cosine LR + BCE+Dice loss
+│   ├── dataset.py                  # Phase 1: CageBearingDataset + UnlabeledCageDataset + split + DataLoader
+│   ├── model.py                    # Phase 2: SAMUNet (use_sam Flag) + MeanTeacherWrapper (EMA)
+│   ├── training.py                 # Phase 3 (supervised): SGD + cosine LR + BCE+Dice loss
+│   ├── training_utils.py           # Shared: compute_seg_loss, cosine_lr, Checkpoint-I/O (T-APMT-05)
+│   ├── training_apmt.py            # Phase 3 (APMT/WSMT): APMTTrainer, Algorithm 1, Augmentation
 │   ├── evaluate.py                 # Phase 4: Acc/Prec/Recall/F1/IoU + centroid deviation
 │   ├── centroid.py                 # Phase 5: Mask → circle contour → least-squares centroid
-│   ├── run.py                      # Entry point (Windows-compatible, __main__ guard)
-│   ├── visualisierung.py           # Checkpoint → prediction vs GT
-│   ├── mittelpunkt_csv.py          # General inference: any recording → CSV (filename, x, y)
-│   ├── test_dataset.py             # Unit tests: dataset pipeline
-│   ├── test_model.py               # Unit tests: SAM-UNet shapes + gradients
+│   ├── run.py                      # Entry point: supervised→training.py / apmt→training_apmt.py + validate_apmt_preconditions
+│   ├── visualisierung.py           # Checkpoint → prediction vs GT  [TODO: APMT-Checkpoint-Support + Import-Bug]
+│   ├── mittelpunkt_csv.py          # General inference: any recording → CSV; APMT Teacher + supervised compat
+│   ├── test_dataset.py             # Unit tests: CageBearingDataset + UnlabeledCageDataset
+│   ├── test_model.py               # Unit tests: SAMUNet shapes + gradients + MeanTeacherWrapper
+│   ├── test_config.py              # Unit tests: TrainConfig APMT-Felder + Validierung
+│   ├── test_training_utils.py      # Unit tests: compute_seg_loss, cosine_lr, Checkpoint-I/O
+│   ├── test_training_apmt.py       # Unit tests: APMTTrainer Augmentation + Threshold + Loss
+│   ├── test_run.py                 # Unit tests: validate_apmt_preconditions eval_mode-Routing
+│   ├── test_mittelpunkt_csv.py     # Unit tests: _load_model_from_checkpoint APMT + supervised
+│   ├── verify_algorithm1.py        # Verifikation Algorithm 1 (16 Checks, synthet. Daten, T-APMT-14)
+│   ├── verify_dataflow.py          # Verifikation Datenfluss end-to-end (37 Checks, T-APMT-15)
+│   ├── analyse_fg_bg_ratio.py      # [OBSOLET] T8-Diagnostik, Ergebnis in DD-5 dokumentiert
+│   ├── crop_selector.py            # T8a–T8d: CropSelector GUI + CropManager + confirm_crop + load_crop_for_recording
 │   └── checkpoints/                # best_model.pt, checkpoint_epoch_N.pt
 │
 ├── Ouellet_Algorithmus/
@@ -280,6 +223,7 @@ Both methods share these modules — changes here affect everything:
 |--------|---------|
 | `paths.py` | Yang: `dataset.py`, `mask_generator.py`, `run.py`, `visualisierung.py`, `mittelpunkt_csv.py`; Ouellet: `run.py` |
 | `mat_loader/eval_params.py` | `mask_generator.py`, both Validierung scripts |
+| `mat_loader/frame_alignment.py` | `mask_generator.py`, `visualisierung_komplett.py`, both Validierung scripts |
 
 For method-internal import trees: read the source files directly.
 
@@ -341,59 +285,77 @@ python Validierung/validierung_holland_ouellet.py
 
 1. **`paths.py` is the single source of truth for all paths.** Every module imports from `paths.py`. Never hardcode paths elsewhere.
 
-2. **Validate methods as-is first.** Do not modify Yang or Ouellet algorithms before confirming they work on our data. The centroid (Mittelpunkt) is the primary output — if that works, other parameters can follow.
-
 ### Yang_Algorithmus specific
 
-3. **Masks generated once from Holland.** `mask_generator.py` creates binary ring masks from `evalParam.mat`. Masks are not regenerated per experiment.
+2. **Masks generated once from Holland.** `mask_generator.py` creates binary ring masks from `evalParam.mat`. Masks are not regenerated per experiment.
 
-4. **Train/val/test split: 75/15/10%, seed=42, at image level.**
+3. **Train/val/test split: 75/15/10%, seed=42, at image level.**
 
-5. **Augmentation only on training data.** Two separate Dataset objects: `augment=True` for train, `augment=False` for val/test. This is structural, not just a flag.
+4. **Augmentation only on training data.** Two separate Dataset objects: `augment=True` for train, `augment=False` for val/test. This is structural, not just a flag.
 
-6. **Loss = BCE (pos_weight=6.25) + Dice** on cage channel (channel 1 of 2-channel output).
+5. **Loss = BCE (pos_weight=1.0) + Dice** on cage channel (channel 1 of 2-channel output). pos_weight war vorher 6.25; wurde auf 1.0 gesenkt nachdem Crop-then-Resize (T8b) die FG-Ratio von ~9.88% auf ~12.1% erhöht hat und starkes Overweighting nicht mehr nötig ist. Bei Trainings-Kollaps (Modell sagt nur Hintergrund): pos_weight = 1/FG_ratio ≈ 7.2 als dokumentierte Abweichung reaktivieren.
 
-7. **Centroid extraction: outer contour → algebraic least-squares circle fit (SVD).** Currently circle fit — ellipse fit migration is a future step, not current priority.
+6. **Centroid extraction: outer contour → algebraic least-squares circle fit (SVD).** Currently circle fit — ellipse fit migration is a future step, not current priority.
 
-8. **`run.py` as entry point** with `if __name__ == '__main__':` guard for Windows multiprocessing compatibility. The `__main__` block always passes `--resume str(CHECK_POINT_PATH)` → training continues from the last best checkpoint when run interactively. Pass `--resume` explicitly via CLI to control this; omit it to start from scratch.
+7. **`run.py` as entry point** with `if __name__ == '__main__':` guard for Windows multiprocessing compatibility. The `__main__` block always passes `--resume str(CHECK_POINT_PATH)` → training continues from the last best checkpoint when run interactively. Pass `--resume` explicitly via CLI to control this; omit it to start from scratch.
 
 ### Ouellet_Algorithmus specific
 
-9. **One-time preprocessing** crops TIF to ROI bounding box → `.npz` for speed.
+8. **One-time preprocessing** crops TIF to ROI bounding box → `.npz` for speed.
 
-10. **Coarse ring mask computed once; fine mask (Otsu + 2× dilation) recomputed per image.**
+9. **Coarse ring mask computed once; fine mask (Otsu + 2× dilation) recomputed per image.**
 
-11. **Coordinate origin: detector works in crop-coordinates.** `batch_pipeline.py` adds bbox offset back to original-image coordinates before CSV output.
+10. **Coordinate origin: detector works in crop-coordinates.** `batch_pipeline.py` adds bbox offset back to original-image coordinates before CSV output.
 
-12. **Dual conic formulation** (gradient lines, not edge points), following Ouellet & Hébert (2007).
+11. **Dual conic formulation** (gradient lines, not edge points), following Ouellet & Hébert (2007).
 
-13. **`roi_cache.json` ist das einzige Persistenz-Medium für Außenring-Parameter.** Drei Keys: `outer_ring_roi` (GUI-Input Außenring), `bearing_cage_roi` (GUI-Input Käfig), `outer_ring_result` (Detektor-Output, Originalkoordinaten). `meta.json` in `preprocessed/` enthält nur den Käfig-Teil (als `roi_data`), damit `batch_pipeline.py` unverändert bleibt. Außenring wird nie in die CSV geschrieben.
+12. **`roi_cache.json` ist das einzige Persistenz-Medium für Außenring-Parameter.** Drei Keys: `outer_ring_roi` (GUI-Input Außenring), `bearing_cage_roi` (GUI-Input Käfig), `outer_ring_result` (Detektor-Output, Originalkoordinaten). `meta.json` in `preprocessed/` enthält nur den Käfig-Teil (als `roi_data`), damit `batch_pipeline.py` unverändert bleibt. Außenring wird nie in die CSV geschrieben.
 
-14. **Visualisierung lädt Außenring per glob `*_roi_cache.json`**, nicht per `{out_dir.name}_roi_cache.json`. Grund: `get_output_dir('ouellet', ...)` erzeugt `Output_{name}/` als Ordnername, aber `ROIManager.cache_path` nutzt `{folder.name}_roi_cache.json` (ohne `Output_`-Prefix) → Namen stimmen nicht überein.
-
-15. **`show_roi_steps(img_bgr, roi_data)` ist Single Source of Truth für ROI-Visualisierung.** Preprocessing vollständig intern; `test.py` ist reines I/O-Skript. `compute_auto_mask` wird pro Region genau einmal aufgerufen.
+13. **Visualisierung lädt Außenring per glob `*_roi_cache.json`**, nicht per `{out_dir.name}_roi_cache.json`. Grund: `get_output_dir('ouellet', ...)` erzeugt `Output_{name}/` als Ordnername, aber `ROIManager.cache_path` nutzt `{folder.name}_roi_cache.json` (ohne `Output_`-Prefix) → Namen stimmen nicht überein.
 
 ### Validierung
 
-16. **Einheitenwahl: RadioButtons, kein Text-Input.** Beide Validierungsskripte bieten "Pixel [px]" / "Millimeter [mm]". Faktor kommt aus `mat_data.pixel_to_mm` (`UmrechenfaktorPx2mm` direkt aus der `.mat`). Kein manuelles Eintippen.
+14. **Einheitenwahl: RadioButtons, kein Text-Input.** Beide Validierungsskripte bieten "Pixel [px]" / "Millimeter [mm]". Faktor kommt aus `mat_data.pixel_to_mm` (`UmrechenfaktorPx2mm` direkt aus der `.mat`). Kein manuelles Eintippen.
 
-17. **`frame_nr` (signed int) ist primärer Join-Key in allen CSVs.** Alle Pipelines extrahieren `frame_nr` per Regex (`re.search(r'(-?\d+)', filename)`) aus dem Dateinamen und schreiben ihn als zweite Spalte (nach `filename`). `filename` bleibt als Sekundärspalte. Alle Validierungsskripte joinen ausschließlich per `frame_nr`. Holland-Positionsindex (`h_pos`, 0-basiert in Validierung) ist explizit von `frame_nr` getrennt. ✅ Implementiert 08.06.2026.
+15. **`frame_nr` (signed int) ist primärer Join-Key in allen CSVs.** Alle Pipelines extrahieren `frame_nr` per Regex (`re.search(r'(-?\d+)', filename)`) aus dem Dateinamen und schreiben ihn als zweite Spalte (nach `filename`). `filename` bleibt als Sekundärspalte. Alle Validierungsskripte joinen ausschließlich per `frame_nr`. Holland-Positionsindex (`h_pos`, 0-basiert in Validierung) ist explizit von `frame_nr` getrennt.
 
-18. **`EvalParams.from_mat()` liefert ausschließlich NaN/Inf-freie per-Frame-Daten.** `_filter_invalid_frames()` läuft intern in `from_mat()` auf allen zehn Zhou-Ellipsen-Feldern (`cx_outer`, `cy_outer`, `a_outer`, `b_outer`, `alpha_outer`, `cx_inner`, `cy_inner`, `a_inner`, `b_inner`, `alpha_inner`). Downstream-Code (Validierungsskripte) darf **keine eigenen NaN/Inf-Checks** auf den per-Frame-Arrays durchführen — die gefilterten Arrays sind der Vertrag. `valid_frame_indices` (dtype `intp`, 0-basiert) ist das kanonische Mapping von gefiltertem Array-Index → Original-Array-Position. **Ausnahme:** `LazyEdgeMasks` (`outer_cage_edge`, `inner_cage_edge`) wird **nicht** gefiltert; Zugriff immer über `valid_frame_indices[filtered_pos]` als Original-Index. ✅ Aktualisiert 09.06.2026 (Newton → Zhou).
+16. **`EvalParams.from_mat()` liefert ausschließlich NaN/Inf-freie per-Frame-Daten.** `_filter_invalid_frames()` läuft intern in `from_mat()` auf allen zehn Zhou-Ellipsen-Feldern (`cx_outer`, `cy_outer`, `a_outer`, `b_outer`, `alpha_outer`, `cx_inner`, `cy_inner`, `a_inner`, `b_inner`, `alpha_inner`). Downstream-Code (Validierungsskripte) darf **keine eigenen NaN/Inf-Checks** auf den per-Frame-Arrays durchführen — die gefilterten Arrays sind der Vertrag. `valid_frame_indices` (dtype `intp`, 0-basiert) ist das kanonische Mapping von gefiltertem Array-Index → Original-Array-Position. **Ausnahme:** `LazyEdgeMasks` (`outer_cage_edge`, `inner_cage_edge`) wird **nicht** gefiltert; Zugriff immer über `valid_frame_indices[filtered_pos]` als Original-Index. **`n_frames_raw`** ist die Rohlänge vor NaN/Inf-Filterung (gesetzt vor `_filter_invalid_frames()` auf `len(cage_outer_raw.x_center)`). `n_frames` (Property) gibt die gefilterte Anzahl zurück. Downstream prüft `n_frames_raw == len(tif_sorted)` als Konsistenzcheck der positionellen Annahme Holland[i] ↔ TIF_sorted[i].
 
-19. **`CageEllipse` ist die kanonische Käfig-Geometrie in `EvalParams`.** Felder: `x_center, y_center, a, b, alpha` (alle `np.ndarray`, N_frames, float64). `cage_outer` ist Pflichtfeld (`from_mat()` wirft `KeyError` wenn fehlend); `cage_inner` ist optional. `alpha` wird **immer in rad** gespeichert (native MATLAB-Einheit) — Konvertierung nach Grad **nur** beim Zeichnen: `np.degrees(alpha)` für `cv2.ellipse` und `matplotlib.patches.Ellipse`. Newton-Felder (`outer_x_center`, `outer_radius` etc.) existieren nicht mehr. ✅ Implementiert 09.06.2026.
+17. **`CageEllipse` ist die kanonische Käfig-Geometrie in `EvalParams`.** Felder: `x_center, y_center, a, b, alpha` (alle `np.ndarray`, N_frames, float64). `cage_outer` ist Pflichtfeld (`from_mat()` wirft `KeyError` wenn fehlend); `cage_inner` ist optional. `alpha` wird **immer in rad** gespeichert (native MATLAB-Einheit) — Konvertierung nach Grad **nur** beim Zeichnen: `np.degrees(alpha)` für `cv2.ellipse` und `matplotlib.patches.Ellipse`.
 
-20. **metadata.csv-Schema (Yang `mask_generator.py`):** Spalten: `filename, frame_nr, cx_inner, cy_inner, a_inner, b_inner, alpha_inner, cx_outer, cy_outer, a_outer, b_outer, alpha_outer, flag, problem`. `alpha_*` in **rad**. Kein `r_inner`/`r_outer`. Ringmaske mit zwei `cv2.ellipse`-Aufrufen (äußere Ellipse weiß gefüllt, innere schwarz ausgestanzt). `dataset.py` liest nur `cx_inner, cy_inner, cx_outer, cy_outer` für den Mittelpunkt — unverändert. ✅ Implementiert 09.06.2026.
+18. **metadata.csv-Schema (Yang `mask_generator.py`):** Spalten: `filename, frame_nr, cx_inner, cy_inner, a_inner, b_inner, alpha_inner, cx_outer, cy_outer, a_outer, b_outer, alpha_outer, flag, problem`. `alpha_*` in **rad**. Kein `r_inner`/`r_outer`. Ringmaske mit zwei `cv2.ellipse`-Aufrufen (äußere Ellipse weiß gefüllt, innere schwarz ausgestanzt). `dataset.py` liest nur `cx_inner, cy_inner, cx_outer, cy_outer` für den Mittelpunkt — unverändert.
 
-21. **`validierung_holland_ouellet.py`: Nur Mittelpunkt-Vergleich.** Kein RMSE, keine `a/b/alpha`-Vergleiche. Zwei Ausgabe-Plots: `_center_distance.svg` (euklidischer Abstand Zeitverlauf + Histogramm) und `_overlay.svg` (4 gleichmäßig verteilte Frames, 2×2-Grid, Holland-Zhou-Ellipse + implementierte Ellipse). Funktionen `compute_rmse`, `plot_rmse`, `ellipse_point_distances`, `circle_point_distances` entfernt. ✅ Implementiert 09.06.2026.
+19. **`validierung_holland_ouellet.py`: Nur Mittelpunkt-Vergleich.** Kein RMSE, keine `a/b/alpha`-Vergleiche. Zwei Ausgabe-Plots: `_center_distance.svg` (euklidischer Abstand Zeitverlauf + Histogramm) und `_overlay.svg` (4 gleichmäßig verteilte Frames, 2×2-Grid, Holland-Zhou-Ellipse + implementierte Ellipse).
 
-22. **`Path(__file__).parent` für interne Modul-Pfade in Yang-Dataclass-Defaults.** `TrainConfig.checkpoint_dir` und `TrainConfig.log_dir` (in `training.py`) sowie `TrainConfig.checkpoint_dir` (in `config.py`) verwenden `Path(__file__).parent / 'checkpoints'` bzw. `'runs'`. Nie `Path('./')` verwenden — das löst zum Laufzeit-CWD auf (bei Start aus Projektwurzel: `almahalli_thesis/checkpoints/` statt `Yang_Algorithmus/checkpoints/`). ✅ Implementiert 11.06.2026.
+20. **`Path(__file__).parent` für interne Modul-Pfade in Yang-Dataclass-Defaults.** `TrainConfig.checkpoint_dir` und `TrainConfig.log_dir` (in `training.py`) sowie `TrainConfig.checkpoint_dir` (in `config.py`) verwenden `Path(__file__).parent / 'checkpoints'` bzw. `'runs'`. Nie `Path('./')` verwenden — das löst zum Laufzeit-CWD auf (bei Start aus Projektwurzel: `almahalli_thesis/checkpoints/` statt `Yang_Algorithmus/checkpoints/`).
 
-23. **`visualisierung_komplett.py`: Holland-Ellipsen-Overlay via Auto-Mat-Detect.** Mat wird automatisch aus `<tif_dir>/Evaluation/Data/*.mat` geladen (kein dritter Dialog). `build_holland_lookup` sortiert TIF-Dateien nach `frame_nr` → Holland-Array-Index-Mapping; liefert `dict[frame_nr → {'outer': (cx,cy,a,b,ang_deg), 'inner': tuple|None}]` (nur Frames aus `valid_frame_indices`). Video wird auf Holland-valide Frames gefiltert. `C_HOLLAND = (0,0,255)` (rot BGR) für `cage_outer` + `cage_inner`; Ouellet-Ellipse bleibt orange (`C_CAGE`). `cage_inner` ist `None` wenn nicht in mat vorhanden. ✅ Implementiert 15.06.2026.
+21. **`visualisierung_komplett.py`: Holland-Ellipsen-Overlay via Auto-Mat-Detect.** Mat wird automatisch aus `<tif_dir>/Evaluation/Data/*.mat` geladen (kein dritter Dialog). `load_holland` ruft `build_frame_alignment(mat_data, tif_dir)` auf und konvertiert valide Frames in `dict[frame_nr → {'outer': (cx,cy,a,b,ang_deg), 'inner': tuple|None}]` für `render_frame`. Video wird auf Holland-valide Frames gefiltert. `C_HOLLAND = (0,0,255)` (rot BGR) für `cage_outer` + `cage_inner`; Ouellet-Ellipse bleibt orange (`C_CAGE`). `cage_inner` ist `None` wenn nicht in mat vorhanden.
 
-24. **`paths.py` stellt `find_mat_file()` und `load_mat_from_data_subfolder()` als zentrale Loader-Helfer bereit.** `find_mat_file(recording_dir)` sucht `*.mat` in `<recording_dir>/Evaluation/Data/` (gibt `None` zurück wenn nicht gefunden). `load_mat_from_data_subfolder(recording_dir)` kombiniert find + `EvalParams.from_mat()` und wirft `FileNotFoundError` bei fehlendem `.mat`. Alle Skripte die Holland-Daten laden importieren diese Funktionen aus `paths`. Kein direktes Suchen nach `.mat`-Dateien außerhalb von `paths.py`. ✅ Implementiert 15.06.2026.
+22. **`paths.py` stellt `find_mat_file()` und `load_mat_from_data_subfolder()` als zentrale Loader-Helfer bereit.** `find_mat_file(recording_dir)` sucht `*.mat` in `<recording_dir>/Evaluation/Data/` (gibt `None` zurück wenn nicht gefunden). `load_mat_from_data_subfolder(recording_dir)` kombiniert find + `EvalParams.from_mat()` und wirft `FileNotFoundError` bei fehlendem `.mat`. Alle Skripte die Holland-Daten laden importieren diese Funktionen aus `paths`. Kein direktes Suchen nach `.mat`-Dateien außerhalb von `paths.py`.
 
-25. **`mask_generator.py:load_from_mat(recording_dir)` ist Dialog-frei.** Einziger Dialog: `get_recording_dir()` in `main()`. `.mat` via `load_mat_from_data_subfolder()`. Filenames aus `.tif`-Stems in `recording_dir`, sortiert per `_sort_key`. Frame-Matching positionell: `valid_frame_indices[j]` → `tif_stems[orig_i]`. Keine CSV-Abhängigkeit mehr. `visualisierung_komplett.py` importiert `find_mat_file` + `get_recording_dir` aus `paths` (redundante lokale Kopien entfernt). ✅ Implementiert 15.06.2026.
+23. **`mask_generator.py:load_from_mat(recording_dir)` ist Dialog-frei.** Einziger Dialog: `get_recording_dir()` in `main()`. `.mat` via `load_mat_from_data_subfolder()`. Frame-Matching via `build_frame_alignment(params, recording_dir)` + `get_valid_frames(alignment)` aus `mat_loader.frame_alignment`. `HollandResult` wird direkt aus `entry["cage_outer/inner"]` befüllt. Keine CSV-Abhängigkeit.
+
+24. **`mat_loader.frame_alignment` ist Single Point of Truth für Holland ↔ Frame-Mapping.** Zwei öffentliche Builder: `build_frame_alignment(eval_params, tif_dir)` für TIF-basiertes Mapping (mask_generator, visualisierung); `build_alignment_from_frame_nrs(eval_params, frame_nrs_sorted)` für CSV-basiertes Mapping (Validierungsskripte ohne TIF-Verzeichnis). `get_valid_frames(alignment)` gibt nur `is_valid=True`-Einträge zurück. Alignment-Dict: `alignment[fnr]["holland_raw_idx"]` = roher Holland-Index (für `LazyEdgeMasks`-Zugriff via `outer_cage_edge[raw_idx]`); `alignment[fnr]["cage_outer/inner"]` = `dict(cx, cy, a, b, alpha)` mit alpha in rad, oder `None`. Kein Downstream-Skript sortiert TIF-Dateien selbst oder baut einen eigenen Holland-Index-Lookup. `mat_loader/__init__.py` exportiert alle drei Funktionen.
+
+25. **SAM SpatialAttention: α auf Gate-Auflösung berechnen, dann hochsampeln (T1).** `SpatialAttention(F_l, F_g, F_int)`: `W_x = Conv2d(F_l, F_int, 1, bias=False)`, `W_g = Conv2d(F_g, F_int, 1, bias=True)`, `F_int = F_l // 2`. Im `forward`: `x_ds = F.max_pool2d(x, 2)` → `alpha_low = sigmoid(psi(relu(W_x(x_ds) + W_g(g))))` auf `[B,1,H/2,W/2]` → `alpha = F.interpolate(alpha_low, size=x.shape[2:], mode='bilinear')`. Gate `g` ist immer das **rohe (NICHT upgesampelte)** tiefere Feature, `F_g = 2·F_l`. ChannelAttention bleibt auf vollaufgelöstem `x`. SAM-Instanzen: `sam4(F_l=128,F_g=256)`, `sam3(F_l=64,F_g=128)`, `sam2(F_l=32,F_g=64)`, `sam1(F_l=16,F_g=32)`. Thesis-Annahmen: Downsampling=MaxPool2d(2), Upsampling=bilinear.
+
+26. **SAMUNet Encoder: Conv→Pool-Reihenfolge (T2).** `e1=enc1(x)`, `e2=pool(enc2(e1))`, `e3=pool(enc3(e2))`, `e4=pool(enc4(e3))`, `bn=pool(bottleneck(e4))`. NICHT `enc(pool(x))`. Entspricht Yangs Legende "(Conv3×3+ReLU)×2 + MaxPool(2×2)" — Conv zuerst, Pool danach. Ändert FLOPs (höher, da Conv auf höherer Auflösung rechnet), NICHT Parameter.
+
+27. **SAMUNet Decoder: Concat-Reihenfolge [SAM-Output, upgesampeltes Gate] (T3).** Alle 4 Stufen: `torch.cat([e*_att, d*_up], dim=1)` — SAM-gefiltertes Skip zuerst, upgesampeltes Gate zweite. Entspricht Fig. 3 Yang (SAM-Output links im Concat-Block). Shapes bleiben identisch.
+
+28. **SAMUNet Decoder: Upsample(bilinear)+Conv3×3 statt ConvTranspose2d (T7).** `_up(in_ch, out_ch)` = `nn.Sequential(nn.Upsample(scale_factor=2, mode='bilinear', align_corners=False), nn.Conv2d(in_ch, out_ch, 3, padding=1))`. Gilt für up1–up4 (32→16, 64→32, 128→64, 256→128). Ergibt 2.213M Parameter (+0.3% vs Yang 2.207M). Bevorzugt gegenüber ConvTranspose2d wegen Schachbrettartefakt-Vermeidung und Encoder-Symmetrie (MaxPool↔Upsample, Conv3×3↔Conv3×3).
+
+29. **Yang Crop-Pipeline: crop_config.json ist das einzige Persistenz-Medium für Crop-Parameter.** Globale Datei: `MASK_DIR/crop_config.json`; Format: `{"default": {crop_center_x, crop_center_y, crop_width, crop_height}, "overrides": {"recording_id": {...}}}`. `load_crop_for_recording(recording_dir, output_dir)` ist der einzige Loader — Suchreihenfolge: overrides → default → Legacy-Flat (`output_dir/crop_config.json`) → not_found. `CropManager.save()` ist der einzige Schreiber (migert Legacy-Flat automatisch). `confirm_crop()` zeigt OpenCV Side-by-Side (Original+Box | Crop-Ergebnis) vor jedem Training/Inferenz-Lauf; `--skip-crop-confirm` überspringt dies für Batch-Jobs. Centroid-Rückskalierung im Inferenz-Schritt: `cx = cx_net * (act_w / image_size) + x1` mit `act_w = min(orig_w, x1+cw) - x1`.
+
+### APMT-spezifisch
+
+30. **`_load_model_from_checkpoint(path, device)` in `mittelpunkt_csv.py` erkennt Checkpoint-Typ per `'teacher_state_dict'`-Key.** APMT-Checkpoint: liest Architekturparameter aus `ckpt['config']` (`n_classes`, `base_channels`, `use_sam`) und lädt `ckpt['teacher_state_dict']` in frisches `SAMUNet`. Supervised Checkpoint (kein Teacher-Key): lädt `ckpt['model']` (oder `'student_state_dict'`) mit `training.TrainConfig()`-Defaults (base_channels=16). Beide Pfade setzen `model.eval()`. Info-String enthält 'APMT Teacher' bzw. 'Supervised' für Logging.
+
+31. **`validate_apmt_preconditions(source_dir, target_dir, cfg, mask_root=None)` in `run.py` läuft VOR `APMTTrainer`-Instanziierung (vor GPU-Allokation).** Abbruch mit `SystemExit(1)` wenn source `.mat` fehlt. Setzt `cfg.eval_mode = 'quantitative'` wenn target `.mat` vorhanden, sonst `'qualitative'`. `mask_root`-Parameter (Default: `MASK_DIR` aus paths.py) ermöglicht Tests ohne echte Daten. Kein zweiter Dialog — `.mat`-Suche via `find_mat_file()` aus `paths.py`.
+
+32. **`verify_algorithm1.py` und `verify_dataflow.py` sind eigenständige Verifikationsskripte (kein `test_`-Prefix).** Sie verwenden `BASE=4, IMG_SIZE=64`, synthetische Daten, CPU-only und sind jederzeit ausführbar (`python Yang_Algorithmus/verify_algorithm1.py`). Exit-Code 0 = alle Checks bestanden, 1 = mindestens ein FAIL. Sie sind kein Teil der Unit-Test-Suite (`test_*.py`) sondern Algorithmus-Dokumentation in ausführbarer Form.
+
+33. **`SAMUNet.forward()` gibt Sigmoid-Werte [0,1] zurück — kein Softmax intern.** In `training_apmt.py` wird `F.softmax(p_t, dim=1)` explizit auf die Teacher-Ausgabe angewendet, bevor `update_thresholds()` aufgerufen wird. `generate_pseudo_labels` normalisiert ebenfalls intern per Softmax (`softmax(logits / T)`). Das 2-Kanal-Ausgabeformat (Hintergrund + Käfig) macht die Klassen-Summation zu 1 erst durch Softmax sinnvoll — die Sigmoid-Ausgabe der einzelnen Kanäle summiert sich nicht zu 1.
 
 ---
 

@@ -13,6 +13,7 @@ Anpassung für dein Setup:
 import torch
 from pathlib import Path
 from dataclasses import dataclass, field
+from typing import Optional
 
 
 # ──────────────────────────────────────────────
@@ -106,7 +107,7 @@ class DataConfig:
 
 @dataclass
 class TrainConfig:
-    """Konfiguration für das Training."""
+    """Konfiguration für das Training (supervised + WSMT/APMT via mode-Flag)."""
 
     # ── Modell ───────────────────────────────
     n_classes:          int   = 2               # Käfig + Hintergrund
@@ -137,6 +138,60 @@ class TrainConfig:
     seed:               int   = 42
     num_workers:        int   = 4               # DataLoader Worker
                                                 # Mac: 0 (MPS-Kompatibilität)
+
+    # ── Trainings-Modus (T-APMT-04) ─────────
+    # "supervised" → training.py (Standard, kein target_recording nötig)
+    # "wsmt"       → training_apmt.py ohne adaptive Threshold / KL-Rectification
+    # "apmt"       → training_apmt.py mit vollem Algorithm 1
+    mode:               str   = "supervised"
+
+    # ── Modell-Variante ───────────────────────
+    # True = SAM-UNet (Yang et al.), False = plain U-Net (Ablation-Baseline)
+    use_sam:            bool  = True
+
+    # ── Aufnahme-Referenzen ──────────────────
+    # Ordnername relativ zu BASE_TIF_DIR (paths.py)
+    source_recording:   Optional[str] = None    # labeled Source-Domain (für wsmt/apmt)
+    target_recording:   Optional[str] = None    # unlabeled Target-Domain (Pflicht für wsmt/apmt)
+    target_eval_mat:    Optional[str] = None    # Pfad zur target .mat (None → nur qualitativ)
+
+    # ── APMT-Hyperparameter ──────────────────
+    # Werden bei mode="supervised" ignoriert.
+    alpha_ema:          float = 0.999   # EMA-Decay Teacher (Algorithm 1 Line 26)
+    alpha_threshold_1:  float = 0.999   # Globale Threshold-EMA (Gl. 5)
+    alpha_threshold_2:  float = 0.999   # Kategorie-Threshold-EMA (Gl. 6)
+    temperature:        float = 1.0     # Pseudo-Label Softmax-Temperatur
+    sigma_noise:        float = 0.05    # Gauss-Rauschen Std für Strong-Augmentation
+    n_iter:             int   = 100     # Iterationen pro Epoche (Yang's N_iter)
+
+    # ── WSMT / APMT Ablations-Flags ──────────
+    # WSMT:  use_adaptive_threshold=False, use_kl_rectification=False
+    # APMT:  beide True (voller Algorithm 1)
+    use_adaptive_threshold: bool = True
+    use_kl_rectification:   bool = True
+
+    # ── Auswertungsmodus (T-APMT-12) ─────────
+    # Gesetzt von run.validate_apmt_preconditions() nach .mat-Prüfung.
+    # "quantitative" → target .mat gefunden, K1/K3-Vergleich möglich
+    # "qualitative"  → kein target .mat, nur visuelle Inspektion
+    eval_mode:           str  = "qualitative"
+
+    def __post_init__(self):
+        valid_modes = ("supervised", "wsmt", "apmt")
+        if self.mode not in valid_modes:
+            raise ValueError(
+                f"mode={self.mode!r} ungueltig. Erlaubt: {valid_modes}"
+            )
+        if self.mode in ("wsmt", "apmt") and self.target_recording is None:
+            raise ValueError(
+                f"mode={self.mode!r} benoetigt target_recording (aktuell None). "
+                "Bitte --target_recording setzen."
+            )
+        valid_eval_modes = ("qualitative", "quantitative")
+        if self.eval_mode not in valid_eval_modes:
+            raise ValueError(
+                f"eval_mode={self.eval_mode!r} ungueltig. Erlaubt: {valid_eval_modes}"
+            )
 
 
 @dataclass

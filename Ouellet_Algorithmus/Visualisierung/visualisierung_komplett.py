@@ -46,7 +46,8 @@ if str(_ROOT) not in sys.path:
 from paths import find_mat_file, get_recording_dir
 
 try:
-    from mat_loader.eval_params import EvalParams, CageEllipse
+    from mat_loader.eval_params import EvalParams
+    from mat_loader.frame_alignment import build_frame_alignment
     _HAS_EVAL_PARAMS = True
 except ImportError:
     _HAS_EVAL_PARAMS = False
@@ -120,54 +121,12 @@ def load_outer_ring(out_dir: Path) -> Optional[dict]:
 
 
 
-def _ellipse_tuple(cage: "CageEllipse", j: int) -> tuple:
-    return (
-        float(cage.x_center[j]),
-        float(cage.y_center[j]),
-        float(cage.a[j]),
-        float(cage.b[j]),
-        float(np.degrees(cage.alpha[j])),
-    )
-
-
-def build_holland_lookup(mat_data: "EvalParams", tif_dir: Path) -> dict:
-    """
-    Erstellt frame_nr → {'outer': (cx,cy,a,b,ang), 'inner': tuple|None} für valide Frames.
-
-    Zuordnung: TIF-Dateien sortiert nach frame_nr → Holland-Array-Index (0-basiert).
-    Nur Frames in valid_frame_indices werden in das Dict aufgenommen.
-    """
-    tif_frame_nrs = sorted(
-        int(m.group(1))
-        for p in tif_dir.glob("*.tif")
-        if (m := re.search(r'(-?\d+)', p.name))
-    )
-
-    cage_out  = mat_data.cage_outer
-    cage_in   = mat_data.cage_inner   # None wenn nicht vorhanden
-    valid_orig = mat_data.valid_frame_indices
-
-    lookup: dict[int, dict] = {}
-    for j, orig_i in enumerate(valid_orig):
-        orig_i = int(orig_i)
-        if orig_i < len(tif_frame_nrs):
-            fnr = tif_frame_nrs[orig_i]
-            lookup[fnr] = {
-                'outer': _ellipse_tuple(cage_out, j),
-                'inner': _ellipse_tuple(cage_in,  j) if cage_in is not None else None,
-            }
-
-    has_inner = cage_in is not None
-    print(f"  Holland: {len(lookup)} valide Frames "
-          f"({len(valid_orig)} valide / {len(tif_frame_nrs)} gesamt)"
-          f"  inner={'ja' if has_inner else 'nein'}")
-    return lookup
-
-
 def load_holland(tif_dir: Path) -> dict:
     """
     Lädt Holland-Ellipsendaten aus <tif_dir>/Evaluation/Data/*.mat.
     Gibt leeres Dict zurück wenn mat nicht gefunden oder EvalParams fehlt.
+
+    Rückgabe: frame_nr → {'outer': (cx,cy,a,b,ang_deg), 'inner': tuple|None}
     """
     if not _HAS_EVAL_PARAMS:
         return {}
@@ -177,8 +136,25 @@ def load_holland(tif_dir: Path) -> dict:
     try:
         print(f"  Holland mat: {mat_path.name}")
         mat_data = EvalParams.from_mat(mat_path)
-        lookup = build_holland_lookup(mat_data, tif_dir)
+        alignment = build_frame_alignment(mat_data, tif_dir)
         mat_data.close()
+
+        lookup: dict[int, dict] = {}
+        for fnr, entry in alignment.items():
+            if not entry["is_valid"]:
+                continue
+            co = entry["cage_outer"]
+            ci = entry["cage_inner"]
+            lookup[fnr] = {
+                'outer': (co["cx"], co["cy"], co["a"], co["b"],
+                          float(np.degrees(co["alpha"]))) if co else None,
+                'inner': (ci["cx"], ci["cy"], ci["a"], ci["b"],
+                          float(np.degrees(ci["alpha"]))) if ci else None,
+            }
+
+        has_inner = any(e["cage_inner"] is not None for e in alignment.values() if e["is_valid"])
+        print(f"  Holland: {len(lookup)} valide Frames / {len(alignment)} gesamt"
+              f"  inner={'ja' if has_inner else 'nein'}")
         return lookup
     except Exception as e:
         print(f"  [WARN] Holland-Laden fehlgeschlagen: {e}")

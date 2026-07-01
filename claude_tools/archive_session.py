@@ -42,7 +42,7 @@ CLAUDE_LOG = ROOT / "claude_log.md"
 
 RE_DONE_TODO    = re.compile(r'^\s*-\s+\[x\]', re.IGNORECASE)
 RE_CONTINUATION = re.compile(r'^\s{6,}\S')            # 6+ spaces, not a new list item
-RE_ERLEDIGT     = re.compile(r'^###\s+.+[–—-]\s*ERLEDIGT\s+\d', re.IGNORECASE)
+RE_ERLEDIGT     = re.compile(r'^#{2,}\s+.+[–—-]\s*ERLEDIGT\s+\d', re.IGNORECASE)
 RE_HEADING      = re.compile(r'^#{1,6}\s')
 RE_SEPARATOR    = re.compile(r'^---\s*$')
 RE_TABLE_ROW    = re.compile(r'^\s*\|')
@@ -104,8 +104,8 @@ def extract_todos(lines: list[str]) -> list[dict]:
             date_s  = date_m.group(1) if date_m else date.today().strftime('%d.%m.%Y')
             summary = summ_m.group(1).strip() if summ_m else ''
 
-            # Strip ✅ Erledigt (date) from the summary if it leaked in
-            summary = re.sub(r'✅\s*Erledigt\s*\(?\d{2}\.\d{2}\.\d{4}\)?\s*[–—]?\s*', '', summary).strip()
+            # Strip checkmark Erledigt (date) from the summary if it leaked in
+            summary = re.sub(r'[^\x00-\x7F]*\s*Erledigt\s*\(?\d{2}\.\d{2}\.\d{4}\)?\s*[–—]?\s*', '', summary).strip()
 
             # Append continuation lines
             extra = ' '.join(l.strip() for l in raw[1:] if l.strip())
@@ -218,7 +218,7 @@ def insert_table_rows(log_lines: list[str], new_rows: list[str]) -> list[str]:
                 break  # first blank line after table = table end
 
     if last_row_idx < 0:
-        print("  ⚠  'Erledigte TODOs' table not found — table rows not inserted.")
+        print("  [WARN] 'Erledigte TODOs' table not found -- table rows not inserted.")
         return log_lines
 
     return log_lines[:last_row_idx + 1] + new_rows + log_lines[last_row_idx + 1:]
@@ -274,18 +274,18 @@ def main() -> None:
         print(f"\n  TODO items ({len(todos)}):")
         for t in todos:
             snippet = t['summary'][:60] + ('...' if len(t['summary']) > 60 else '')
-            print(f"    ✅  {t['name']}  ({t['date']})")
+            print(f"    [OK] {t['name']}  ({t['date']})")
             if snippet:
                 print(f"        {snippet}")
 
     if blocks:
         print(f"\n  Detail blocks ({len(blocks)}):")
         for b in blocks:
-            print(f"    📦  {b['heading'].strip()}")
+            print(f"    [>>] {b['heading'].strip()}")
             print(f"        {len(b['content'])} lines")
 
     if args.dry_run:
-        print("\n  → Dry run complete. No files modified.")
+        print("\n  Dry run complete. No files modified.")
         return
 
     # ── Apply changes ─────────────────────────────────────────────────────────
@@ -300,9 +300,9 @@ def main() -> None:
     write_file(CLAUDE_MD,  new_claude, claude_eol)
     write_file(CLAUDE_LOG, new_log,    log_eol)
 
-    print(f"\n  ✓  CLAUDE.md   {len(claude_lines)} → {len(new_claude)} lines  "
+    print(f"\n  [OK] CLAUDE.md   {len(claude_lines)} -> {len(new_claude)} lines  "
           f"(-{len(claude_lines) - len(new_claude)})")
-    print(f"  ✓  claude_log.md  +{len(todos)} table row(s), +{len(blocks)} detail block(s)")
+    print(f"  [OK] claude_log.md  +{len(todos)} table row(s), +{len(blocks)} detail block(s)")
     print()
 
 

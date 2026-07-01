@@ -29,18 +29,20 @@ Augmentation (Yang et al., Abschnitt 2.2.3):
 
 Datenfluss pro Sample:
     .tif (1024×1024, RGB)
+        → [T8b] Crop (crop_width×crop_height aus crop_config, optional)
         → Resize (512×512, bilinear)
         → [nur Training] Augmentation (Flip, Rotation, Rauschen)
         → Normalisierung [0,255] → [0,1]
         → Tensor [3, 512, 512], float32
 
     _mask.png (1024×1024, binär)
+        → [T8b] Crop (identisch zum Bild, gleicher Ausschnitt)
         → Resize (512×512, nearest-neighbor)  ← kein Interpolations-Artefakt
         → Tensor [512, 512], int64, {0, 1}
 
     Mittelpunkt:
         → aus metadata.csv: Mittelwert von Innen- und Außenkreis-Mittelpunkt
-        → skaliert auf 512×512
+        → [T8b] Crop-Offset abziehen, dann auf 512×512 skalieren
         → Tensor [2], float32
 """
 
@@ -89,11 +91,13 @@ class CageBearingDataset(Dataset):
         image_size: int = 512,
         augment: bool = False,
         aug_config: Optional[dict] = None,
+        crop_config: Optional[dict] = None,
     ):
-        self.tif_dir    = Path(tif_dir)
-        self.image_size = image_size
-        self.augment    = augment
-        self.aug_config = aug_config or {
+        self.tif_dir     = Path(tif_dir)
+        self.image_size  = image_size
+        self.augment     = augment
+        self.crop_config = crop_config
+        self.aug_config  = aug_config or {
             'hflip':      True,
             'vflip':      True,
             'rotate90':   True,   # 0°/90°/180°/270° (Yang et al. Abschn. 2.2.3)
@@ -203,14 +207,10 @@ class CageBearingDataset(Dataset):
         s = self.samples[idx]
 
         # ── Bild laden ───────────────────────
-
         image = cv2.imread(str(s['tif_path']), cv2.IMREAD_COLOR)
-        image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-
-
         if image is None:
             raise RuntimeError(f"Bild nicht lesbar: {s['tif_path']}")
-        original_h, original_w = image.shape[:2]
+        image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
         # ── Maske laden ──────────────────────
         mask = cv2.imread(str(s['mask_path']), cv2.IMREAD_GRAYSCALE)
@@ -218,16 +218,38 @@ class CageBearingDataset(Dataset):
             raise RuntimeError(f"Maske nicht lesbar: {s['mask_path']}")
         mask = (mask > 127).astype(np.uint8)  # → {0, 1}
 
+        # ── Crop (T8b) ───────────────────────
+        # crop_config liefert Mittelpunkt + Größe aus crop_selector.py.
+        # Bild und Maske werden mit identischem Ausschnitt gecroppt,
+        # damit Pixelkorrespondenz erhalten bleibt.
+        if self.crop_config:
+            H, W = image.shape[:2]
+            ccx = self.crop_config['crop_center_x']
+            ccy = self.crop_config['crop_center_y']
+            cw  = self.crop_config['crop_width']
+            ch  = self.crop_config['crop_height']
+            x1 = max(0, ccx - cw // 2)
+            y1 = max(0, ccy - ch // 2)
+            x2 = min(W, x1 + cw)
+            y2 = min(H, y1 + ch)
+            image = image[y1:y2, x1:x2]
+            mask  = mask[y1:y2, x1:x2]
+        else:
+            x1, y1 = 0, 0
+            x2, y2 = image.shape[1], image.shape[0]
+
+        crop_w = x2 - x1
+        crop_h = y2 - y1
+
         # ── Resize auf Netzwerkgröße ─────────
-        if image.shape[0] != self.image_size:
-            image = cv2.resize(
-                image, (self.image_size, self.image_size),
-                interpolation=cv2.INTER_LINEAR,    # Bild: bilinear
-            )
-            mask = cv2.resize(
-                mask, (self.image_size, self.image_size),
-                interpolation=cv2.INTER_NEAREST,   # Maske: nearest → keine Artefakte
-            )
+        image = cv2.resize(
+            image, (self.image_size, self.image_size),
+            interpolation=cv2.INTER_LINEAR,
+        )
+        mask = cv2.resize(
+            mask, (self.image_size, self.image_size),
+            interpolation=cv2.INTER_NEAREST,
+        )
 
         # ── Augmentation (nur wenn augment=True) ─
         # augment=True wird AUSSCHLIESSLICH für Trainingsbilder gesetzt.
@@ -242,11 +264,13 @@ class CageBearingDataset(Dataset):
         image_tensor = torch.from_numpy(image).permute(2,0,1)  # [3, H, W]
         mask_tensor  = torch.from_numpy(mask).long()          # [H, W]
 
-        # ── Mittelpunkt (skaliert auf Netzwerkgröße) ─
-        scale = self.image_size / original_w
+        # ── Mittelpunkt (Crop-Offset abziehen, dann auf Netzwerkgröße skalieren) ─
+        scale_x = self.image_size / crop_w
+        scale_y = self.image_size / crop_h
         cx_orig, cy_orig = self.centroids.get(s['image_id'], (0.0, 0.0))
         centroid = torch.tensor(
-            [cx_orig * scale, cy_orig * scale], dtype=torch.float32
+            [(cx_orig - x1) * scale_x, (cy_orig - y1) * scale_y],
+            dtype=torch.float32,
         )
 
         return {
@@ -257,7 +281,8 @@ class CageBearingDataset(Dataset):
                 'image_id':  s['image_id'],
                 'tif_path':  str(s['tif_path']),
                 'mask_path': str(s['mask_path']),
-                'scale':     scale,
+                'scale_x':   scale_x,
+                'scale_y':   scale_y,
             },
         }
 
@@ -308,6 +333,90 @@ class CageBearingDataset(Dataset):
 
         image = np.clip(img_f, 0, 255).astype(np.uint8)
         return image, mask
+
+
+# ===========================================================================
+# UNLABELED DATASET (T-APMT-03)
+# ===========================================================================
+
+class UnlabeledCageDataset(Dataset):
+    """
+    Dataset für unlabeled Target-Domain Bilder (T-APMT-03).
+
+    Lädt nur TIF-Bilder aus einem Ordner — keine Maske, kein Mittelpunkt,
+    kein Split. Alle Bilder werden für APMT als Target-Domain verwendet.
+    Augmentation findet NICHT im Dataset statt, sondern im Training-Loop.
+
+    Kopplung und Preprocessing sind identisch zu CageBearingDataset:
+        .tif (beliebige Größe, RGB)
+            → [optional] Crop (crop_config, identisch zu CageBearingDataset)
+            → Resize (image_size × image_size, bilinear)
+            → Normalisierung [0,255] → [0,1]
+            → Tensor [3, image_size, image_size], float32
+
+    Parameter
+    ---------
+    tif_dir     : Pfad zum TIF-Bildordner (nicht-TIF-Dateien werden ignoriert)
+    image_size  : Netzwerk-Eingabegröße (512 nach Yang et al.)
+    crop_config : Optional — identischer Crop-Dict wie CageBearingDataset
+    transform   : Nicht genutzt, für API-Kompatibilität reserviert
+    """
+
+    def __init__(
+        self,
+        tif_dir: str | Path,
+        image_size: int = 512,
+        crop_config: Optional[dict] = None,
+        transform=None,
+    ):
+        self.tif_dir    = Path(tif_dir)
+        self.image_size = image_size
+        self.crop_config = crop_config
+
+        # Nur .tif-Dateien — andere Dateitypen werden still ignoriert
+        self.image_paths = sorted(
+            [p for p in self.tif_dir.iterdir() if p.suffix.lower() == '.tif'],
+            key=lambda p: p.name,
+        )
+
+        if len(self.image_paths) == 0:
+            print(f"[WARN] Keine TIF-Dateien in {self.tif_dir}")
+
+    def __len__(self) -> int:
+        return len(self.image_paths)
+
+    def __getitem__(self, idx: int) -> torch.Tensor:
+        """Gibt nur den Bild-Tensor zurück: [3, image_size, image_size], float32."""
+        path = self.image_paths[idx]
+
+        image = cv2.imread(str(path), cv2.IMREAD_COLOR)
+        if image is None:
+            raise RuntimeError(f"Bild nicht lesbar: {path}")
+        image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+
+        # Crop (identisch zu CageBearingDataset.__getitem__)
+        if self.crop_config:
+            H, W = image.shape[:2]
+            ccx = self.crop_config['crop_center_x']
+            ccy = self.crop_config['crop_center_y']
+            cw  = self.crop_config['crop_width']
+            ch  = self.crop_config['crop_height']
+            x1 = max(0, ccx - cw // 2)
+            y1 = max(0, ccy - ch // 2)
+            x2 = min(W, x1 + cw)
+            y2 = min(H, y1 + ch)
+            image = image[y1:y2, x1:x2]
+
+        # Resize auf Netzwerkgröße (bilinear, wie CageBearingDataset)
+        image = cv2.resize(
+            image, (self.image_size, self.image_size),
+            interpolation=cv2.INTER_LINEAR,
+        )
+
+        # Normalisierung [0,255] → [0,1]
+        image = image.astype(np.float32) / 255.0
+
+        return torch.from_numpy(image).permute(2, 0, 1)  # [3, H, W]
 
 
 # ===========================================================================
@@ -378,6 +487,7 @@ def get_dataloaders(
     test_fraction:  float = 0.10,
     seed:           int   = 42,
     aug_config:     Optional[dict] = None,
+    crop_config:    Optional[dict] = None,
 ) -> tuple[DataLoader, DataLoader, DataLoader]:
     """
     Erzeugt Train/Val/Test DataLoader für eine Aufnahme.
@@ -423,6 +533,7 @@ def get_dataloaders(
         tif_dir=tif_dir,
         image_size=image_size,
         augment=False,           # ← KEIN Augmentation
+        crop_config=crop_config,
     )
     print(f"\n  Aufnahme: {tif_dir.name}")
     print(f"  Bilder (flag=OK): {len(base_dataset)}")
@@ -443,6 +554,7 @@ def get_dataloaders(
         image_size=image_size,
         augment=True,            # ← NUR hier True
         aug_config=aug_config,
+        crop_config=crop_config,
     )
     # Dieselben Indices wie train_subset, aber mit Augmentation
     train_subset_aug = Subset(train_dataset_aug, train_subset.indices)

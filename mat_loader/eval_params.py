@@ -198,6 +198,12 @@ class EvalParams:
     # ── Lager-Metadaten ───────────────────────────────────────────────────────
     bearing: Optional[BearingInfo]
 
+    # ── Frame-Anzahlen ───────────────────────────────────────────────────────
+    # n_frames_raw: Rohlänge der Holland-Arrays VOR NaN/Inf-Filterung.
+    # n_frames (Property): Länge NACH Filterung = len(cage_outer.x_center).
+    # Downstream: n_frames_raw == len(tif_sorted) prüft positionelles Mapping.
+    n_frames_raw: int = 0
+
     # ── Valide Frame-Indices (nach NaN/Inf-Filterung) ────────────────────────
     # Enthält die Original-Array-Indices (0-basiert) der validen Frames.
     # Leer = noch nicht gefiltert (sollte nicht vorkommen nach from_mat()).
@@ -299,6 +305,8 @@ class EvalParams:
                     f"'{Path(mat_path).name}'. Pflichtfeld für per-Frame-Arrays."
                 )
 
+            n_frames_raw = len(cage_outer_raw.x_center)
+
             # ── NaN/Inf-Filterung auf Zhou-Arrays ────────────────────────────
             valid_mask, valid_indices = _filter_invalid_frames({
                 "cx_outer":    cage_outer_raw.x_center,
@@ -336,6 +344,7 @@ class EvalParams:
             guidboard_clearance_mm=gb_clear_mm,
             guidboard_clearance_px=gb_clear_px,
             bearing=bearing,
+            n_frames_raw=n_frames_raw,
             valid_frame_indices=valid_indices,
             cage_inner=cage_inner,
             cage_outer=cage_outer,

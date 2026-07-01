@@ -1,0 +1,172 @@
+"""
+training_utils.py – Gemeinsame Utilities für supervised + APMT Training (T-APMT-05)
+=====================================================================================
+
+Extrahiert aus training.py. Wird von training.py (supervised) und
+training_apmt.py (WSMT/APMT) importiert, um Code-Duplizierung zu vermeiden.
+
+Enthält:
+    compute_seg_loss  – L_seg = L_BCE + L_Dice (Gl. 8, ohne pos_weight)
+    cosine_lr         – LR-Schedule (Gl. 11)
+    save_checkpoint   – Flexibles Checkpoint-Speichern (dict of tensors)
+    load_checkpoint   – Checkpoint laden → raw dict
+    make_writer       – TensorBoard SummaryWriter erstellen
+"""
+
+import math
+import torch
+from pathlib import Path
+from torch.utils.tensorboard import SummaryWriter
+
+
+# ===========================================================================
+# LOSS FUNKTION (Gleichung 8)
+# ===========================================================================
+
+def compute_seg_loss(
+    pred: torch.Tensor,
+    target: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """
+    L_seg = L_BCE + L_Dice  –  Gleichung (8), ohne pos_weight.
+
+    Parameter
+    ---------
+    pred   : [B, 2, H, W]  Sigmoid-Ausgabe des Modells (Werte in [0, 1])
+    target : [B, H, W]     int64-Maske {0=Hintergrund, 1=Käfig}
+
+    Rückgabe
+    --------
+    (total_loss, l_bce, l_dice) – alle Skalar-Tensoren
+
+    Käfig-Kanal ist Index 1. BCE und Dice werden nur auf diesem Kanal berechnet,
+    identisch zu Yang et al. Gl. (8).
+    """
+    eps = 1e-7
+    cage_pred = pred[:, 1, :, :]          # [B, H, W]  Käfig-Wahrscheinlichkeit
+    cage_gt   = target.float()            # [B, H, W]  float32 {0.0, 1.0}
+
+    # Binary Cross-Entropy (pos_weight = 1, symmetrisch)
+    p = cage_pred.clamp(eps, 1.0 - eps)
+    l_bce = -(cage_gt * torch.log(p) + (1.0 - cage_gt) * torch.log(1.0 - p)).mean()
+
+    # Soft Dice Loss
+    inter  = (p * cage_gt).sum(dim=(-2, -1))               # [B]
+    union  = p.sum(dim=(-2, -1)) + cage_gt.sum(dim=(-2, -1))  # [B]
+    l_dice = (1.0 - (2.0 * inter + eps) / (union + eps)).mean()
+
+    return l_bce + l_dice, l_bce, l_dice
+
+
+# ===========================================================================
+# LR-SCHEDULE (Gleichung 11)
+# ===========================================================================
+
+def cosine_lr(initial_lr: float, current_epoch: int, total_epochs: int) -> float:
+    """
+    Cosine Annealing – Gleichung (11):
+        lr(k) = lr_initial · cos(7πk / 16K)
+
+    Parameter
+    ---------
+    initial_lr    : Startwert (Yang et al.: 0.001)
+    current_epoch : Aktuelle Epoche k (0-basiert)
+    total_epochs  : Gesamtzahl Epochen K
+
+    Hinweis: training.py verwendet LambdaLR, das den Multiplikator benötigt:
+        lr_lambda = lambda k: cosine_lr(1.0, k, total_epochs)
+    """
+    return initial_lr * math.cos(7.0 * math.pi * current_epoch / (16.0 * total_epochs))
+
+
+# ===========================================================================
+# CHECKPOINT I/O
+# ===========================================================================
+
+def save_checkpoint(path: str | Path, **components) -> None:
+    """
+    Speichert beliebige Checkpoint-Komponenten als dict.
+
+    Verwendung (supervised):
+        save_checkpoint(path,
+            epoch=epoch, val_loss=val_loss,
+            model=model.state_dict(), optimizer=optimizer.state_dict())
+
+    Verwendung (APMT, T-APMT-10):
+        save_checkpoint(path,
+            student_state_dict=..., teacher_state_dict=...,
+            optimizer_state_dict=..., threshold_state=...,
+            iteration=..., epoch=..., best_teacher_iou=..., config=...)
+
+    Alle Werte in `components` müssen torch.save-serialisierbar sein.
+    """
+    torch.save(components, Path(path))
+
+
+def load_checkpoint(
+    path: str | Path,
+    device: torch.device | str = torch.device('cpu'),
+) -> dict:
+    """
+    Lädt Checkpoint und gibt raw dict zurück. Caller lädt state_dicts selbst.
+
+    Verwendung (supervised):
+        ckpt = load_checkpoint(path, device=device)
+        model.load_state_dict(ckpt['model'])
+        optimizer.load_state_dict(ckpt['optimizer'])
+        start_epoch = ckpt['epoch']
+
+    Verwendung (APMT):
+        ckpt = load_checkpoint(path, device=device)
+        student.load_state_dict(ckpt['student_state_dict'])
+        teacher.load_state_dict(ckpt['teacher_state_dict'])
+    """
+    return torch.load(Path(path), map_location=device, weights_only=False)
+
+
+# ===========================================================================
+# TENSORBOARD
+# ===========================================================================
+
+def make_writer(log_dir: str | Path) -> SummaryWriter:
+    """Erstellt einen TensorBoard SummaryWriter für log_dir."""
+    return SummaryWriter(log_dir=str(log_dir))
+
+
+# ===========================================================================
+# CONFIG-KOMPATIBILITÄTSPRÜFUNG (T-APMT-10)
+# ===========================================================================
+
+def check_config_compat(saved: dict, current) -> list:
+    """
+    Prüft architektonische Konsistenz zwischen gespeichertem und aktuellem Config.
+
+    Gibt eine Liste von Warnungs-Strings zurück (leer = kompatibel).
+
+    Geprüfte Felder (kritisch – Shape-Fehler beim Laden möglich):
+        n_classes, base_channels, use_sam
+
+    Nicht-kritische Felder (lr, epochs, patience, ...) werden ignoriert,
+    da sie den Checkpoint nicht inkompatibel machen.
+
+    Parameter
+    ---------
+    saved   : dict – Config-Dict aus dem Checkpoint (ckpt['config'])
+    current : Config-Objekt (TrainConfig oder duck-typing-kompatibel)
+
+    Rückgabe
+    --------
+    list[str] – leere Liste wenn kompatibel, sonst Warnungs-Strings
+    """
+    CRITICAL = ('n_classes', 'base_channels', 'use_sam')
+    warnings_out = []
+    for key in CRITICAL:
+        saved_val   = saved.get(key)
+        current_val = getattr(current, key, None)
+        if saved_val is not None and saved_val != current_val:
+            warnings_out.append(
+                f"Config-Mismatch [{key}]: "
+                f"Checkpoint={saved_val!r}, aktuell={current_val!r} "
+                f"(kann Shape-Fehler verursachen)"
+            )
+    return warnings_out

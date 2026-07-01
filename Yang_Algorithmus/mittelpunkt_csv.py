@@ -31,6 +31,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from typing import Optional
 
 import cv2
 import numpy as np
@@ -42,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from centroid import extract_centroid_from_mask
 from model import SAMUNet
-from training import TrainConfig
+from crop_selector import confirm_crop, load_crop_for_recording
 from paths import CHECK_POINT_PATH, get_recording_dir, get_output_dir
 
 
@@ -64,9 +65,11 @@ class InferenceDataset(Dataset):
         'orig_h'   : Original-Bildhöhe    (int)
     """
 
-    def __init__(self, tif_dir: Path, image_size: int = 512):
-        self.tif_dir    = Path(tif_dir)
-        self.image_size = image_size
+    def __init__(self, tif_dir: Path, image_size: int = 512,
+                 crop_config: Optional[dict] = None):
+        self.tif_dir     = Path(tif_dir)
+        self.image_size  = image_size
+        self.crop_config = crop_config
         self.image_paths = sorted(
             self.tif_dir.glob("*.tif"),
             key=lambda p: int(re.search(r'(-?\d+)\.tif$', p.name).group(1))
@@ -87,12 +90,20 @@ class InferenceDataset(Dataset):
 
         orig_h, orig_w = image.shape[:2]
 
-        if orig_h != self.image_size or orig_w != self.image_size:
-            image = cv2.resize(
-                image,
-                (self.image_size, self.image_size),
-                interpolation=cv2.INTER_LINEAR,
-            )
+        if self.crop_config:
+            ccx = self.crop_config['crop_center_x']
+            ccy = self.crop_config['crop_center_y']
+            cw  = self.crop_config['crop_width']
+            ch  = self.crop_config['crop_height']
+            x1 = max(0, ccx - cw // 2)
+            y1 = max(0, ccy - ch // 2)
+            image = image[y1:min(orig_h, y1+ch), x1:min(orig_w, x1+cw)]
+
+        image = cv2.resize(
+            image,
+            (self.image_size, self.image_size),
+            interpolation=cv2.INTER_LINEAR,
+        )
 
         image = image.astype(np.float32) / 255.0
         image_tensor = torch.from_numpy(image).permute(2, 0, 1)  # [3, H, W]
@@ -103,6 +114,74 @@ class InferenceDataset(Dataset):
             'orig_w':   orig_w,
             'orig_h':   orig_h,
         }
+
+
+# ===========================================================================
+# CHECKPOINT-LADER (T-APMT-13)
+# ===========================================================================
+
+def _load_model_from_checkpoint(
+    checkpoint_path: Path,
+    device: torch.device,
+) -> tuple:
+    """
+    Laedt SAMUNet aus einem Checkpoint – unabhaengig davon ob es ein
+    APMT-Checkpoint (Teacher) oder ein supervised-Checkpoint ist.
+
+    APMT-Checkpoint (Schluessel 'teacher_state_dict' vorhanden):
+        Laedt Teacher-Gewichte.  Modell-Hyperparameter (n_classes,
+        base_channels, use_sam) werden aus dem gespeicherten Config-Dict
+        wiederhergestellt.
+
+    Supervised-Checkpoint (kein 'teacher_state_dict'):
+        Laedt 'model'-Gewichte (bisheriges Format) oder
+        'student_state_dict' als Fallback.  Hyperparameter kommen
+        aus training.TrainConfig() Defaults.
+
+    Gibt (model, info_str) zurueck.  model ist bereits .eval() und auf device.
+    """
+    ckpt = torch.load(str(checkpoint_path), map_location=device,
+                      weights_only=False)
+
+    if 'teacher_state_dict' in ckpt:
+        # ── APMT-Checkpoint: Teacher-Gewichte laden ───────────────────────
+        saved_cfg     = ckpt.get('config', {})
+        n_classes     = int(saved_cfg.get('n_classes',     2))
+        base_channels = int(saved_cfg.get('base_channels', 16))
+        use_sam       = bool(saved_cfg.get('use_sam',      True))
+
+        model = SAMUNet(
+            in_channels = 3,
+            n_classes   = n_classes,
+            base        = base_channels,
+            use_sam     = use_sam,
+        ).to(device)
+        model.load_state_dict(ckpt['teacher_state_dict'])
+
+        epoch = ckpt.get('epoch', '?')
+        iou   = ckpt.get('best_teacher_iou', float('nan'))
+        info  = (f"APMT Teacher  Epoche={epoch}  "
+                 f"best_teacher_iou={iou:.4f}  use_sam={use_sam}")
+    else:
+        # ── Supervised-Checkpoint: bisheriges Format ──────────────────────
+        from training import TrainConfig as SupervisedTrainConfig
+        cfg = SupervisedTrainConfig()
+
+        model = SAMUNet(
+            in_channels = cfg.in_channels,
+            n_classes   = cfg.n_classes,
+            base        = cfg.base_channels,
+        ).to(device)
+
+        state_key = 'model' if 'model' in ckpt else 'student_state_dict'
+        model.load_state_dict(ckpt[state_key])
+
+        epoch    = ckpt.get('epoch', '?')
+        val_loss = ckpt.get('val_loss', float('nan'))
+        info     = f"Supervised    Epoche={epoch}  val_loss={val_loss:.4f}"
+
+    model.eval()
+    return model, info
 
 
 # ===========================================================================
@@ -120,10 +199,11 @@ def run_inference(
     recording_dir:   Path,
     checkpoint_path: Path,
     output_csv:      Path,
-    image_size:      int   = 512,
-    batch_size:      int   = 8,
-    num_workers:     int   = 4,
-    threshold:       float = 0.5,
+    image_size:      int            = 512,
+    batch_size:      int            = 8,
+    num_workers:     int            = 4,
+    threshold:       float          = 0.5,
+    crop_config:     Optional[dict] = None,
 ) -> tuple[int, int]:
     """
     SAM-UNet auf allen .tif-Bildern in recording_dir ausführen.
@@ -152,16 +232,13 @@ def run_inference(
         device = torch.device('cpu')
         print("  Gerät: CPU")
 
-    # ── Modell laden ─────────────────────────────────────────────────────────
-    cfg   = TrainConfig()
-    model = SAMUNet(cfg.in_channels, cfg.n_classes, cfg.base_channels).to(device)
-    ckpt  = torch.load(str(checkpoint_path), map_location=device)
-    model.load_state_dict(ckpt['model'])
-    model.eval()
-    print(f"  Checkpoint: Epoche {ckpt['epoch']}, Val-Loss {ckpt['val_loss']:.4f}")
+    # ── Modell laden (T-APMT-13: APMT Teacher oder supervised) ───────────────
+    model, ckpt_info = _load_model_from_checkpoint(checkpoint_path, device)
+    print(f"  Checkpoint: {ckpt_info}")
 
     # ── Dataset + DataLoader ──────────────────────────────────────────────────
-    dataset = InferenceDataset(recording_dir, image_size=image_size)
+    dataset = InferenceDataset(recording_dir, image_size=image_size,
+                               crop_config=crop_config)
     loader  = DataLoader(
         dataset,
         batch_size  = batch_size,
@@ -216,10 +293,21 @@ def run_inference(
                     n_empty += 1
                     continue
 
-                # Rückskalierung: Netzwerk-Koordinaten (0–image_size) →
-                #                 Original-Bildkoordinaten (0–orig_w / 0–orig_h)
-                cx = cx_net * (orig_ws[i] / image_size)
-                cy = cy_net * (orig_hs[i] / image_size)
+                # Rückskalierung → Original-Bildkoordinaten
+                if crop_config:
+                    ccx = crop_config['crop_center_x']
+                    ccy = crop_config['crop_center_y']
+                    cw  = crop_config['crop_width']
+                    ch  = crop_config['crop_height']
+                    x1 = max(0, ccx - cw // 2)
+                    y1 = max(0, ccy - ch // 2)
+                    act_w = min(orig_ws[i], x1 + cw) - x1
+                    act_h = min(orig_hs[i], y1 + ch) - y1
+                    cx = cx_net * (act_w / image_size) + x1
+                    cy = cy_net * (act_h / image_size) + y1
+                else:
+                    cx = cx_net * (orig_ws[i] / image_size)
+                    cy = cy_net * (orig_hs[i] / image_size)
 
                 writer.writerow([
                     image_id, frame_nr,
@@ -255,6 +343,10 @@ def main(args_list=None) -> None:
         '--threshold',   type=float, default=0.5,
         help='Binärisierungsschwelle für Käfig-Wahrscheinlichkeit (Standard: 0.5)',
     )
+    parser.add_argument(
+        '--skip-crop-confirm', action='store_true',
+        help='Crop-Bestätigung überspringen (für Batch-Jobs)',
+    )
     args = parser.parse_args(args_list)
 
     checkpoint_path = Path(args.checkpoint) if args.checkpoint else CHECK_POINT_PATH
@@ -270,6 +362,24 @@ def main(args_list=None) -> None:
     # Ausgabepfad
     out_dir    = get_output_dir('yang', recording_dir)
     output_csv = out_dir / f"{recording_dir.name}_yang_inference.csv"
+
+    # ── Crop-Konfiguration laden + bestätigen (T8c/T8d) ──────────────────
+    crop_config, crop_source = load_crop_for_recording(recording_dir, out_dir)
+
+    if crop_config is not None:
+        source_label = {'override': 'Override', 'default': 'Global Default',
+                        'legacy': 'Legacy'}.get(crop_source, crop_source)
+        print(f"  Crop: {source_label}  "
+              f"cx={crop_config['crop_center_x']} cy={crop_config['crop_center_y']}  "
+              f"{crop_config['crop_width']}×{crop_config['crop_height']} px")
+        if not args.skip_crop_confirm:
+            ok = confirm_crop(recording_dir, crop_config)
+            if not ok:
+                print("\n  Crop nicht bestätigt. Abbruch.")
+                print("  → Crop neu definieren: python Yang_Algorithmus/crop_selector.py")
+                sys.exit(0)
+    else:
+        print("  [INFO] Keine crop_config.json – Vollbild-Resize wird verwendet.")
 
     print(f"\n{'='*60}")
     print(f"  SAM-UNet Inferenz-Pipeline")
@@ -287,6 +397,7 @@ def main(args_list=None) -> None:
         batch_size      = args.batch_size,
         num_workers     = args.num_workers,
         threshold       = args.threshold,
+        crop_config     = crop_config,
     )
 
     n_total = n_ok + n_empty

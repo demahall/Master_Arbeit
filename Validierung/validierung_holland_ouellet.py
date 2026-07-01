@@ -29,6 +29,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mat_loader.eval_params import EvalParams, explore_mat
+from mat_loader.frame_alignment import build_alignment_from_frame_nrs, get_valid_frames
 
 
 # ===========================================================================
@@ -195,35 +196,35 @@ def plot_center_distance(frames, distances, base_name, plot_dir, unit="px"):
 # PLOT 2: Overlay-Einzelframes (2x2 Grid, 4 Frames)
 # ===========================================================================
 
-def plot_overlay(frame_nrs, mat_data, csv_by_frame_nr, base_name, plot_dir):
+def plot_overlay(valid_frames, mat_data, csv_by_frame_nr, base_name, plot_dir):
     """
     Plot 2: Overlay 4 gleichmäßig verteilte Frames (2x2 Grid).
     Kantenpunkte (falls verfügbar) + Holland-Ellipse + Implementierte Ellipse.
     """
     N_OV = 4
-    ov_idx       = np.linspace(0, len(frame_nrs) - 1, N_OV, dtype=int)
-    ov_frame_nrs = [int(frame_nrs[i]) for i in ov_idx]
-    ov_h_pos     = list(ov_idx)
+    all_fnrs     = sorted(valid_frames.keys())
+    ov_idx       = np.linspace(0, len(all_fnrs) - 1, N_OV, dtype=int)
+    ov_frame_nrs = [all_fnrs[i] for i in ov_idx]
 
     fig, axes = plt.subplots(2, 2, figsize=(16, 14))
 
-    for plot_pos, (frame_nr, h_pos) in enumerate(zip(ov_frame_nrs, ov_h_pos)):
-        ax = axes[plot_pos // 2][plot_pos % 2]
+    for plot_pos, frame_nr in enumerate(ov_frame_nrs):
+        ax      = axes[plot_pos // 2][plot_pos % 2]
+        entry   = valid_frames[frame_nr]
+        raw_idx = entry["holland_raw_idx"]
+        co      = entry["cage_outer"]
 
-        # Kantenpunkte – LazyEdgeMasks ungefiltert → Original-Index verwenden
+        # Kantenpunkte – LazyEdgeMasks ungefiltert → Holland-Roh-Index verwenden
         if mat_data.outer_cage_edge is not None:
-            edge_idx = int(mat_data.valid_frame_indices[h_pos]) if h_pos < len(mat_data.valid_frame_indices) else h_pos
-            rows, cols_px = extract_edge_points(mat_data.outer_cage_edge, edge_idx)
+            rows, cols_px = extract_edge_points(mat_data.outer_cage_edge, raw_idx)
             if rows is not None and len(rows) > 0:
                 ax.scatter(cols_px, rows, s=0.5, color="black", alpha=0.35,
                            label="Außenkantenpunkte", zorder=1, rasterized=True)
 
         # Holland-Ellipse (Zhou)
-        hx = mat_data.cage_outer.x_center[h_pos]
-        hy = mat_data.cage_outer.y_center[h_pos]
-        ha = mat_data.cage_outer.a[h_pos]
-        hb = mat_data.cage_outer.b[h_pos]
-        ht = mat_data.cage_outer.alpha[h_pos]
+        hx = co["cx"];   hy = co["cy"]
+        ha = co["a"];    hb = co["b"]
+        ht = co["alpha"]  # rad
         t_h = np.linspace(0, 2 * np.pi, 360)
         xe_h = hx + ha * np.cos(t_h) * np.cos(ht) - hb * np.sin(t_h) * np.sin(ht)
         ye_h = hy + ha * np.cos(t_h) * np.sin(ht) + hb * np.sin(t_h) * np.cos(ht)
@@ -475,22 +476,27 @@ class ValidationGUI:
                 self._set_status(f"[{i+1}/{n_pairs}] Lade: {base}…")
 
                 mat_data = load_mat_file(mat_path)
-                csv_df   = load_csv_file(csv_path)          # bereits nach frame_nr sortiert
+                csv_df   = load_csv_file(csv_path)
                 csv_by_frame_nr = csv_df.set_index('frame_nr')
 
-                # CSV auf valide Holland-Frames beschränken (valid_frame_indices = 0-basierte
-                # Positionen in der sortierten Sequenz, die NaN/Inf-frei sind).
-                valid_idx     = mat_data.valid_frame_indices
-                valid_in_csv  = valid_idx[valid_idx < len(csv_df)]
-                csv_valid     = csv_df.iloc[valid_in_csv].reset_index(drop=True)
+                alignment = build_alignment_from_frame_nrs(mat_data, csv_df['frame_nr'].values)
+                valid     = get_valid_frames(alignment)
 
-                n_common  = min(len(mat_data.cage_outer.x_center), len(csv_valid))
-                frame_nrs = csv_valid['frame_nr'].values[:n_common]  # signed ints: x-Achse
+                frame_nrs_l, hu_l, hv_l, iu_l, iv_l = [], [], [], [], []
+                for fnr, entry in valid.items():
+                    co = entry["cage_outer"]
+                    if co is None or fnr not in csv_by_frame_nr.index:
+                        continue
+                    row = csv_by_frame_nr.loc[fnr]
+                    if isinstance(row, pd.DataFrame):
+                        row = row.iloc[0]
+                    frame_nrs_l.append(fnr)
+                    hu_l.append(co["cx"]); hv_l.append(co["cy"])
+                    iu_l.append(float(row["x_center"])); iv_l.append(float(row["y_center"]))
 
-                hu = mat_data.cage_outer.x_center[:n_common]
-                hv = mat_data.cage_outer.y_center[:n_common]
-                iu = csv_valid["x_center"].values[:n_common]
-                iv = csv_valid["y_center"].values[:n_common]
+                frame_nrs = np.array(frame_nrs_l, dtype=int)
+                hu = np.array(hu_l); hv = np.array(hv_l)
+                iu = np.array(iu_l); iv = np.array(iv_l)
                 dist_px = euclidean_distance(hu, hv, iu, iv)
 
                 scale = mat_data.pixel_to_mm if use_mm else 1.0
@@ -503,7 +509,7 @@ class ValidationGUI:
                 self._set_progress((i + 0.5) / n_pairs * 100)
 
                 self._set_status(f"[{i+1}/{n_pairs}] Plot 2/2: Overlay-Frames…")
-                p2 = plot_overlay(frame_nrs, mat_data, csv_by_frame_nr, base, plot_dir)
+                p2 = plot_overlay(valid, mat_data, csv_by_frame_nr, base, plot_dir)
                 saved.append(p2)
 
                 self._set_progress((i + 1) / n_pairs * 100)

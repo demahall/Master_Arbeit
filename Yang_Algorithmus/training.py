@@ -24,66 +24,19 @@ Ausgabe:
     runs/  (TensorBoard)
 """
 
-import time, math
+import time
 import torch
 import torch.optim as optim
-from torch.utils.tensorboard import SummaryWriter
 from pathlib import Path
 from dataclasses import dataclass
 
 from model import SAMUNet
-
-
-# ===========================================================================
-# LOSS FUNKTIONEN (Gleichung 8)
-# ===========================================================================
-
-
-def bce_loss(pred: torch.Tensor, target: torch.Tensor, pos_weight: float = 6.25) -> torch.Tensor:
-    """
-        Binary Cross-Entropy – erster Term Gl. (8).
-        pred   : [B, H, W] float32 [0,1]
-        target : [B, H, W] float32 {0,1}
-        """
-
-    eps = 1e-7
-    pred = pred.clamp(eps, 1.0 - eps)
-    return -(pos_weight * target * torch.log(pred) + (1 - target) * torch.log(1 - pred)).mean()
-
-def dice_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """
-    Dice Loss – zweiter Term Gl. (8).
-    L_Dice = 1 - 2·Σ(y·ŷ) / (Σy + Σŷ + ε)
-    """
-    eps = 1e-7
-    inter = (pred * target).sum(dim=(-2, -1))
-    union = pred.sum(dim=(-2, -1)) + target.sum(dim=(-2, -1))
-    return (1.0 - (2.0 * inter + eps) / (union + eps)).mean()
-
-
-def seg_loss(pred: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
-    """
-    L_seg = L_BCE + L_Dice  –  Gleichung (8).
-    pred   : [B, 2, H, W] Sigmoid-Ausgabe
-    target : [B, H, W] int64 {0,1}
-    """
-    cage_pred = pred[:, 1, :, :]    # Käfig-Kanal
-    cage_gt   = target.float()
-    l_bce  = bce_loss(cage_pred, cage_gt,pos_weight=6.25)
-    l_dice = dice_loss(cage_pred, cage_gt)
-    return l_bce + l_dice, l_bce, l_dice
+from training_utils import compute_seg_loss, cosine_lr, save_checkpoint, load_checkpoint, make_writer
 
 
 # ===========================================================================
 # KONFIGURATION
 # ===========================================================================
-
-def cosine_lr_schedule(k: int, K: int, lr_initial: float = 0.05) -> float:
-    """
-    Cosine Annealing – Gleichung (11):
-        lr(k) = lr_initial · cos(7πk / 16K)
-    """
-    return lr_initial * math.cos(7.0 * math.pi * k / (16.0 * K))
 
 
 @dataclass
@@ -110,29 +63,6 @@ class TrainConfig:
 
 
 # ===========================================================================
-# CHECKPOINT
-# ===========================================================================
-
-def save_checkpoint(model, optimizer, epoch, val_loss, path, is_best=False):
-    torch.save({
-        'epoch': epoch, 'val_loss': val_loss,
-        'model': model.state_dict(),
-        'optimizer': optimizer.state_dict(),
-    }, path)
-    if is_best:
-        print(f"    ✓ Bestes Modell gespeichert (Val-Loss: {val_loss:.6f})")
-
-
-def load_checkpoint(path, model, optimizer=None, device=torch.device('cpu')):
-    ckpt = torch.load(path, map_location=device)
-    model.load_state_dict(ckpt['model'])
-    if optimizer and 'optimizer' in ckpt:
-        optimizer.load_state_dict(ckpt['optimizer'])
-    print(f"  Checkpoint: Epoche {ckpt['epoch']}, Val-Loss {ckpt['val_loss']:.6f}")
-    return ckpt
-
-
-# ===========================================================================
 # EINE EPOCHE TRAINING
 # ===========================================================================
 
@@ -146,7 +76,7 @@ def train_one_epoch(model, loader, optimizer, device):
         masks  = batch['mask'].to(device)
         optimizer.zero_grad()
         pred = model(images)
-        loss, l_bce, l_dice = seg_loss(pred, masks)
+        loss, l_bce, l_dice = compute_seg_loss(pred, masks)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)  # NEU
         optimizer.step()
@@ -170,7 +100,7 @@ def validate_one_epoch(model, loader, device):
         images = batch['image'].to(device)
         masks  = batch['mask'].to(device)
         pred = model(images)
-        loss, l_bce, l_dice = seg_loss(pred, masks)
+        loss, l_bce, l_dice = compute_seg_loss(pred, masks)
         tot_loss += loss.item(); tot_bce += l_bce.item()
         tot_dice += l_dice.item()
         # IoU
@@ -188,7 +118,7 @@ def validate_one_epoch(model, loader, device):
 # HAUPT-TRAININGSLOOP
 # ===========================================================================
 
-def train(tif_dir, cfg=None, device=None, resume_from=None):
+def train(tif_dir, cfg=None, device=None, resume_from=None, crop_config=None):
     """
     Vollständiger Trainingsloop – SAM-UNet Baseline (Phase 3).
 
@@ -218,7 +148,8 @@ def train(tif_dir, cfg=None, device=None, resume_from=None):
     from dataset import get_dataloaders
     train_dl, val_dl, _ = get_dataloaders(
         tif_dir=tif_dir, image_size=512,
-        batch_size=cfg.batch_size, num_workers=cfg.num_workers, seed=cfg.seed
+        batch_size=cfg.batch_size, num_workers=cfg.num_workers, seed=cfg.seed,
+        crop_config=crop_config,
     )
 
     # Modell
@@ -233,22 +164,25 @@ def train(tif_dir, cfg=None, device=None, resume_from=None):
         weight_decay=cfg.weight_decay, nesterov=True,
     )
 
-    # LR-Scheduler – Gleichung (11): lr(k) = lr_initial · cos(7πk / 16K)
+    # LR-Scheduler – Gleichung (11): Multiplikator = cosine_lr(1.0, k, K)
     scheduler = torch.optim.lr_scheduler.LambdaLR(
         optimizer,
-        lr_lambda=lambda k: math.cos(7.0 * math.pi * k / (16.0 * cfg.epochs)),
+        lr_lambda=lambda k: cosine_lr(1.0, k, cfg.epochs),
     )
 
     # Checkpoint fortsetzen
     start_epoch = 0
     if resume_from:
-        ckpt = load_checkpoint(Path(resume_from), model, optimizer, device)
+        ckpt = load_checkpoint(Path(resume_from), device=device)
+        model.load_state_dict(ckpt['model'])
+        optimizer.load_state_dict(ckpt['optimizer'])
         start_epoch = ckpt['epoch']
+        print(f"  Checkpoint: Epoche {ckpt['epoch']}, Val-Loss {ckpt['val_loss']:.6f}")
         for _ in range(start_epoch):
             scheduler.step()
 
     cfg.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    writer = SummaryWriter(log_dir=str(cfg.log_dir))
+    writer = make_writer(cfg.log_dir)
 
     best_val_loss = float('inf')
     patience_ctr  = 0
@@ -288,15 +222,22 @@ def train(tif_dir, cfg=None, device=None, resume_from=None):
             best_val_loss = vl['loss']
             best_epoch    = epoch + 1
             patience_ctr  = 0
-            save_checkpoint(model, optimizer, epoch+1, vl['loss'],
-                            cfg.checkpoint_dir / 'best_model.pt', is_best=True)
+            save_checkpoint(
+                cfg.checkpoint_dir / 'best_model.pt',
+                epoch=epoch + 1, val_loss=vl['loss'],
+                model=model.state_dict(), optimizer=optimizer.state_dict(),
+            )
+            print(f"    Best model saved (Val-Loss: {vl['loss']:.6f})")
         else:
             patience_ctr += 1
 
         # Periodischer Checkpoint
         if (epoch + 1) % cfg.save_every_n == 0:
-            save_checkpoint(model, optimizer, epoch+1, vl['loss'],
-                            cfg.checkpoint_dir / f'checkpoint_epoch_{epoch+1:04d}.pt')
+            save_checkpoint(
+                cfg.checkpoint_dir / f'checkpoint_epoch_{epoch+1:04d}.pt',
+                epoch=epoch + 1, val_loss=vl['loss'],
+                model=model.state_dict(), optimizer=optimizer.state_dict(),
+            )
 
         # Early Stopping
         if patience_ctr >= cfg.patience:
@@ -310,7 +251,8 @@ def train(tif_dir, cfg=None, device=None, resume_from=None):
     print(f"  Gespeichert:   {cfg.checkpoint_dir / 'best_model.pt'}")
     print(f"{'─'*60}")
 
-    load_checkpoint(cfg.checkpoint_dir / 'best_model.pt', model, device=device)
+    ckpt = load_checkpoint(cfg.checkpoint_dir / 'best_model.pt', device=device)
+    model.load_state_dict(ckpt['model'])
     return model
 
 

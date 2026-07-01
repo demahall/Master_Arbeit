@@ -3,6 +3,7 @@ Test des Dataset & Dataloader mit synthetischen Daten.
 Simuliert die vollständige Daten-Pipeline ohne echte Bilder.
 """
 
+import tempfile
 import numpy as np
 import cv2
 import torch
@@ -13,9 +14,7 @@ from pathlib import Path
 import csv
 
 # Eigene Module
-from config import load_config
-from dataset import CageBearingDataset, split_dataset, get_dataloaders
-from Yang_Algorithmus.mask_generator import make_mask_from_params
+from dataset import CageBearingDataset, UnlabeledCageDataset, split_dataset, get_dataloaders
 
 
 def create_synthetic_dataset(
@@ -330,34 +329,138 @@ def test_visualization(train_dl):
     print("  → PASS")
 
 
+# ===========================================================================
+# T-APMT-03: UnlabeledCageDataset Unit-Tests
+# ===========================================================================
+
+def _make_fake_tif(path: Path, size: int = 64):
+    """Schreibt ein einfarbiges RGB-Bild als TIF."""
+    img = np.full((size, size, 3), 128, dtype=np.uint8)
+    cv2.imwrite(str(path), img)
+
+
+def test_unlabeled_output_shape():
+    """T-APMT-03: Dataset gibt Tensor der korrekten Shape (3, 512, 512) zurück."""
+    print("=" * 60)
+    print("  T-APMT-03 Test 1: UnlabeledCageDataset -> Shape (3, 512, 512)")
+    print("=" * 60)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tif_dir = Path(tmpdir)
+        for i in range(3):
+            _make_fake_tif(tif_dir / f"frame_{i:04d}.tif")
+
+        ds = UnlabeledCageDataset(tif_dir, image_size=512)
+        sample = ds[0]
+
+        print(f"  Shape:  {list(sample.shape)}")
+        print(f"  Dtype:  {sample.dtype}")
+        print(f"  Bereich: [{sample.min():.3f}, {sample.max():.3f}]")
+
+        assert sample.shape == (3, 512, 512), f"Falsche Shape: {sample.shape}"
+        assert sample.dtype == torch.float32, f"Falscher Dtype: {sample.dtype}"
+        assert sample.min() >= 0.0 and sample.max() <= 1.0, "Wertebereich nicht in [0,1]"
+
+    print("  -> PASS\n")
+
+
+def test_unlabeled_len_matches_tif_count():
+    """T-APMT-03: len(dataset) stimmt mit Anzahl TIF-Dateien im Ordner überein."""
+    print("=" * 60)
+    print("  T-APMT-03 Test 2: len(dataset) == Anzahl TIF-Dateien")
+    print("=" * 60)
+
+    n_tif = 7
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tif_dir = Path(tmpdir)
+        for i in range(n_tif):
+            _make_fake_tif(tif_dir / f"frame_{i:04d}.tif")
+
+        ds = UnlabeledCageDataset(tif_dir)
+
+        print(f"  TIF-Dateien erstellt: {n_tif}")
+        print(f"  len(dataset):         {len(ds)}")
+
+        assert len(ds) == n_tif, f"Erwartet {n_tif}, bekommen {len(ds)}"
+
+    print("  -> PASS\n")
+
+
+def test_unlabeled_ignores_non_tif():
+    """T-APMT-03: Nicht-TIF-Dateien werden ignoriert — kein Absturz."""
+    print("=" * 60)
+    print("  T-APMT-03 Test 3: Nicht-TIF-Dateien werden ignoriert")
+    print("=" * 60)
+
+    n_tif = 4
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tif_dir = Path(tmpdir)
+
+        for i in range(n_tif):
+            _make_fake_tif(tif_dir / f"frame_{i:04d}.tif")
+
+        # Verschiedene Nicht-TIF-Dateien einfügen
+        (tif_dir / "metadata.csv").write_text("filename,cx\n")
+        (tif_dir / "readme.txt").write_text("ignored")
+        (tif_dir / "thumbnail.png").write_bytes(b"\x89PNG")
+        (tif_dir / "data.npz").write_bytes(b"")
+
+        ds = UnlabeledCageDataset(tif_dir)
+
+        print(f"  TIF-Dateien: {n_tif}, Nicht-TIF-Dateien: 4")
+        print(f"  len(dataset): {len(ds)}")
+
+        assert len(ds) == n_tif, (
+            f"Nicht-TIF-Dateien wurden mitgezaehlt: erwartet {n_tif}, bekommen {len(ds)}"
+        )
+
+        # Kein Absturz beim Iterieren
+        for i in range(len(ds)):
+            t = ds[i]
+            assert t.shape == (3, 512, 512)
+
+    print("  Alle Samples lesbar, keine Nicht-TIF-Dateien mitgeladen OK")
+    print("  -> PASS\n")
+
+
+def test_unlabeled_with_crop_config():
+    """T-APMT-03: crop_config wird korrekt angewendet — Output-Shape bleibt (3, 512, 512)."""
+    print("=" * 60)
+    print("  T-APMT-03 Test 4: crop_config -> Shape bleibt (3, 512, 512)")
+    print("=" * 60)
+
+    crop_config = {
+        'crop_center_x': 32,
+        'crop_center_y': 32,
+        'crop_width':    40,
+        'crop_height':   40,
+    }
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tif_dir = Path(tmpdir)
+        _make_fake_tif(tif_dir / "frame_0000.tif", size=64)
+
+        ds = UnlabeledCageDataset(tif_dir, image_size=512, crop_config=crop_config)
+        sample = ds[0]
+
+        print(f"  crop_config: {crop_config}")
+        print(f"  Output-Shape: {list(sample.shape)}")
+
+        assert sample.shape == (3, 512, 512), f"Falsche Shape nach Crop: {sample.shape}"
+
+    print("  -> PASS\n")
+
+
 if __name__ == '__main__':
     print("=" * 60)
-    print("  cage_cv – Dataset & Dataloader Tests")
+    print("  T-APMT-03: UnlabeledCageDataset Tests")
     print("=" * 60)
 
-    # Konfiguration laden
-    data_cfg, train_cfg, eval_cfg, device = load_config(
-        data_root='/tmp/cage_cv_test',
-        batch_size=4,
-    )
+    test_unlabeled_output_shape()
+    test_unlabeled_len_matches_tif_count()
+    test_unlabeled_ignores_non_tif()
+    test_unlabeled_with_crop_config()
 
-    # Tests
-    ds = test_dataset()
-    test_augmentation()
-    test_split()
-    train_dl = test_dataloader()
-    test_visualization(train_dl)
-
-    print("\n" + "=" * 60)
-    print("  Alle Tests bestanden.")
-    print()
-    print("  Projektstruktur:")
-    print("    cage_cv/")
-    print("    ├── config.py           ✅ Konfiguration")
-    print("    ├── mask_generator.py   ✅ Masken aus Holland-Kreisfit")
-    print("    ├── dataset.py          ✅ Dataset + Dataloader")
-    print("    ├── model.py            ⬜ Phase 2: U-Net Architektur")
-    print("    ├── train.py            ⬜ Phase 3: Trainingsloop")
-    print("    ├── evaluate.py         ⬜ Phase 4: Evaluation")
-    print("    └── centroid.py         ⬜ Phase 5: Centroid Extraction")
+    print("=" * 60)
+    print("  Alle T-APMT-03 Tests bestanden.")
     print("=" * 60)
