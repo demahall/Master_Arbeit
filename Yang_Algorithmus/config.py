@@ -127,17 +127,24 @@ class TrainConfig:
     ce_weight:          float = 0.5             # Gewicht CrossEntropy-Loss
 
     # ── Early Stopping ───────────────────────
-    patience:           int   = 15              # Epochen ohne Verbesserung
+    patience:           int   = 500              # Epochen ohne Verbesserung
     min_delta:          float = 1e-4            # Minimale Verbesserung
 
     # ── Checkpoints ──────────────────────────
-    checkpoint_dir:     Path  = Path(__file__).parent / 'checkpoints'
+    checkpoint_dir:     Optional[Path] = field(default=None)
+    log_dir:            Optional[Path] = field(default=None)
     save_every_n:       int   = 10              # Alle N Epochen speichern
 
-    # ── Reproduzierbarkeit ───────────────────
-    seed:               int   = 42
+    # ── Reproduzierbarkeit (DD#3) ────────────
+    split_seed:         int   = 42              # Dataset-Split – FIX über alle Läufe
+    init_seed:          int   = 1               # Gewichts-Init + Batch-Shuffle – variiert
     num_workers:        int   = 4               # DataLoader Worker
                                                 # Mac: 0 (MPS-Kompatibilität)
+
+    # ── Experiment-Pfad (DD#20) ─────────────
+    # checkpoint_dir / log_dir = experiments/<experiment_name>/run<run_index>_seed<init_seed>/
+    experiment_name:    str   = "sam_unet_supervised"
+    run_index:          int   = 1
 
     # ── Trainings-Modus (T-APMT-04) ─────────
     # "supervised" → training.py (Standard, kein target_recording nötig)
@@ -192,6 +199,12 @@ class TrainConfig:
             raise ValueError(
                 f"eval_mode={self.eval_mode!r} ungueltig. Erlaubt: {valid_eval_modes}"
             )
+        base = Path(__file__).parent / 'experiments'
+        run_name = f"run{self.run_index}_seed{self.init_seed}"
+        if self.checkpoint_dir is None:
+            self.checkpoint_dir = base / self.experiment_name / run_name / 'checkpoints'
+        if self.log_dir is None:
+            self.log_dir = base / self.experiment_name / run_name / 'runs'
 
 
 @dataclass
@@ -201,9 +214,7 @@ class EvalConfig:
     # ── Metriken ─────────────────────────────
     compute_iou:        bool  = True
     compute_dice:       bool  = True
-    compute_centroid:   bool  = True            # Centroid Deviation vs. Holland
 
-    # ── Centroid-Vergleich ───────────────────
     pixel_to_mm:        float = 0.02            # Pixelgröße [mm/px] – ANPASSEN
     target_deviation_mm: float = 0.02           # F3: ≤ 0.02 ± 0.01 mm
 

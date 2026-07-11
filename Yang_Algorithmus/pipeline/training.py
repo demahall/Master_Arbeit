@@ -28,7 +28,8 @@ import time
 import torch
 import torch.optim as optim
 from pathlib import Path
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Optional
 
 from .model import SAMUNet
 from .training_utils import compute_seg_loss, cosine_lr, save_checkpoint, load_checkpoint, make_writer
@@ -45,21 +46,36 @@ class TrainConfig:
     Trainingsparameter nach Yang et al. (2026), Section 2.3.
     Angepasst auf RTX 3060 (12 GB VRAM).
     """
-    in_channels:    int   = 3
-    n_classes:      int   = 2
-    base_channels:  int   = 16
-    epochs:         int   = 200        # Yang: 600 auf zwei RTX 3090
-    batch_size:     int   = 4          # Yang: 2 auf zwei RTX 3090
-    lr_initial:     float = 0.001       # Yang et al. Section 2.3
-    momentum:       float = 0.9        # Algorithm 1, Zeile 3
-    weight_decay:   float = 1e-4       # Algorithm 1, Zeile 3
-    patience:       int   = 20
-    min_delta:      float = 1e-4
-    checkpoint_dir: Path  = Path(__file__).parent.parent / 'checkpoints'
-    log_dir:        Path  = Path(__file__).parent.parent / 'runs'
-    save_every_n:   int   = 10
-    seed:           int   = 42
-    num_workers:    int   = 4          # Mac: 0
+    in_channels:      int            = 3
+    n_classes:        int            = 2
+    base_channels:    int            = 16
+    epochs:           int            = 200        # Yang: 600 auf zwei RTX 3090
+    batch_size:       int            = 2          # Yang: 2 auf zwei RTX 3090
+    lr_initial:       float          = 0.05      # Yang et al. Section 2.3
+    momentum:         float          = 0.9        # Algorithm 1, Zeile 3
+    weight_decay:     float          = 1e-4       # Algorithm 1, Zeile 3
+    patience:         int            = 500
+    min_delta:        float          = 1e-4
+    save_every_n:     int            = 10
+    num_workers:      int            = 4          # Mac: 0
+
+    # ── Reproduzierbarkeit (DD#3) ────────────
+    split_seed:       int            = 42         # Dataset-Split – FIX über alle Läufe
+    init_seed:        int            = 1          # Gewichts-Init + Batch-Shuffle – variiert
+
+    # ── Experiment-Pfad (DD#20) ─────────────
+    experiment_name:  str            = "sam_unet_supervised"
+    run_index:        int            = 1
+    checkpoint_dir:   Optional[Path] = field(default=None)
+    log_dir:          Optional[Path] = field(default=None)
+
+    def __post_init__(self):
+        base = Path(__file__).parent.parent / 'experiments'
+        run_name = f"run{self.run_index}_seed{self.init_seed}"
+        if self.checkpoint_dir is None:
+            self.checkpoint_dir = base / self.experiment_name / run_name / 'checkpoints'
+        if self.log_dir is None:
+            self.log_dir = base / self.experiment_name / run_name / 'runs'
 
 
 # ===========================================================================
@@ -142,13 +158,13 @@ def train(tif_dir, cfg=None, device=None, resume_from=None, crop_config=None):
             device = torch.device('cpu')
             print("  Gerät: CPU")
 
-    torch.manual_seed(cfg.seed)
+    torch.manual_seed(cfg.init_seed)   # Gewichts-Init + Batch-Shuffle (DD#3)
 
-    # Daten
-    from dataset import get_dataloaders
+    # Daten – split_seed ist fix (DD#3: identisches Testset über alle Läufe)
+    from .dataset import get_dataloaders
     train_dl, val_dl, _ = get_dataloaders(
         tif_dir=tif_dir, image_size=512,
-        batch_size=cfg.batch_size, num_workers=cfg.num_workers, seed=cfg.seed,
+        batch_size=cfg.batch_size, num_workers=cfg.num_workers, seed=cfg.split_seed,
         crop_config=crop_config,
     )
 

@@ -163,7 +163,6 @@ def test_dataset():
     print(f"  Mask Shape:     {sample['mask'].shape}")
     print(f"  Mask Dtype:     {sample['mask'].dtype}")
     print(f"  Mask Klassen:   {torch.unique(sample['mask']).tolist()}")
-    print(f"  Centroid:       {sample['centroid'].tolist()}")
     print(f"  Meta:           {sample['meta']}")
 
     assert sample['image'].shape == (1, 512, 512)
@@ -171,7 +170,6 @@ def test_dataset():
     assert sample['mask'].shape == (512, 512)
     assert sample['mask'].dtype == torch.int64
     assert set(torch.unique(sample['mask']).tolist()).issubset({0, 1})
-    assert sample['centroid'].shape == (2,)
 
     print("  → PASS")
     return ds
@@ -275,12 +273,10 @@ def test_dataloader():
     print(f"\n  Batch-Shapes:")
     print(f"    Images:    {batch['image'].shape}")
     print(f"    Masks:     {batch['mask'].shape}")
-    print(f"    Centroids: {batch['centroid'].shape}")
     print(f"    Meta IDs:  {batch['meta']['image_id']}")
 
     assert batch['image'].shape == (4, 1, 512, 512)
     assert batch['mask'].shape == (4, 512, 512)
-    assert batch['centroid'].shape == (4, 2)
 
     print("  → PASS")
     return train_dl
@@ -300,7 +296,6 @@ def test_visualization(train_dl):
     for i in range(4):
         img = batch['image'][i, 0].numpy()    # [512, 512]
         msk = batch['mask'][i].numpy()         # [512, 512]
-        cx, cy = batch['centroid'][i].tolist()
         meta = {
             'image_id': batch['meta']['image_id'][i],
             'config_name': batch['meta']['config_name'][i],
@@ -308,8 +303,6 @@ def test_visualization(train_dl):
 
         # Bild
         axes[0, i].imshow(img, cmap='gray', vmin=0, vmax=1)
-        if cx > 0 and cy > 0:
-            axes[0, i].plot(cx, cy, 'r+', ms=12, mew=2)
         axes[0, i].set_title(f"{meta.get('image_id', '?')}\n{meta.get('config_name', '?')}")
         axes[0, i].axis('off')
 

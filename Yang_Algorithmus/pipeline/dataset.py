@@ -39,11 +39,6 @@ Datenfluss pro Sample:
         → [T8b] Crop (identisch zum Bild, gleicher Ausschnitt)
         → Resize (512×512, nearest-neighbor)  ← kein Interpolations-Artefakt
         → Tensor [512, 512], int64, {0, 1}
-
-    Mittelpunkt:
-        → aus metadata.csv: Mittelwert von Innen- und Außenkreis-Mittelpunkt
-        → [T8b] Crop-Offset abziehen, dann auf 512×512 skalieren
-        → Tensor [2], float32
 """
 
 import csv
@@ -72,7 +67,6 @@ class CageBearingDataset(Dataset):
     Jedes Sample (ein Bild) enthält:
         'image'    : Tensor [3, 512, 512], float32, Wertebereich [0, 1]
         'mask'     : Tensor [512, 512],   int64,   Werte {0=Hintergrund, 1=Käfig}
-        'centroid' : Tensor [2],           float32, (cx, cy) in Netzwerk-Pixeln
         'meta'     : dict mit image_id, tif_path, mask_path
 
     Parameter
@@ -109,7 +103,7 @@ class CageBearingDataset(Dataset):
         self.metadata_csv = MASK_DIR/ self.tif_dir.name/ "metadata.csv"
 
         # Samples laden (nur flag='OK')
-        self.samples, self.centroids = self._load_samples()
+        self.samples = self._load_samples()
 
         if len(self.samples) == 0:
             print(f"[WARN] Keine gültigen Samples gefunden.")
@@ -127,7 +121,6 @@ class CageBearingDataset(Dataset):
         Rückgabe
         --------
         samples   : list[dict] mit 'image_id', 'tif_path', 'mask_path'
-        centroids : dict image_id → (cx, cy) in Original-Pixeln
         """
         if not self.metadata_csv.exists():
             raise FileNotFoundError(
@@ -136,7 +129,6 @@ class CageBearingDataset(Dataset):
             )
 
         samples   = []
-        centroids = {}
         # (image_id, tif_exists_on_disk, mask_exists_on_disk, problem_code)
         excluded: list[tuple[str, bool, bool, str]] = []
 
@@ -176,14 +168,6 @@ class CageBearingDataset(Dataset):
                     'mask_path': mask_path,
                 })
 
-                # Mittelpunkt: Mittelwert Innen-/Außenkreis-Mittelpunkt
-                try:
-                    cx = (float(row['cx_inner']) + float(row['cx_outer'])) / 2.0
-                    cy = (float(row['cy_inner']) + float(row['cy_outer'])) / 2.0
-                    centroids[image_id] = (cx, cy)
-                except (KeyError, ValueError):
-                    centroids[image_id] = (0.0, 0.0)
-
         if excluded:
             n_tif  = sum(1 for _, t, _, _ in excluded if t)
             n_mask = sum(1 for _, _, m, _ in excluded if m)
@@ -196,7 +180,7 @@ class CageBearingDataset(Dataset):
         samples.sort(
             key=lambda s: int(re.search(r'(-?\d+)', s['image_id']).group(1))
         )
-        return samples, centroids
+        return samples
 
     def __len__(self) -> int:
         return len(self.samples)
@@ -232,12 +216,6 @@ class CageBearingDataset(Dataset):
             y2 = min(H, y1 + ch)
             image = image[y1:y2, x1:x2]
             mask  = mask[y1:y2, x1:x2]
-        else:
-            x1, y1 = 0, 0
-            x2, y2 = image.shape[1], image.shape[0]
-
-        crop_w = x2 - x1
-        crop_h = y2 - y1
 
         # ── Resize auf Netzwerkgröße ─────────
         image = cv2.resize(
@@ -262,25 +240,13 @@ class CageBearingDataset(Dataset):
         image_tensor = torch.from_numpy(image).permute(2,0,1)  # [3, H, W]
         mask_tensor  = torch.from_numpy(mask).long()          # [H, W]
 
-        # ── Mittelpunkt (Crop-Offset abziehen, dann auf Netzwerkgröße skalieren) ─
-        scale_x = self.image_size / crop_w
-        scale_y = self.image_size / crop_h
-        cx_orig, cy_orig = self.centroids.get(s['image_id'], (0.0, 0.0))
-        centroid = torch.tensor(
-            [(cx_orig - x1) * scale_x, (cy_orig - y1) * scale_y],
-            dtype=torch.float32,
-        )
-
         return {
-            'image':    image_tensor,
-            'mask':     mask_tensor,
-            'centroid': centroid,
+            'image': image_tensor,
+            'mask':  mask_tensor,
             'meta': {
                 'image_id':  s['image_id'],
                 'tif_path':  str(s['tif_path']),
                 'mask_path': str(s['mask_path']),
-                'scale_x':   scale_x,
-                'scale_y':   scale_y,
             },
         }
 
@@ -519,9 +485,8 @@ def get_dataloaders(
     Verwendung in train.py:
         train_dl, val_dl, test_dl = get_dataloaders(tif_dir, batch_size=4)
         for batch in train_dl:
-            images    = batch['image']     # [B, 3, 512, 512]
-            masks     = batch['mask']      # [B, 512, 512]
-            centroids = batch['centroid']  # [B, 2]
+            images = batch['image']   # [B, 3, 512, 512]
+            masks  = batch['mask']    # [B, 512, 512]
     """
     tif_dir = Path(tif_dir)
 

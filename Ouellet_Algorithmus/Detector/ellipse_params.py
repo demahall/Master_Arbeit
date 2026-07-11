@@ -19,7 +19,8 @@ build_result: Akzeptiert T_line (3×3) statt (norm_offset, norm_scale).
 Rücktransformation via C*_orig = T_line^T · C*_norm · T_line.
 Alle Parameter werden aus dem rücktransformierten C*_orig extrahiert.
 
-3. Kovarianz-Rückskalierung: s = 1/T_line[0,0], S_center *= s².
+3. Kovarianz-Rückskalierung: s = T_line[2,2] (echter Skalenfaktor),
+   S_center_img = S_center / s²  (u_img = u_n/s + u0 → Var_img = Var_n/s²).
 
 """
 
@@ -54,8 +55,11 @@ class EllipseResult:
     theta_prime: np.ndarray  # (A'*, B'*, C'*, D'*, E'*)
 
     # Unsicherheit
-    covariance_center: Optional[np.ndarray] = None  # 2×2 Kovarianzmatrix
-    covariance_theta:  Optional[np.ndarray] = None  # 5×5 Kovarianzmatrix
+    # covariance_center: Bildkoordinaten [px²] – per /s² rückskaliert (tex Schritt 9 Hinweis)
+    covariance_center: Optional[np.ndarray] = None  # 2×2, S(uc,vc) in Bildpixeln
+    # covariance_theta: NORMALISIERTES Koordinatensystem (tex Schritt 4) – NICHT Bildpixel.
+    # Tex spezifiziert keine Rücktransformation der vollen 5×5 → bleibt in Normierungsraum.
+    covariance_theta:  Optional[np.ndarray] = None  # 5×5, S(Θ') in normiertem Raum
 
     # Interne Fit-Artefakte (optional, nur für Visualisierung/Diagnose)
     artifacts: Optional[FitArtifacts] = None
@@ -69,28 +73,6 @@ class EllipseResult:
         """Gibt (x_M, y_M, a, b, θ) zurück – Format gemäß F1."""
         return (self.x_center, self.y_center,
                 self.a, self.b, self.angle_deg)
-
-
-def extract_center(theta_prime: np.ndarray):
-    """
-    Eq. 3: Mittelpunkt aus dualen Parametern.
-
-    Da F* = 1 gilt: u_c = D*/2, v_c = E*/2.
-
-
-    Parameters
-    ----------
-    theta_prime : np.ndarray, shape (5,)
-        (A'*, B'*, C'*, D'*, E'*)
-
-    Returns
-    -------
-    center : np.ndarray, shape (2,)
-        (u_c, v_c)
-    """
-    D_star = theta_prime[3]
-    E_star = theta_prime[4]
-    return np.array([D_star / 2.0, E_star / 2.0])
 
 
 def extract_standard_ellipse_params(theta_prime: np.ndarray):
@@ -268,11 +250,15 @@ def build_result(theta_prime: np.ndarray,
         a = b = angle = 0.0
 
     # ── Kovarianz ─────────────────────────────────────────────────────────────
+    # compute_covariance() arbeitet im normierten Raum (theta_prime = normiert).
+    # S_center wird per /s² in Bildkoordinaten zurückskaliert (tex Schritt 9 Hinweis).
+    # S_theta bleibt im normierten Raum tex spezifiziert keine 5×5-Rücktransformation.
     try:
         S_theta, S_center = compute_covariance(theta_prime, design_info)
         if T_line is not None:
-            s = 1.0 / T_line[0, 0]  # T_line[0,0] = 1/s → s = 1/T_line[0,0]
-            S_center_img = S_center * s ** 2
+            # u_img = u_n/s + u0  →  Var_img = Var_n / s²
+            scale = T_line[2, 2]
+            S_center_img = S_center / scale ** 2
         else:
             S_center_img = S_center
     except Exception:

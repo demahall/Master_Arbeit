@@ -44,7 +44,7 @@ class OuelletEllipseDetector:
         lines, weights, positions = compute_gradient_lines(
             gray_f, mask=mask)
 
-        if len(lines) < 6: #mindestens 5 Punkten haben, um eie Ellipse zu fitten (5 Parameter)
+        if len(lines) < 5: #mindestens 5 Punkten haben, um eie Ellipse zu fitten (5 Parameter)
             raise ValueError(
                 f"Zu wenige aktive Pixel ({len(lines)}). "
                 f"Maske zu klein oder min_gradient zu hoch.")

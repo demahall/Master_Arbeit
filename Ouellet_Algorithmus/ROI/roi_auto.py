@@ -147,15 +147,15 @@ def compute_auto_mask(gray: np.ndarray,
                                range=(0, grad_max))
 
     # ── Otsu-Schwellwert auf Gradientenbeträgen ───────────────────────────────
-    # cv2.threshold erwartet uint8 → auf [0, 255] normieren
-
-    mag_norm = np.zeros(gray.shape[:2], dtype=np.uint8)
-    mag_norm[in_coarse] = np.clip(
+    # Otsu NUR auf ROI-Pixeln: grad_vals als 1-Zeilen-Array übergeben.
+    # Nicht als 2D-Vollbild (Nullen außerhalb dominieren sonst das Histogramm
+    # und ziehen die Schwelle systematisch zu niedrig).
+    grad_vals_uint8 = np.clip(
         grad_vals / (grad_max + 1e-10) * 255, 0, 255
-    ).astype(np.uint8)
+    ).astype(np.uint8).reshape(1, -1)   # (1, N_roi) für cv2.threshold
 
     otsu_thresh_norm, _ = cv2.threshold(
-        mag_norm, 0, 255,
+        grad_vals_uint8, 0, 255,
         cv2.THRESH_BINARY + cv2.THRESH_OTSU
     )
     # Schwellwert zurück in Gradienteneinheiten

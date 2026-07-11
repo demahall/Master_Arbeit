@@ -8,7 +8,7 @@ Muss auf Windows IMMER über dieses Skript gestartet werden
 auf Windows den  if __name__ == '__main__': Guard benötigt.
 
 Verwendung – supervised (bisheriger Modus):
-    python run.py --tif_dir "D:\\Daten\\aufnahme_01" --epochs 600
+    python -m Yang_Algorithmus.run --source_recording GMNL_127N_6-5k_noAir_001_OK --epochs 600
 
 Verwendung – APMT/WSMT (T-APMT-11):
     python run.py --mode apmt
@@ -30,8 +30,8 @@ import sys
 from pathlib import Path
 
 import torch
-from paths import (BASE_TIF_DIR, CHECK_POINT_PATH, MASK_DIR,
-                   get_recording_dir, get_output_dir, find_mat_file)
+from paths import (BASE_TIF_DIR, MASK_DIR, SOURCE_RECORDING,
+                   get_output_dir, find_mat_file)
 from Yang_Algorithmus.tools.crop_selector import confirm_crop, load_crop_for_recording
 
 
@@ -55,19 +55,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     # ── Pfade ────────────────────────────────────────────────────────────────
     parser.add_argument(
-        '--tif_dir',
-        type=str,
-        default=None,
-        help='Absoluter Pfad zum TIF-Bildordner der Aufnahme (supervised, '
-             'oder als Source-Pfad für APMT wenn --source_recording fehlt)',
-    )
-    parser.add_argument(
         '--source_recording',
         type=str,
         default=None,
         help='Ordnername der gelabelten Source-Aufnahme relativ zu BASE_TIF_DIR '
-             '(z.B. FAG_M_7.5krpm_203NPL_stable_noAir_001). '
-             'Überschreibt --tif_dir wenn beide angegeben.',
+             '(z.B. GMNL_127N_6-5k_noAir_001_OK).',
     )
     parser.add_argument(
         '--target_recording',
@@ -109,6 +101,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--pixel_to_mm', type=float, default=None,
                         help='Kalibrierungsfaktor [mm/px] (nur supervised eval)')
 
+    # ── Reproduzierbarkeit (DD#3, B3) ───────────────────────────────────────
+    parser.add_argument('--init_seed',  type=int, default=1,
+                        help='Gewichts-Init + Batch-Shuffle Seed; variiert pro Lauf (1/2/3)')
+    parser.add_argument('--run_index',  type=int, default=1,
+                        help='Lauf-Nummer; bestimmt experiments/-Unterordner (run<k>_seed<s>)')
+
     # ── APMT-Hyperparameter ──────────────────────────────────────────────────
     parser.add_argument('--n_iter',      type=int,   default=100,
                         help='Iterationen pro Epoche (APMT, Yang N_iter)')
@@ -127,26 +125,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     return parser
-
-
-# ===========================================================================
-# PFAD-AUFLÖSUNG
-# ===========================================================================
-
-def resolve_source_dir(args) -> Path:
-    """
-    Bestimmt den TIF-Quellordner der gelabelten Aufnahme.
-
-    Priorität:
-        1. --source_recording <name>  → BASE_TIF_DIR / <name>
-        2. --tif_dir <absoluter Pfad> → wird direkt verwendet
-        3. Weder noch                 → None (Aufrufer muss behandeln)
-    """
-    if args.source_recording:
-        return Path(BASE_TIF_DIR) / args.source_recording
-    if args.tif_dir:
-        return Path(args.tif_dir)
-    return None
 
 
 # ===========================================================================
@@ -219,19 +197,23 @@ def run_supervised(args, device, crop_config):
     from Yang_Algorithmus.pipeline.training import TrainConfig, train
     from Yang_Algorithmus.pipeline.evaluate import evaluate_model, save_results_csv
 
-    source_dir = resolve_source_dir(args)
-    if source_dir is None:
-        print("FEHLER: --tif_dir oder --source_recording muss angegeben werden.")
+    if not args.source_recording:
+        print("FEHLER: --source_recording muss angegeben werden.")
         sys.exit(1)
+    source_dir = Path(BASE_TIF_DIR) / args.source_recording
 
     cfg = TrainConfig(
-        epochs      = args.epochs,
-        batch_size  = args.batch_size,
-        num_workers = args.num_workers,
+        epochs         = args.epochs,
+        batch_size     = args.batch_size,
+        num_workers    = args.num_workers,
+        init_seed      = args.init_seed,
+        run_index      = args.run_index,
     )
 
     print(f"\n{'='*55}")
     print(f"  Phase 3: Training (supervised)")
+    print(f"  init_seed={cfg.init_seed}  split_seed={cfg.split_seed}  run_index={cfg.run_index}")
+    print(f"  checkpoint_dir: {cfg.checkpoint_dir}")
     print(f"{'='*55}")
     model = train(
         tif_dir     = source_dir,
@@ -263,6 +245,20 @@ def run_supervised(args, device, crop_config):
     out_path = cfg.checkpoint_dir / 'eval_results.csv'
     save_results_csv(results, out_path)
 
+    # ── CSV-Export: Mittelpunkte (Test-Split) nach Training ───────────────
+    from Yang_Algorithmus.tools.mittelpunkt_csv import main as csv_main
+    checkpoint = cfg.checkpoint_dir / 'best_model.pt'
+    if checkpoint.exists():
+        print(f"\n  CSV-Export: Mittelpunkte (Test-Split) ...")
+        csv_main([
+            '--checkpoint',     str(checkpoint),
+            '--recording',      args.source_recording,
+            '--method',         'sup',
+            '--run_index',      str(args.run_index),
+            '--eval_frame_set', '@test_split',
+            '--skip-crop-confirm',
+        ])
+
 
 # ===========================================================================
 # APMT / WSMT MODUS (training_apmt.py)
@@ -273,10 +269,10 @@ def run_apmt(args, device, crop_config):
     from Yang_Algorithmus.config import TrainConfig
     from Yang_Algorithmus.pipeline.training_apmt import APMTTrainer
 
-    source_dir = resolve_source_dir(args)
-    if source_dir is None:
-        print("FEHLER: --tif_dir oder --source_recording muss angegeben werden.")
+    if not args.source_recording:
+        print("FEHLER: --source_recording muss angegeben werden.")
         sys.exit(1)
+    source_dir = Path(BASE_TIF_DIR) / args.source_recording
 
     if args.target_recording is None:
         print(f"FEHLER: --mode {args.mode} erfordert --target_recording.")
@@ -289,6 +285,9 @@ def run_apmt(args, device, crop_config):
         'wsmt': dict(use_adaptive_threshold=False, use_kl_rectification=False),
         'apmt': dict(use_adaptive_threshold=True,  use_kl_rectification=True),
     }[args.mode]
+
+    arch = 'sam_unet' if args.use_sam else 'unet'
+    experiment_name = f"{arch}_{args.mode}"   # e.g. "sam_unet_apmt", "unet_wsmt"
 
     cfg = TrainConfig(
         mode                = args.mode,
@@ -303,6 +302,9 @@ def run_apmt(args, device, crop_config):
         source_recording    = args.source_recording or str(source_dir),
         target_recording    = args.target_recording,
         target_eval_mat     = args.target_eval_mat,
+        init_seed           = args.init_seed,
+        run_index           = args.run_index,
+        experiment_name     = experiment_name,
         **apmt_flags,
     )
 
@@ -334,7 +336,7 @@ def main(args_list=None):
     args   = parser.parse_args(args_list)
 
     # ── Crop-Konfiguration (gemeinsam für alle Modi) ──────────────────────
-    source_dir = resolve_source_dir(args)
+    source_dir = Path(BASE_TIF_DIR) / args.source_recording if args.source_recording else None
     if source_dir is not None:
         output_dir = get_output_dir('yang', source_dir)
         crop_config, crop_source = load_crop_for_recording(source_dir, output_dir)
@@ -376,15 +378,20 @@ def main(args_list=None):
 
 
 if __name__ == '__main__':
+    # B3: 3 Läufe from scratch. init_seed variiert (1/2/3), run_index = Laufnummer.
+    # split_seed=42 ist in TrainConfig fest verdrahtet → identisches Testset.
+    # DD#7: --resume WEGLASSEN beim Erststart. Nur bei Unterbrechung auf denselben
+    #        Lauf-Ordner zeigen: experiments/sam_unet_supervised/run<k>_seed<s>/
+    RUN_INDEX = 3      # ← für Lauf 2: 2, für Lauf 3: 3
+    INIT_SEED = 3       # ← für Lauf 2: 2, für Lauf 3: 3
     main([
-        '--tif_dir',     str(get_recording_dir()),
-        '--epochs',      '600',
-        '--batch_size',  '4',
-        '--num_workers', '4',
-        '--resume',      str(CHECK_POINT_PATH),
-        # Fuer APMT ergaenzen:
-        # '--mode',           'apmt',
-        # '--source_recording', 'FAG_M_7.5krpm_203NPL_stable_noAir_001',
-        # '--target_recording', 'FAG_M_7.5krpm_203NPL_rattling_noAir_001',
-        # '--n_iter',         '50',
+        '--source_recording', SOURCE_RECORDING,
+        '--epochs',           '600',
+        '--batch_size',       '4',
+        '--num_workers',      '4',
+        '--init_seed',        str(INIT_SEED),
+        '--run_index',        str(RUN_INDEX),
+        '--skip-crop-confirm',
+        # Nur bei Fortsetzung nach Unterbrechung einkommentieren:
+        '--resume', f'Yang_Algorithmus/experiments/sam_unet_supervised/run{RUN_INDEX}_seed{INIT_SEED}/checkpoints/checkpoint_epoch_0120.pt',
     ])

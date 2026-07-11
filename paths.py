@@ -7,11 +7,24 @@ PROJECT_DIR = Path(__file__).parent.resolve()
 
 # ── Rohdaten ─────────────────────────────────────────────────────────────────
 BASE_DIR     = Path("D:/Masterthesis")
-BASE_TIF_DIR = BASE_DIR / "Ausgewertete_Bilder"   # Root: alle Aufnahme-Ordner
+# Aufnahmen liegen in Ausgewertete_Bilder/GMNS_mit ZhouWerten/<ordner>
+BASE_TIF_DIR = BASE_DIR / "Ausgewertete_Bilder" / "GMNS_mit ZhouWerten"
 
 # ── Ausgabe ───────────────────────────────────────────────────────────────────
 MASK_DIR    = BASE_DIR / "Output_Data" / "Yang_Algorithmus"    # Masken + metadata.csv je Aufnahme
 OUELLET_DIR = BASE_DIR / "Output_Data" / "Ouellet_Algorithmus" # NPZ + CSV je Aufnahme
+
+# ── Aufnahme-Konventionen (SSOT, DD#1) ───────────────────────────────────────
+# Vollständige Ordnernamen (inkl. _001_OK-Suffix) relativ zu BASE_TIF_DIR
+SOURCE_RECORDING  = "GMNL_127N_6-5k_noAir_001_OK"
+TARGET_RECORDINGS = [
+    "GMNS_6_5k_127N_noAir_norattle_001_OK",   # kontrollierter L→S
+    "GMNL_127N_6-5k_Air_001_OK",
+    "GMNS_6_5k_127N_withAir_tickle_001_OK",
+    "GMNS_6_5k_221_noAir_001_OK",
+    "GMNS_6_5k_221_withAir_001_OK",
+    "GMNL_127N_7-5k_Air_001_OK",
+]
 
 # ── Yang Algorithmus ──────────────────────────────────────────────────────────
 CHECK_POINT_PATH = PROJECT_DIR / "Yang_Algorithmus" / "checkpoints" / "best_model.pt"

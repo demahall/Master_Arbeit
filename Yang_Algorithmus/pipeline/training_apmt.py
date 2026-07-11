@@ -500,7 +500,7 @@ class APMTTrainer:
         cfg    = self.config
         device = self.device
 
-        torch.manual_seed(cfg.seed)
+        torch.manual_seed(cfg.init_seed)
 
         # ── DataLoaders ───────────────────────────────────────────────────────
         train_dl_l, val_dl, _ = get_dataloaders(
@@ -508,7 +508,7 @@ class APMTTrainer:
             image_size  = 512,
             batch_size  = cfg.batch_size,
             num_workers = cfg.num_workers,
-            seed        = cfg.seed,
+            seed        = cfg.init_seed,
             crop_config = crop_config,
         )
         unlabeled_ds = UnlabeledCageDataset(
@@ -573,7 +573,7 @@ class APMTTrainer:
                 self.scheduler.step()
 
         cfg.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-        writer = make_writer(cfg.checkpoint_dir.parent / 'runs_apmt')
+        writer = make_writer(cfg.log_dir)
 
         print(f"\n{'─'*60}")
         print(f"  APMT Training | Modus={cfg.mode} | use_sam={cfg.use_sam}")

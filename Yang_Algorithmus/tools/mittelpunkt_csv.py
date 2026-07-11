@@ -41,7 +41,8 @@ from tqdm import tqdm
 from Yang_Algorithmus.pipeline.centroid import extract_centroid_from_mask
 from Yang_Algorithmus.pipeline.model import SAMUNet
 from Yang_Algorithmus.tools.crop_selector import confirm_crop, load_crop_for_recording
-from paths import CHECK_POINT_PATH, get_recording_dir, get_output_dir
+from paths import (CHECK_POINT_PATH, BASE_TIF_DIR,
+                   get_recording_dir, get_output_dir)
 
 
 # ===========================================================================
@@ -63,16 +64,28 @@ class InferenceDataset(Dataset):
     """
 
     def __init__(self, tif_dir: Path, image_size: int = 512,
-                 crop_config: Optional[dict] = None):
+                 crop_config: Optional[dict] = None,
+                 eval_frame_set: Optional[set] = None):
         self.tif_dir     = Path(tif_dir)
         self.image_size  = image_size
         self.crop_config = crop_config
-        self.image_paths = sorted(
+        all_paths = sorted(
             self.tif_dir.glob("*.tif"),
             key=lambda p: int(re.search(r'(-?\d+)\.tif$', p.name).group(1))
         )
+        if eval_frame_set is not None:
+            self.image_paths = [
+                p for p in all_paths
+                if int(re.search(r'(-?\d+)\.tif$', p.name).group(1)) in eval_frame_set
+            ]
+        else:
+            self.image_paths = all_paths
         if not self.image_paths:
-            raise FileNotFoundError(f"Keine .tif-Dateien gefunden in: {tif_dir}")
+            raise FileNotFoundError(
+                f"Keine .tif-Dateien gefunden in: {tif_dir}"
+                + (f" (eval_frame_set: {len(eval_frame_set)} frame_nrs)"
+                   if eval_frame_set else "")
+            )
 
     def __len__(self) -> int:
         return len(self.image_paths)
@@ -201,6 +214,7 @@ def run_inference(
     num_workers:     int            = 4,
     threshold:       float          = 0.5,
     crop_config:     Optional[dict] = None,
+    eval_frame_set:  Optional[set]  = None,
 ) -> tuple[int, int]:
     """
     SAM-UNet auf allen .tif-Bildern in recording_dir ausführen.
@@ -235,7 +249,7 @@ def run_inference(
 
     # ── Dataset + DataLoader ──────────────────────────────────────────────────
     dataset = InferenceDataset(recording_dir, image_size=image_size,
-                               crop_config=crop_config)
+                               crop_config=crop_config, eval_frame_set=eval_frame_set)
     loader  = DataLoader(
         dataset,
         batch_size  = batch_size,
@@ -317,6 +331,51 @@ def run_inference(
 
 
 # ===========================================================================
+# HILFSFUNKTION: TESTSET-FRAME_NRS (B4 – K1 Source eval_frame_set)
+# ===========================================================================
+
+def _get_test_split_frames(recording_dir: Path, output_dir: Path,
+                           split_seed: int = 42) -> set:
+    """
+    Berechnet die frame_nrs des 10%-Testsets via split_dataset(seed=split_seed).
+
+    Wird von --eval_frame_set @test_split aufgerufen: nur für die Source-Aufnahme
+    (GMNL_127N_6-5k_noAir_001_OK), da nur dort metadata.csv + gültige Masken
+    für einen supervised Split vorliegen. Targets verwenden alle validen Frames.
+    """
+    import csv as _csv
+    from Yang_Algorithmus.pipeline.dataset import CageBearingDataset, split_dataset
+    from Yang_Algorithmus.tools.crop_selector import load_crop_for_recording
+
+    meta_csv = output_dir / "metadata.csv"
+    if not meta_csv.exists():
+        raise FileNotFoundError(f"metadata.csv nicht gefunden: {meta_csv}")
+
+    # frame_nr-Lookup aus metadata.csv (image_id → frame_nr)
+    fnr_by_id: dict[str, int] = {}
+    with open(meta_csv, newline="", encoding="utf-8") as f:
+        for row in _csv.DictReader(f):
+            fnr_by_id[row["filename"].strip()] = int(row["frame_nr"])
+
+    crop_config, _ = load_crop_for_recording(recording_dir, output_dir)
+
+    ds = CageBearingDataset(
+        tif_dir=recording_dir, image_size=512,
+        augment=False, crop_config=crop_config,
+    )
+    _, _, test_sub = split_dataset(ds, seed=split_seed)
+
+    test_fnrs = set()
+    for i in test_sub.indices:
+        image_id = ds.samples[i]["image_id"]
+        fnr = fnr_by_id.get(image_id)
+        if fnr is not None:
+            test_fnrs.add(fnr)
+
+    return test_fnrs
+
+
+# ===========================================================================
 # EINSTIEGSPUNKT
 # ===========================================================================
 
@@ -341,6 +400,24 @@ def main(args_list=None) -> None:
         help='Binärisierungsschwelle für Käfig-Wahrscheinlichkeit (Standard: 0.5)',
     )
     parser.add_argument(
+        '--recording', type=str, default=None,
+        help='Aufnahme-Name relativ zu BASE_TIF_DIR (z.B. GMNL_127N_6-5k_noAir_001_OK); '
+             'überspringt Dialog',
+    )
+    parser.add_argument(
+        '--eval_frame_set', type=str, default=None,
+        help='Komma-getrennte frame_nrs (z.B. "-1500,-1499,1") oder "@test_split" '
+             '(berechnet 10%%-Testset der Source-Aufnahme via split_seed=42)',
+    )
+    parser.add_argument(
+        '--method', type=str, required=True, choices=['sup', 'apmt'],
+        help='Methode: sup (supervised) oder apmt',
+    )
+    parser.add_argument(
+        '--run_index', type=int, required=True,
+        help='Lauf-Nummer (1/2/3); kodiert Methode+Lauf im Dateinamen',
+    )
+    parser.add_argument(
         '--skip-crop-confirm', action='store_true',
         help='Crop-Bestätigung überspringen (für Batch-Jobs)',
     )
@@ -353,12 +430,30 @@ def main(args_list=None) -> None:
             f"Modell zuerst trainieren: python Yang_Algorithmus/run.py"
         )
 
-    # Aufnahme-Ordner per Dialog
-    recording_dir = get_recording_dir()
+    # ── Aufnahme-Ordner: --recording oder Dialog ──────────────────────────
+    if args.recording:
+        recording_dir = BASE_TIF_DIR / args.recording
+        if not recording_dir.exists():
+            raise FileNotFoundError(f"Aufnahme nicht gefunden: {recording_dir}")
+        print(f"  Aufnahme: {recording_dir.name}")
+    else:
+        recording_dir = get_recording_dir()
 
     # Ausgabepfad
     out_dir    = get_output_dir('yang', recording_dir)
-    output_csv = out_dir / f"{recording_dir.name}_yang_inference.csv"
+    output_csv = out_dir / f"{recording_dir.name}_{args.method}_run_{args.run_index}.csv"
+
+    # ── eval_frame_set auflösen ───────────────────────────────────────────
+    eval_frame_set = None
+    if args.eval_frame_set:
+        raw = args.eval_frame_set.strip()
+        if raw == "@test_split":
+            print("  eval_frame_set: @test_split → Testset (split_seed=42) berechnen...")
+            eval_frame_set = _get_test_split_frames(recording_dir, out_dir, split_seed=42)
+            print(f"  eval_frame_set: {len(eval_frame_set)} Testframes")
+        else:
+            eval_frame_set = {int(x.strip()) for x in raw.split(",") if x.strip()}
+            print(f"  eval_frame_set: {len(eval_frame_set)} frame_nrs (manuell)")
 
     # ── Crop-Konfiguration laden + bestätigen (T8c/T8d) ──────────────────
     crop_config, crop_source = load_crop_for_recording(recording_dir, out_dir)
@@ -395,6 +490,7 @@ def main(args_list=None) -> None:
         num_workers     = args.num_workers,
         threshold       = args.threshold,
         crop_config     = crop_config,
+        eval_frame_set  = eval_frame_set,
     )
 
     n_total = n_ok + n_empty

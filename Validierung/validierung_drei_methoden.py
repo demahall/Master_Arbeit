@@ -6,8 +6,8 @@ Masterarbeit – Danil Almahalli, TU Darmstadt PTW
 Vergleich der Mittelpunkt-Genauigkeit auf denselben Testframes:
     Holland  → Baseline aus .mat-Datei  (alle Frames vorhanden)
     Ouellet  → CSV (alle oder nur Testframes, mit/ohne frame_nr-Spalte)
-    Yang     → CSV aus export_test_centroids_csv()  (nur Testframes,
-               enthält 'frame_nr'-Spalte)
+    Yang     → CSV aus mittelpunkt_csv.py (--method sup --run_index N --eval_frame_set @test_split)
+               enthält 'frame_nr'-Spalte
 
 Frame-Matching-Logik:
     Alle drei CSVs werden nach frame_nr (signed integer) sortiert.
@@ -132,6 +132,7 @@ def build_aligned_arrays(mat_data, ouellet_df, yang_df):
         except KeyError:
             yu_val = yv_val = np.nan
 
+        # Holland-Referenz: cage_outer-Zentrum (konsistent mit Ouellet + mittelpunkt_csv.py)
         frames_list.append(frame_nr)
         hu_list.append(co["cx"]); hv_list.append(co["cy"])
         ou_list.append(ou_val);   ov_list.append(ov_val)
@@ -340,7 +341,7 @@ class ValidationGUI:
 
         self.mat_paths  = []
         self.csv_paths  = []   # Ouellet
-        self.yang_paths = []   # Yang CSV (aus export_test_centroids_csv)
+        self.yang_paths = []   # Yang CSV (aus mittelpunkt_csv.py: {aufnahme}_sup_run_{k}.csv)
         self.plot_dir   = tk.StringVar(value=os.path.expanduser("~/Desktop/validation_plots"))
 
         self._build_ui()
@@ -388,7 +389,7 @@ class ValidationGUI:
                   command=self._select_csv, width=13).grid(row=4, column=2, **pad)
 
         # Yang CSV
-        tk.Label(self.root, text="Yang (.csv, aus evaluate.py):",
+        tk.Label(self.root, text="Yang (.csv, aus mittelpunkt_csv.py):",
                  font=("Helvetica", 11, "bold")).grid(row=5, column=0, sticky="w", **pad)
         self.yang_label = tk.Label(
             self.root,
@@ -471,7 +472,7 @@ class ValidationGUI:
 
     def _select_yang_csv(self):
         paths = filedialog.askopenfilenames(
-            title="Yang CSV auswählen (aus export_test_centroids_csv)",
+            title="Yang CSV auswählen (aus mittelpunkt_csv.py – Koordinaten in 1024-px)",
             filetypes=[("CSV Dateien", "*.csv"), ("Alle Dateien", "*.*")],
         )
         if paths:

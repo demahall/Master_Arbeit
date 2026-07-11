@@ -3,8 +3,9 @@ crop_selector.py – T8a: Interaktive Crop-Box-Auswahl für Yang-Preprocessing
 =============================================================================
 
 Workflow (2-Klick):
-    1. Linksklick   → Mittelpunkt setzen (Rechteck startet bei 920×920)
-    2. Maus bewegen → Rechteck wächst symmetrisch um Mittelpunkt (Live)
+    1. Linksklick   → Mittelpunkt setzen (Quadrat startet bei 920×920)
+    2. Maus bewegen → Quadrat wächst symmetrisch um Mittelpunkt (Live)
+                      Seite = 2 × max(|dx|, |dy|) → immer quadratisch
     3. Linksklick   → Größe fixieren
     4. Enter        → Speichern als crop_config.json
 
@@ -117,7 +118,7 @@ class CropSelector:
         print(f"\nCrop-Selektor  |  Bild {self.W}×{self.H}px")
         print("─" * 55)
         print("  Linksklick 1     Mittelpunkt setzen")
-        print("  Maus bewegen     Cropgröße anpassen (symmetrisch)")
+        print("  Maus bewegen     Quadrat-Größe anpassen (immer quadratisch)")
         print("  Linksklick 2     Größe fixieren")
         print("  Enter            Speichern  (nach Schritt 2)")
         print("  R                Zurücksetzen")
@@ -156,8 +157,11 @@ class CropSelector:
 
         if self._state >= _STATE_SIZING:
             if self._state == _STATE_SIZING:
-                hw = max(1.0, abs(self._mouse_ix - self._cx))
-                hh = max(1.0, abs(self._mouse_iy - self._cy))
+                # Quadrat: immer max(|dx|, |dy|) als halbe Seite
+                half = max(1.0,
+                           abs(self._mouse_ix - self._cx),
+                           abs(self._mouse_iy - self._cy))
+                hw = hh = half
                 col = self.C_BOX
             else:
                 hw, hh = self._half_w, self._half_h
@@ -171,7 +175,7 @@ class CropSelector:
             cv2.drawMarker(vis, (scx, scy), self.C_CTR,
                            cv2.MARKER_CROSS, 16, 2, cv2.LINE_AA)
 
-            label = f"{int(hw*2)}×{int(hh*2)} px"
+            label = f"{int(hw*2)}×{int(hh*2)} px (Quadrat)"
             cv2.putText(vis, label, (sx1 + 4, sy1 - 6),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.48, col, 1, cv2.LINE_AA)
 
@@ -237,10 +241,11 @@ class CropSelector:
                 print(f"  Mittelpunkt gesetzt: ({self._cx:.0f}, {self._cy:.0f})")
 
             elif self._state == _STATE_SIZING:
-                self._half_w = max(1.0, abs(ix - self._cx))
-                self._half_h = max(1.0, abs(iy - self._cy))
+                # Quadrat: immer max(|dx|, |dy|) als halbe Seite
+                half = max(1.0, abs(ix - self._cx), abs(iy - self._cy))
+                self._half_w = self._half_h = half
                 self._state = _STATE_FIXED
-                print(f"  Crop fixiert: {int(self._half_w*2)}×{int(self._half_h*2)} px  "
+                print(f"  Crop fixiert: {int(half*2)}×{int(half*2)} px (Quadrat)  "
                       f"cx={self._cx:.0f}  cy={self._cy:.0f}")
 
     # ── Tastatur ─────────────────────────────────────────────────────────────

@@ -24,150 +24,11 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 
 **Open TODOs (priority order):**
 - [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline). ✅ D-1 Fehlerkarte erledigt (01.07.2026) – `diagnostics/error_map.py`.
-- [ ] **B0 – Housekeeping** – DD-Revisionen einpflegen; SOURCE_RECORDING + TARGET_RECORDINGS in paths.py; alte checkpoints/ + runs/ LÖSCHEN; config.py: split_seed/init_seed entkoppeln, pos_weight=1.0, experiment_name-Pfad (selbst prüfen/ändern)
-- [ ] **B1 – confirm_crop() auf allen 7 Aufnahmen** – Crop pro Aufnahme visuell bestätigen (Prüfstand-Umbau → Mittelpunkt verschoben); wo Default danebenliegt → Override in crop_config.json
-- [ ] **B2 – Masken für alle 7** – mask_generator.py (Dialog, pro Aufnahme einzeln) → Ellipsen-Ringmasken + metadata.csv; nur Aufnahmen mit Zhou-Params
-- [ ] **B3 – Supervised-Baseline, 3× from scratch auf Source** – run.py manuell, nur GMNL_127N_6-5k_noAir, alle validen Frames, fixer Split/variable Init, --resume weglassen, pro Lauf eigener experiments/-Ordner
-- [ ] **B4 – Verdeckte Cross-Domain-Eval-Harness (APMT-kompatibel)** – trainiertes Modell (NICHT Teacher) → je Target; Masken-Metrik im 512-Crop, Centroid 512→1024→mm; Holland-Match nur saubere Frames; eval_frame_set-Parameter
-- [ ] **B5 – Aggregation für Bewertungsmatrix** – 3 Läufe × (1 In-Domain + 6 Cross-Domain) → avg/min/max/range über Läufe; px UND mm; L→S-Transfer getrennt ausweisen
 - [ ] **DEFERRED (bis Christiane)** – APMT-Code + APMT-Decisions NICHT vor validiertem Baseline (CLAUDE.md „Do NOT: Phase 7")
+- [x] **Downstream-CSV-Kompatibilität** ✅ Erledigt (03.07.2026) – Kein Skript sucht nach `*_yang_inference.csv` per Name; `run_yang_eval` + `evaluate_recording_cross_domain` laufen unabhängig; `validierung_drei_methoden` per GUI-Dialog → alle kompatibel
+
 
 **Ausstehend:** Kontaktstelle-Ableitung (nicht im Scope der aktuellen Validierungsphase).
-
----
-
-## Beschreibung ToDos T1-T8
-
-### B0 – Housekeeping & Konfiguration
-
-**Problem:** Vor dem Retrain müssen die stale DDs korrigiert, die Aufnahme-Listen
-zentralisiert und die confounded Alt-Checkpoints entfernt sein — sonst greift der
---resume-Trap (DD#7) oder es wird mit pos_weight=6.25 trainiert.
-
-**Task:**
-- DD-Revisionen (Teil 0) in CLAUDE.md „Design Decisions" einpflegen.
-- paths.py: zwei kanonische Listen (DD#1-konform, SSOT):
-    SOURCE_RECORDING  = "GMNL_127N_6-5k_noAir"
-    TARGET_RECORDINGS = ["GMNS_6_5k_127N_noAir_norattle",  # kontrollierter L→S
-                         "GMNL_127N_6-5k_Air", "GMNS_6_5k_127N_withAir_tickle",
-                         "GMNS_6_5k_221_noAir", "GMNS_6_5k_221_withAir",
-                         "GMNL_127N_7-5k_Air"]
-- Alte Yang_Algorithmus/checkpoints/ + runs/ LÖSCHEN (confounded, DD#8-Retrain).
-- config.py (selbst prüfen/ändern): split_seed(=42) von init_seed trennen;
-  pos_weight=1.0; experiment_name → experiments/<arch>_<methode>/run<k>_seed<s>/.
-
-**Affected files:** CLAUDE.md, paths.py, config.py, Yang_Algorithmus/checkpoints/, runs/
-
-**Test:** paths-Listen importierbar; alte Checkpoints weg; config liefert getrennte
-Seeds; checkpoint_dir zeigt in experiments/-Struktur.
-
-
-### B1 – confirm_crop() auf allen 7 Aufnahmen
-
-**Problem:** Prüfstand wird bei anderer Vorspannung umgebaut (Notiz 28.05 #14) →
-Lagermittelpunkt liegt NICHT bei allen 7 Aufnahmen an derselben Pixelposition.
-Ein globaler zentrierter 920×920-Default-Crop trifft evtl. nicht alle. Falscher
-Crop verfälscht Training (Source) UND Inferenz (Targets).
-
-**Task:**
-- confirm_crop() (T8c) pro Aufnahme: Original-Frame mit Crop-Box + gecropptes
-  Ergebnis nebeneinander, visuell bestätigen (Ring vollständig im Crop).
-- Wo Default danebenliegt → Per-Recording-Override in crop_config.json (T8d).
-- Crop quadratisch halten (920×920) → isotroper Scale (920/512) in x und y.
-  Falls ein Override nicht-quadratisch nötig wird → Back-Transform muss scale_x
-  und scale_y getrennt anwenden (Konsistenzcheck in B4).
-
-**Affected files:** crop_selector.py (confirm_crop), crop_config.json
-
-**Test:** Für alle 7 zeigt der Confirm-Schritt den Ring vollständig; crop_config.json
-enthält Default + nötige Overrides; Overrides sind (bevorzugt) quadratisch.
-
-
-### B2 – Masken für alle 7 Aufnahmen generieren
-
-**Problem:** Cross-Domain-Eval braucht Holland-Ellipsenmasken + metadata.csv für
-Source und alle 6 Targets. Nur Aufnahmen mit Zhou-Ellipsenparametern („Ja") sind
-verwendbar; 239N (nur Kreisparameter, abgelaufen) und „No eval"-Ordner sind Tier 2
-(deferred, qualitativ).
-
-**Task:**
-- mask_generator.py Dialog-basiert PRO AUFNAHME einzeln (DD#23 bleibt — Dialog
-  verhindert, dass Aufnahmen ohne .mat/Zhou-Params in den Batch geraten).
-- Ellipsen-Ringmasken (DD#18: zwei cv2.ellipse, alpha in rad), kein Kreis.
-
-**Affected files:** mask_generator.py, MASK_DIR/<aufnahme>/
-
-**Test:** metadata.csv je Aufnahme; Maskenanzahl == valide Frames (n_frames_raw −
-Exklusionen); 3 Frames je Aufnahme visuell (Ring auf Käfigkante).
-
-
-### B3 – Supervised-Baseline, 3× from scratch auf Source
-
-**Problem:** Baseline trainiert AUSSCHLIESSLICH auf der Source (eine Domäne), alle
-validen Frames, fixer Split / variable Init. --resume per Default (DD#7 alt) würde
-sonst stillschweigend fortsetzen und die Lauf-Unabhängigkeit brechen.
-
-**Task:**
-- run.py manuell auf SOURCE_RECORDING; verifizieren, dass NUR diese Aufnahme
-  geladen wird (kein Multi-Recording-Pool → sonst leaken Targets ins Training).
-- --resume EXPLIZIT weglassen beim Erststart jedes Laufs → Epoch 0.
-- 3 Läufe, split_seed=42 fix, init_seed=1/2/3; Ausgabe je Lauf in
-  experiments/sam_unet_supervised/run<k>_seed<init>/{checkpoints,runs}/.
-- Bei Early-Stopping/Unterbrechung: --resume NUR auf denselben Lauf-Ordner.
-
-**Affected files:** run.py, training.py, config.py, dataset.py
-
-**Test:** 3 Lauf-Ordner mit best_model.pt; Log zeigt Epoch-0-Start (kein globaler
-resume); geladene Frames == valide Source-Frames; Testsplit-frame_nr identisch über
-alle 3 Läufe (fixer split_seed verifiziert).
-
-
-### B4 – Verdeckte Cross-Domain-Eval-Harness (APMT-kompatibel)
-
-**Problem:** K1 (Source-Testsplit) und K3 (6 Targets) brauchen: trainiertes Modell
-→ Inferenz → Vergleich gegen verdecktes Holland. APMT-kompatibel via
-eval_frame_set-Parameter. Zwei Koordinatenräume (Maske 512-Crop, Centroid 1024/mm)
-dürfen nicht vermischt werden.
-
-**Task:**
-- mittelpunkt_csv.py manuell je Aufnahme: TRAINIERTES Modell (NICHT Teacher).
-- eval_frame_set-Parameter: Source = 10%-Testsplit-frame_nr; Target = alle validen
-  frame_nr.
-- Holland-Match per frame_nr (DD#15) in BEIDEN Fällen; nur saubere Holland-Frames
-  (Invalid/Mask ausgeschlossen) → Yang-Centroid an dieselben sauberen Frames joinen.
-- Masken-Metriken (Acc/Prec/Recall/F1/IoU) NATIV im 512-Crop (Pred-512 vs.
-  gecroppte+resizte GT-512).
-- Centroid: im 512-Crop berechnen → Koordinate nach 1024 transformieren
-  (Scale + Crop-Offset, T8b; scale_x/scale_y getrennt falls nicht-quadratisch)
-  → mm via aufnahme-EIGENEM UmrechenfaktorPx2mm aus DER Aufnahme-.mat (DD#14).
-- Ausgabe px UND mm.
-
-**Affected files:** mittelpunkt_csv.py, evaluate.py, Validierung/validierung_drei_methoden.py
-
-**Test:** 6 Target-Evals + 1 Source-In-Domain; frame_nr-Join ohne Positionsfehler;
-Masken-Metrik in 512, Centroid-Abweichung in 1024 UND mm; jede Aufnahme nutzt ihren
-eigenen mm-Faktor (nicht den Source-Faktor); Round-Trip eines Testpunkts 512→1024
-exakt.
-
-### B5 – Aggregation für Bewertungsmatrix
-
-**Problem:** K1/K2/K3 über die 3 Läufe aggregieren und als Tabelle für
-Bewertungsmatrix + Ouellet-Vergleich vorlegen. Kontrollierter L→S-Transfer getrennt.
-
-**Task:**
-- Je Aufnahme: die 6 Metriken über Frames gemittelt (ein Wert je Lauf).
-- Über die 3 Läufe: avg / min / max / min-max-Range je (Aufnahme, Metrik)
-  → Reproduzierbarkeit (Frame-Level-Verteilung liegt bereits in
-  validierung_drei_methoden.py).
-- Tabelle: Source-In-Domain (K1-Ceiling) getrennt von 6 Targets (K3); L→S-Zwilling
-  (127N/6.5k/noAir) markiert, andere 5 als confoundiert gekennzeichnet.
-- Centroid-Abweichung in px UND mm; K2 (Laufzeit) je Aufnahme mitloggen.
-
-**Affected files:** neues Skript (z.B. Validierung/aggregate_yang.py), evaluate.py
-(Output-Format vereinheitlichen)
-
-**Test:** Tabelle avg/min/max/range für 7 Aufnahmen × {K1, K3, K2} in px+mm; Werte
-konsistent mit Einzelläufen; Source-Zeile als In-Domain getrennt.
 
 ---
 
@@ -200,6 +61,7 @@ almahalli_thesis/
 │   ├── tools/
 │   │   ├── __init__.py
 │   │   ├── crop_selector.py        # CropSelector GUI + CropManager + confirm_crop + load_crop_for_recording
+│   │   ├── confirm_crop_all.py     # B1: Batch-Crop-Bestätigung für alle 7 Aufnahmen
 │   │   ├── mittelpunkt_csv.py      # General inference: any recording → CSV; APMT Teacher + supervised compat
 │   │   └── visualisierung.py       # Checkpoint → prediction vs GT (APMT + supervised)
 │   ├── tests/
@@ -234,8 +96,11 @@ almahalli_thesis/
 │       └── visualisierung_test.py      # Matplotlib: gradient, residuals, ROI steps
 │
 └── Validierung/
+    ├── __init__.py
     ├── validierung_holland_ouellet.py  # 2-method: Holland vs Ouellet
-    └── validierung_drei_methoden.py    # 3-method: Holland vs Ouellet vs Yang
+    ├── validierung_drei_methoden.py    # 3-method: Holland vs Ouellet vs Yang
+    ├── run_yang_eval.py                # B5: Eval-Runner alle 7 Aufnahmen pro Lauf → yang_eval_summary_run{k}.csv
+    └── aggregate_yang.py              # B5: Aggregation 3 Läufe → yang_bewertungsmatrix.csv
 ```
 
 ---
@@ -328,7 +193,7 @@ TIF images (BASE_TIF_DIR/<aufnahme>/)  +  metadata.csv
     ↓  dataset.py (CageBearingDataset)
 [image tensor, mask tensor, centroid]  →  training.py  →  checkpoints/best_model.pt
     ↓  evaluate.py
-metrics dict  +  yang_centroids_test.csv
+metrics dict  +  {aufnahme}_sup_run_{k}.csv  (via mittelpunkt_csv.py, DD#35)
     ↓  Validierung/validierung_drei_methoden.py
 3-method comparison plots (.svg)
 ```
@@ -375,7 +240,9 @@ For method-internal import trees: read the source files directly.
 
 | Variable | Value |
 |----------|-------|
-| `BASE_TIF_DIR` | `D:/Masterthesis/Ausgewertete_Bilder` |
+| `BASE_TIF_DIR` | `D:/Masterthesis/Ausgewertete_Bilder/GMNS_mit ZhouWerten` |
+| `SOURCE_RECORDING` | `"GMNL_127N_6-5k_noAir_001_OK"` |
+| `TARGET_RECORDINGS` | 6 Aufnahmen, siehe paths.py (alle `_001_OK`-Suffix) |
 | `MASK_DIR` | `D:/Masterthesis/Output_Data/Yang_Algorithmus` |
 | `CHECK_POINT_PATH` | `Yang_Algorithmus/checkpoints/best_model.pt` |
 | `OUELLET_DIR` | `D:/Masterthesis/Output_Data/Ouellet_Algorithmus` |
@@ -398,14 +265,34 @@ Alle Befehle aus der **Projektwurzel** (`almahalli_thesis/`) ausführen.
 # Step 0: Generate masks (GUI – needs evalParam.mat + TIF folder)
 python -m Yang_Algorithmus.pipeline.mask_generator
 
-# Step 1–4: Train + evaluate (supervised)
-python -m Yang_Algorithmus.run --tif_dir "D:\..." --epochs 600
+# B3: 3× Supervised-Baseline from scratch (split_seed=42 fix, init_seed variiert)
+python -m Yang_Algorithmus.run --source_recording GMNL_127N_6-5k_noAir_001_OK --epochs 600 --init_seed 1 --run_index 1 --skip-crop-confirm
+python -m Yang_Algorithmus.run --source_recording GMNL_127N_6-5k_noAir_001_OK --epochs 600 --init_seed 2 --run_index 2 --skip-crop-confirm
+python -m Yang_Algorithmus.run --source_recording GMNL_127N_6-5k_noAir_001_OK --epochs 600 --init_seed 3 --run_index 3 --skip-crop-confirm
+# Ausgabe je Lauf: Yang_Algorithmus/experiments/sam_unet_supervised/run<k>_seed<s>/
+# Fortsetzung nach Unterbrechung: --resume experiments/sam_unet_supervised/run1_seed1/checkpoints/best_model.pt
 
 # Step 1–4: Train + evaluate (APMT)
-python -m Yang_Algorithmus.run --mode apmt --source_recording GMNL_127N_6-5k_noAir --target_recording GMNS_6_5k_127N_noAir_norattle --epochs 100
+python -m Yang_Algorithmus.run --mode apmt --source_recording GMNL_127N_6-5k_noAir_001_OK --target_recording GMNS_6_5k_127N_noAir_norattle_001_OK --epochs 100
 
-# Export centroids CSV for validation
-python -m Yang_Algorithmus.tools.mittelpunkt_csv
+# Export centroids CSV (B4: --recording überspringt Dialog; --eval_frame_set filtert frame_nrs)
+# --method und --run_index sind Pflicht (DD#35); Ausgabe: {Aufnahme}_{method}_run_{run_index}.csv
+# K1 – Source, nur Test-Split (10%):
+python -m Yang_Algorithmus.tools.mittelpunkt_csv --checkpoint Yang_Algorithmus/experiments/sam_unet_supervised/run1_seed1/checkpoints/best_model.pt --recording GMNL_127N_6-5k_noAir_001_OK --method sup --run_index 1 --eval_frame_set @test_split --skip-crop-confirm
+# K3 – Target (alle validen Frames, kein eval_frame_set):
+python -m Yang_Algorithmus.tools.mittelpunkt_csv --checkpoint Yang_Algorithmus/experiments/sam_unet_supervised/run1_seed1/checkpoints/best_model.pt --recording GMNS_6_5k_127N_noAir_norattle_001_OK --method sup --run_index 1 --skip-crop-confirm
+
+# B4 – Cross-Domain Eval (evaluate_recording_cross_domain, aus evaluate.py):
+# Direkt aus Python aufrufbar:
+#   from Yang_Algorithmus.pipeline.evaluate import evaluate_recording_cross_domain
+#   from paths import MASK_DIR
+#   result = evaluate_recording_cross_domain(
+#       checkpoint_path=Path("Yang_Algorithmus/experiments/sam_unet_supervised/run1_seed1/checkpoints/best_model.pt"),
+#       recording_dir=BASE_TIF_DIR / "GMNS_6_5k_127N_noAir_norattle_001_OK",
+#       mask_root=MASK_DIR,
+#       crop_config=crop_config,   # aus load_crop_for_recording()
+#       out_csv=MASK_DIR / "GMNS_6_5k_127N_noAir_norattle_001_OK" / "eval_cross_domain.csv",
+#   )
 
 # Visualise checkpoint predictions
 python -m Yang_Algorithmus.tools.visualisierung
@@ -419,6 +306,16 @@ python -m Yang_Algorithmus.verification.verify_dataflow
 
 # 3-method validation
 python Validierung/validierung_drei_methoden.py
+
+# B5: Eval aller 7 Aufnahmen pro Lauf (nach B3-Training)
+python -m Validierung.run_yang_eval --run_index 1
+python -m Validierung.run_yang_eval --run_index 2
+python -m Validierung.run_yang_eval --run_index 3
+# Output: MASK_DIR/yang_eval_summary_run{1,2,3}.csv + MASK_DIR/<aufnahme>/yang_eval_run{k}_perframe.csv
+
+# B5: Aggregation ueber alle 3 Laeufe -> Bewertungsmatrix
+python -m Validierung.aggregate_yang
+# Output: MASK_DIR/yang_bewertungsmatrix.csv + Konsolentabelle
 ```
 
 ### Ouellet_Algorithmus
@@ -526,6 +423,10 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 32. **`verify_algorithm1.py` und `verify_dataflow.py` sind eigenständige Verifikationsskripte (kein `test_`-Prefix).** Sie verwenden `BASE=4, IMG_SIZE=64`, synthetische Daten, CPU-only und sind jederzeit ausführbar (`python Yang_Algorithmus/verify_algorithm1.py`). Exit-Code 0 = alle Checks bestanden, 1 = mindestens ein FAIL. Sie sind kein Teil der Unit-Test-Suite (`test_*.py`) sondern Algorithmus-Dokumentation in ausführbarer Form.
 
 33. **`SAMUNet.forward()` gibt Sigmoid-Werte [0,1] zurück — kein Softmax intern.** In `training_apmt.py` wird `F.softmax(p_t, dim=1)` explizit auf die Teacher-Ausgabe angewendet, bevor `update_thresholds()` aufgerufen wird. `generate_pseudo_labels` normalisiert ebenfalls intern per Softmax (`softmax(logits / T)`). Das 2-Kanal-Ausgabeformat (Hintergrund + Käfig) macht die Klassen-Summation zu 1 erst durch Softmax sinnvoll — die Sigmoid-Ausgabe der einzelnen Kanäle summiert sich nicht zu 1.
+
+34. **GT-Centroid für Centroid-Abweichung = `cage_outer.cx/cy` (Holland outer ring center).** Nicht avg(inner, outer). Begründung: `extract_centroid_from_mask()` verwendet `RETR_EXTERNAL` → findet die äußere Kontur des Rings → entspricht dem äußeren Rand. Ouellet fittet ebenfalls die äußere Ellipse. Holland `cage_outer` ist der konsistente Referenzpunkt für alle drei Methoden in der Bewertungsmatrix. `metadata.csv` verwendet avg(inner, outer) als Trainingssupervisions-Centroid — das ist ein separates Konzept. `evaluate_recording_cross_domain()` und `evaluate_model()` joinen immer auf `cage_outer`.
+
+35. **`mittelpunkt_csv.py` Output-CSV: Dateiname kodiert Methode und Lauf-Nummer.** Format: `{recording_name}_{method}_run_{run_index}.csv`. `--method` (choices: `'sup'`|`'apmt'`) und `--run_index` (int) sind Pflichtargumente — kein Default, kein Raten. `run.py` ruft nach erfolgreichem supervised Training automatisch `mittelpunkt_csv.main()` mit `--method sup --run_index {run_index} --eval_frame_set @test_split --skip-crop-confirm` auf, sodass jeder Lauf eine eindeutig benannte CSV erzeugt. Verhindert gegenseitiges Überschreiben bei Run1/2/3.
 
 ---
 

@@ -174,8 +174,8 @@ with tempfile.TemporaryDirectory() as _tmp:
 
         sample = ds_src[0]
         check(
-            "S1.2: Sample enthaelt 'image', 'mask', 'centroid', 'meta'",
-            all(k in sample for k in ('image', 'mask', 'centroid', 'meta')),
+            "S1.2: Sample enthaelt 'image', 'mask', 'meta'",
+            all(k in sample for k in ('image', 'mask', 'meta')),
             f"keys = {list(sample.keys())}",
         )
         check(
