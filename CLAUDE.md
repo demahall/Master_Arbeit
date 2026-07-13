@@ -25,13 +25,28 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 **Open TODOs (priority order):**
 - [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline). ✅ D-1 Fehlerkarte erledigt (01.07.2026) – `diagnostics/error_map.py`.
 - [ ] **DEFERRED (bis Christiane)** – APMT-Code + APMT-Decisions NICHT vor validiertem Baseline (CLAUDE.md „Do NOT: Phase 7")
-- [x] **Downstream-CSV-Kompatibilität** ✅ Erledigt (03.07.2026) – Kein Skript sucht nach `*_yang_inference.csv` per Name; `run_yang_eval` + `evaluate_recording_cross_domain` laufen unabhängig; `validierung_drei_methoden` per GUI-Dialog → alle kompatibel
+ - [ ] V6 - **Kontaktstellenanalyse (DEFERRED)** – Winkelabhängige Fehleranalyse Ouellet vs. Holland aus Ellipsenparametern; nach Zwischenkolloquium
 
 
 **Ausstehend:** Kontaktstelle-Ableitung (nicht im Scope der aktuellen Validierungsphase).
 
 ---
 
+### V6 – Kontaktstellenanalyse (DEFERRED – nach Zwischenkolloquium)
+
+**Problem:** Ouellet liefert vollständige Ellipsenparameter (a, b, θ), Holland ebenso. Aus der winkelabhängigen Abstandsfunktion zwischen beiden Ellipsen könnte abgeleitet werden, ob systematische Fehler an bestimmten Winkelpositionen auftreten (z.B. an der Fase, bei Okklusionen). Nur für Ouellet relevant (Yang hat Kreisfit).
+
+**Task:**
+- Pro Frame: Ouellet-Ellipse und Holland-Ellipse als parametrische Kurven abtasten (φ ∈ [0, 2π], z.B. 360 Punkte)
+- Abstand als Funktion von φ berechnen
+- Über Frames aggregieren: mittlerer Abstand(φ) → zeigt systematische Schwachstellen
+- Visualisierung: Polarplot oder linearer Plot (φ vs. Abstand)
+
+**Affected files:** neues Skript (TBD), Inputs: Ouellet `ergebnisse.csv` + Holland `.mat`
+
+**Test:** Deferred — Kriterien bei Implementierung definieren.
+
+---
 ## Directory Structure
 
 ```
@@ -427,6 +442,8 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 34. **GT-Centroid für Centroid-Abweichung = `cage_outer.cx/cy` (Holland outer ring center).** Nicht avg(inner, outer). Begründung: `extract_centroid_from_mask()` verwendet `RETR_EXTERNAL` → findet die äußere Kontur des Rings → entspricht dem äußeren Rand. Ouellet fittet ebenfalls die äußere Ellipse. Holland `cage_outer` ist der konsistente Referenzpunkt für alle drei Methoden in der Bewertungsmatrix. `metadata.csv` verwendet avg(inner, outer) als Trainingssupervisions-Centroid — das ist ein separates Konzept. `evaluate_recording_cross_domain()` und `evaluate_model()` joinen immer auf `cage_outer`.
 
 35. **`mittelpunkt_csv.py` Output-CSV: Dateiname kodiert Methode und Lauf-Nummer.** Format: `{recording_name}_{method}_run_{run_index}.csv`. `--method` (choices: `'sup'`|`'apmt'`) und `--run_index` (int) sind Pflichtargumente — kein Default, kein Raten. `run.py` ruft nach erfolgreichem supervised Training automatisch `mittelpunkt_csv.main()` mit `--method sup --run_index {run_index} --eval_frame_set @test_split --skip-crop-confirm` auf, sodass jeder Lauf eine eindeutig benannte CSV erzeugt. Verhindert gegenseitiges Überschreiben bei Run1/2/3.
+
+36. **`inference_ms` = Forward-Pass-Zeit + Kreisfit-Zeit, exkl. Preprocessing.** Entscheidung 13.07.2026 (revidiert eine zwischenzeitliche „reiner Forward-Pass"-Definition). Timing = per-Bild-Forward (Batch-Zeit / B, `torch.cuda.synchronize()` vor/nach) **plus** `extract_centroid_from_mask`-Laufzeit. Preprocessing (Resize/Normalisierung im DataLoader) ist **ausgeschlossen**. Gilt konsistent für per-Frame-CSV (`frame_nr, x_center, y_center, inference_ms`) und Summary-Mittel (`inference_ms_mean`). Umgesetzt in `evaluate_recording_cross_domain()` (B5-Pfad in `evaluate.py`) und `mittelpunkt_csv.run_inference()`.
 
 ---
 

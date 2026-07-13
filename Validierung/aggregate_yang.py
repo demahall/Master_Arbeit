@@ -17,12 +17,15 @@ Voraussetzung: alle 3 Laeufe wurden mit run_yang_eval.py abgeschlossen
 Output:
     MASK_DIR/yang_bewertungsmatrix.csv   (agg. Ergebnisse, alle Aufnahmen)
 
-Tabellenstruktur:
-    Spalte    : recording, eval_split, domain_label
-    Metriken  : accuracy, precision, recall, f1, iou  [avg/min/max/range]
-                centroid_dev_mean_px, centroid_dev_std_px  [avg/min/max/range]
-                centroid_dev_mean_mm, centroid_dev_std_mm  [avg/min/max/range]
-                inference_ms_mean  [avg/min/max/range]
+Tabellenstruktur (V1 – bereinigt):
+    Meta          : recording, eval_split, domain_label, n_frames
+    Segmentierung : accuracy, precision, recall, f1, iou  [avg/min/max/range]
+    Centroid      : centroid_dev_px  [avg / global_min / global_max / std_avg]
+                    centroid_dev_mm  [avg / global_min / global_max / std_avg]
+                    (avg/global_min/global_max aus Frame-Mittel je Lauf,
+                     min/max UEBER die Laeufe; std_avg = Mittel der Frame-Std)
+    Inferenz      : inference_ms  [avg/min/max/range]
+                    (leer, falls Summary-CSV keine Zeitspalte hat – V2 klaert das)
 
 L->S-Zwilling und confoundierte Targets werden explizit markiert.
 """
@@ -46,20 +49,44 @@ _ALL_RECORDINGS = [SOURCE_RECORDING] + list(TARGET_RECORDINGS)
 # L->S-Zwilling: selbe Bedingungen wie Source, nur S-Lagerung statt L
 _L2S_ZWILLING = "GMNS_6_5k_127N_noAir_norattle_001_OK"
 
-# Metriken, ueber die aggregiert wird (numerische Spalten)
-_METRIC_COLS = [
-    "accuracy", "precision", "recall", "f1", "iou",
-    "centroid_dev_mean_px", "centroid_dev_std_px",
-    "centroid_dev_mean_mm", "centroid_dev_std_mm",
-    "inference_ms_mean",
+# ── Aggregations-Schema (V1) ────────────────────────────────────────────────
+# Segmentierungsmetriken: 4 Stats (avg/min/max/range) UEBER die Laeufe.
+_SEG_METRICS = ["accuracy", "precision", "recall", "f1", "iou"]
+
+# Centroid: reduzierte Spalten pro Einheit (px/mm).
+#   {prefix}_avg        = Mittel UEBER Laeufe des per-Lauf-Frame-Mittels
+#   {prefix}_global_min = min  UEBER Laeufe  (= min(mean_run1, mean_run2, mean_run3))
+#   {prefix}_global_max = max  UEBER Laeufe
+#   {prefix}_std_avg    = Mittel UEBER Laeufe der per-Lauf-Frame-Std
+# Die Summary-CSV liefert je Lauf nur Frame-Mittel/-Std (kein Frame-min/max),
+# darum ist global_min/max die Lauf-zu-Lauf-Spanne der Frame-Mittel (DD#3).
+# (prefix, src_mean_col, src_std_col)  – src-Spalten stammen aus der Summary-CSV
+_CENTROID_SPECS = [
+    ("centroid_dev_px", "centroid_dev_mean_px", "centroid_dev_std_px"),
+    ("centroid_dev_mm", "centroid_dev_mean_mm", "centroid_dev_std_mm"),
 ]
 
-# Spalten der Aggregations-CSV
+# Inferenzzeit: 4 Stats (avg/min/max/range) UEBER die Laeufe.
+# Quellspalte in der Summary-CSV (V2 klaert evtl. Umbenennung/Ergaenzung upstream).
+_INFER_SRC = "inference_ms_mean"
+_INFER_OUT = "inference_ms"
+
+
+# Spalten der Aggregations-CSV (Reihenfolge = Ausgabe-Reihenfolge)
 def _agg_cols():
-    cols = ["recording", "eval_split", "domain_label", "n_frames_avg"]
-    for m in _METRIC_COLS:
+    cols = ["recording", "eval_split", "domain_label", "n_frames"]
+    for m in _SEG_METRICS:
         for stat in ("avg", "min", "max", "range"):
             cols.append(f"{m}_{stat}")
+    for prefix, _, _ in _CENTROID_SPECS:
+        cols += [
+            f"{prefix}_avg",
+            f"{prefix}_global_min",
+            f"{prefix}_global_max",
+            f"{prefix}_std_avg",
+        ]
+    for stat in ("avg", "min", "max", "range"):
+        cols.append(f"{_INFER_OUT}_{stat}")
     return cols
 
 
@@ -97,17 +124,52 @@ def load_run_csv(run_index: int) -> list[dict]:
 # AGGREGATION
 # ===========================================================================
 
+def _collect(rows: list[dict], col: str) -> list[float]:
+    """Endliche float-Werte einer Spalte ueber alle Laeufe (NaN/leer uebersprungen)."""
+    vals = []
+    for r in rows:
+        v = r.get(col, "")
+        try:
+            f = float(v)
+        except (ValueError, TypeError):
+            continue
+        if f == f:  # NaN-Filter
+            vals.append(f)
+    return vals
+
+
+def _stats_over_runs(vals: list[float]) -> dict | None:
+    """avg/min/max/range UEBER die Laeufe; None wenn keine Werte."""
+    if not vals:
+        return None
+    arr = np.array(vals, dtype=float)
+    return {
+        "avg":   float(np.mean(arr)),
+        "min":   float(np.min(arr)),
+        "max":   float(np.max(arr)),
+        "range": float(np.max(arr) - np.min(arr)),
+    }
+
+
+def _fmt6(x: float) -> str:
+    return f"{x:.6f}"
+
+
 def aggregate(all_rows: list[list[dict]]) -> list[dict]:
     """
     all_rows[k] = Liste von rows fuer Lauf k+1.
     Gibt Liste von agg.-Dicts (eine Zeile pro Aufnahme) zurueck.
+
+    Aggregationsebene: die Summary-CSV liefert je Lauf bereits Frame-Mittel
+    (centroid_dev_mean_*) und Frame-Std (centroid_dev_std_*). Hier wird nur
+    noch UEBER die 3 Laeufe aggregiert (Reproduzierbarkeit, DD#3), nicht erneut
+    ueber Frames.
     """
     # Gruppe: recording -> liste von rows (eine je Lauf)
     by_rec: dict[str, list[dict]] = defaultdict(list)
     for run_rows in all_rows:
         for row in run_rows:
-            rec = row["recording"]
-            by_rec[rec].append(row)
+            by_rec[row["recording"]].append(row)
 
     agg_results = []
     for rec in _ALL_RECORDINGS:
@@ -117,38 +179,41 @@ def aggregate(all_rows: list[list[dict]]) -> list[dict]:
             continue
 
         eval_split = rows[0].get("eval_split", "?")
-        label = _domain_label(rec, eval_split)
+        label      = _domain_label(rec, eval_split)
 
-        # n_frames: Durchschnitt ueber Laeufe (sollte identisch sein)
-        n_frames_vals = [float(r["n_frames"]) for r in rows if r.get("n_frames")]
-        n_frames_avg = np.mean(n_frames_vals) if n_frames_vals else float("nan")
+        # n_frames identisch ueber Laeufe (gleiches Testset / gleiche valide Frames)
+        n_frames_vals = _collect(rows, "n_frames")
+        n_frames = int(round(np.mean(n_frames_vals))) if n_frames_vals else 0
 
         agg = {
             "recording":    rec,
             "eval_split":   eval_split,
             "domain_label": label,
-            "n_frames_avg": f"{n_frames_avg:.1f}",
+            "n_frames":     n_frames,
         }
 
-        for m in _METRIC_COLS:
-            vals = []
-            for r in rows:
-                v = r.get(m, "")
-                try:
-                    vals.append(float(v))
-                except (ValueError, TypeError):
-                    pass
+        # ── Segmentierung: avg/min/max/range ueber Laeufe ──────────────────
+        for m in _SEG_METRICS:
+            s = _stats_over_runs(_collect(rows, m))
+            for stat in ("avg", "min", "max", "range"):
+                agg[f"{m}_{stat}"] = _fmt6(s[stat]) if s else "nan"
 
-            if not vals:
-                for stat in ("avg", "min", "max", "range"):
-                    agg[f"{m}_{stat}"] = "nan"
-                continue
+        # ── Centroid: avg/global_min/global_max (Frame-Mittel) + std_avg ───
+        for prefix, src_mean, src_std in _CENTROID_SPECS:
+            s_mean   = _stats_over_runs(_collect(rows, src_mean))
+            std_vals = _collect(rows, src_std)
+            std_avg  = float(np.mean(std_vals)) if std_vals else None
 
-            arr = np.array(vals, dtype=float)
-            agg[f"{m}_avg"]   = f"{np.mean(arr):.6f}"
-            agg[f"{m}_min"]   = f"{np.min(arr):.6f}"
-            agg[f"{m}_max"]   = f"{np.max(arr):.6f}"
-            agg[f"{m}_range"] = f"{np.max(arr) - np.min(arr):.6f}"
+            agg[f"{prefix}_avg"]        = _fmt6(s_mean["avg"]) if s_mean else "nan"
+            agg[f"{prefix}_global_min"] = _fmt6(s_mean["min"]) if s_mean else "nan"
+            agg[f"{prefix}_global_max"] = _fmt6(s_mean["max"]) if s_mean else "nan"
+            agg[f"{prefix}_std_avg"]    = _fmt6(std_avg) if std_avg is not None else "nan"
+
+        # ── Inferenzzeit: avg/min/max/range ueber Laeufe ───────────────────
+        # leer, falls Summary-CSV keine Zeitspalte enthaelt (V2 klaert das)
+        s_inf = _stats_over_runs(_collect(rows, _INFER_SRC))
+        for stat in ("avg", "min", "max", "range"):
+            agg[f"{_INFER_OUT}_{stat}"] = _fmt6(s_inf[stat]) if s_inf else ""
 
         agg_results.append(agg)
 
@@ -211,11 +276,11 @@ def print_bewertungsmatrix(agg_results: list[dict], n_runs: int) -> None:
         rec   = r["recording"]
         lbl   = r["domain_label"]
         sep   = "  |" if "In-Domain" in lbl else "   "
-        dpxa  = _f(r.get("centroid_dev_mean_px_avg"), fmt=".3f")
-        dpxr  = _f(r.get("centroid_dev_mean_px_range"), fmt=".3f")
-        dmma  = _f(r.get("centroid_dev_mean_mm_avg"), fmt=".4f")
-        dmmr  = _f(r.get("centroid_dev_mean_mm_range"), fmt=".4f")
-        ms    = _f(r.get("inference_ms_mean_avg"), fmt=".1f")
+        dpxa  = _f(r.get("centroid_dev_px_avg"), fmt=".3f")
+        dpxr  = _f(_run_spread(r, "centroid_dev_px"), fmt=".3f")
+        dmma  = _f(r.get("centroid_dev_mm_avg"), fmt=".4f")
+        dmmr  = _f(_run_spread(r, "centroid_dev_mm"), fmt=".4f")
+        ms    = _f(r.get("inference_ms_avg"), fmt=".1f")
         print(f"{sep} {rec:<44} {lbl:<22}"
               f" {dpxa:>10} {dpxr:>10}"
               f" {dmma:>10} {dmmr:>10}"
@@ -237,6 +302,16 @@ def _f(v, fmt=".4f"):
         return f"{float(v):{fmt}}"
     except (ValueError, TypeError):
         return str(v)
+
+
+def _run_spread(r: dict, prefix: str):
+    """Lauf-zu-Lauf-Spanne (global_max - global_min) fuer die Konsolenanzeige."""
+    lo = r.get(f"{prefix}_global_min")
+    hi = r.get(f"{prefix}_global_max")
+    try:
+        return f"{float(hi) - float(lo):.6f}"
+    except (ValueError, TypeError):
+        return None
 
 
 # ===========================================================================

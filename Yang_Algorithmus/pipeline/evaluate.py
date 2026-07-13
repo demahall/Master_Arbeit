@@ -129,11 +129,6 @@ def measure_inference_time(
 
     return elapsed_ms
 
-def _parse_frame_nr(image_id: str) -> int:
-    """'Y Camera-000001.tif' → -1,  'Y Camera000001.tif' → 1.  Kein Muster → 0."""
-    m = re.search(r'(-?\d+)\.tif$', image_id)
-    return int(m.group(1)) if m else 0
-
 
 def _centroid_512_to_1024(
     cx: float, cy: float,
@@ -160,140 +155,6 @@ def _centroid_512_to_1024(
     act_w = min(orig_w, x1 + cw) - x1
     act_h = min(orig_h, y1 + ch) - y1
     return cx * act_w / image_size + x1, cy * act_h / image_size + y1
-
-
-# ===========================================================================
-# CSV-EXPORT: Mittelpunkte des Testsets (für validierung.py)
-# ===========================================================================
-
-@torch.no_grad()
-def export_test_centroids_csv(
-        model: nn.Module,
-        test_loader: DataLoader,
-        device: torch.device,
-        checkpoint_dir: Path,
-        threshold: float = 0.5,
-        filename: str = "yang_centroids_test.csv",
-        crop_config: Optional[dict] = None,
-        orig_w: int = 1024,
-        orig_h: int = 1024,
-) -> Path:
-    """
-    Exportiert Käfig-Mittelpunkte des Testsets als CSV.
-
-    Für jedes Testbild wird gemessen:
-        1. Modell-Inferenz (Forward Pass)             → pred_binary
-        2. Kreisfit auf die Segmentierungsmaske        → (cx, cy)
-        3. Gesamtzeit Schritt 1+2                      → inferenz_zeit_ms
-
-    Die Gesamtzeit entspricht dem, was in der Praxis pro Bild anfällt:
-    Vorverarbeitung (Resize, Normalisierung) ist im DataLoader und
-    wird nicht mitgezählt, da sie für alle Methoden gleich ist.
-
-    CSV-Spalten (kompatibel mit Ouellet-CSV in validierung.py):
-        filename        : echter Dateiname (z.B. 'Y Camera-000001.tif')
-        frame_nr        : Vorzeichenbehafteter Frame-Index (negativ = vor Trigger)
-        x_center        : Vorhergesagter Mittelpunkt x [Original-px, 0–1024] (crop_config→512→1024)
-        y_center        : Vorhergesagter Mittelpunkt y [Original-px, 0–1024]
-        inferenz_zeit_ms: Inferenz + Kreisfit [ms]
-
-    Eingang
-    -------
-    model          : trainiertes SAMUNet (bereits auf device)
-    test_loader    : DataLoader des Testsets (shuffle=False, kein Augmentation)
-    device         : torch.device
-    checkpoint_dir : Zielordner (CSV wird dort abgelegt)
-    threshold      : Binärisierungsschwelle für Cage-Wahrscheinlichkeit
-    filename       : Ausgabedateiname
-
-    Rückgabe
-    --------
-    Path zur gespeicherten CSV-Datei
-    """
-    model.eval()
-    checkpoint_dir = Path(checkpoint_dir)
-    checkpoint_dir.mkdir(parents=True, exist_ok=True)
-    csv_path = checkpoint_dir / filename
-
-    n_batches = len(test_loader)
-    print(f"\n{'─' * 55}")
-    print(f"  CSV-Export: Yang-Mittelpunkte (Testset)")
-    print(f"  Batches:   {n_batches}")
-    print(f"  Schwelle:  {threshold}")
-    print(f"  Ziel:      {csv_path}")
-    print(f"{'─' * 55}")
-
-    rows_written = 0
-    rows_skipped = 0  # Bilder ohne gültigen Mittelpunkt (Maske leer)
-
-    with open(csv_path, 'w', newline='', encoding='utf-8') as f:
-        writer = csv.writer(f)
-        writer.writerow(['filename', 'frame_nr', 'x_center', 'y_center', 'inferenz_zeit_ms'])
-
-        for batch_idx, batch in enumerate(test_loader):
-            images = batch['image'].to(device)  # [B, 3, 512, 512]
-            meta_list = batch['meta']  # dict of lists nach DataLoader-Collation
-            image_ids = meta_list['image_id']  # list[str], Länge B
-
-            B = images.shape[0]
-
-            # ── Inferenz: gesamter Batch auf einmal (GPU-Effizienz) ──────────
-            # Timing pro Bild: Batch-Zeit / B
-            if device.type == 'cuda':
-                torch.cuda.synchronize()
-            t_infer_start = time.perf_counter()
-
-            pred = model(images)  # [B, 2, 512, 512] Sigmoid
-            cage_prob = pred[:, 1, :, :]  # [B, 512, 512]
-            pred_bin = (cage_prob > threshold).cpu().numpy().astype(np.uint8)
-
-            if device.type == 'cuda':
-                torch.cuda.synchronize()
-            t_infer_end = time.perf_counter()
-
-            infer_ms_per_image = (t_infer_end - t_infer_start) * 1000.0 / B
-
-            # ── Pro Bild: Kreisfit + Zeitmessung ────────────────────────────
-            for b in range(B):
-                image_id = image_ids[b]
-                frame_nr = _parse_frame_nr(image_id)
-
-                t_centroid_start = time.perf_counter()
-                cx, cy = extract_centroid_from_mask(pred_bin[b])
-                t_centroid_end = time.perf_counter()
-
-                centroid_ms = (t_centroid_end - t_centroid_start) * 1000.0
-                total_ms_per_image = infer_ms_per_image + centroid_ms
-
-                if cx is None:
-                    # Modell hat keinen Käfig segmentiert → kein gültiger Mittelpunkt
-                    rows_skipped += 1
-                    print(f"  [WARN] Frame {image_id}: kein Mittelpunkt (leere Maske)")
-                    writer.writerow([image_id, frame_nr, '', '', f"{total_ms_per_image:.4f}"])
-                    continue
-
-                # Rückskalierung 512-Crop → 1024-Original-Bildraum (DD#29)
-                cx_out, cy_out = _centroid_512_to_1024(
-                    cx, cy, crop_config, orig_w=orig_w, orig_h=orig_h
-                )
-                writer.writerow([
-                    image_id,
-                    frame_nr,
-                    f"{cx_out:.4f}",
-                    f"{cy_out:.4f}",
-                    f"{total_ms_per_image:.4f}",
-                ])
-                rows_written += 1
-
-            # Fortschritt
-            if (batch_idx + 1) % max(1, n_batches // 10) == 0 or batch_idx == n_batches - 1:
-                print(f"  [{batch_idx + 1:4d}/{n_batches}] "
-                      f"geschrieben: {rows_written}, übersprungen: {rows_skipped}")
-
-    print(f"\n  Fertig: {rows_written} Zeilen exportiert"
-          f"{f', {rows_skipped} ohne Mittelpunkt' if rows_skipped else ''}.")
-    print(f"  CSV gespeichert: {csv_path}\n")
-    return csv_path
 
 
 # ===========================================================================
@@ -518,7 +379,10 @@ def evaluate_recording_cross_domain(
                       K1 (Source): 10%-Testsplit-frame_nrs; K3 (Target): alle validen
     crop_config     : dict mit crop_center_x/y, crop_width/height (DD#29); None = Vollbild
     orig_size       : (orig_h, orig_w) – Standard (1024, 1024) für alle Aufnahmen
-    out_csv         : Pfad für per-Frame-CSV; None = kein Export
+    out_csv         : Pfad für per-Frame-CSV; None = kein Export.
+                      Spalten (V2): frame_nr, x_center, y_center [1024-px],
+                      inference_ms [Forward-Pass + Kreisfit]. Abweichung/Holland-GT
+                      werden NICHT geschrieben – nur intern für die Summary genutzt.
 
     Rückgabe
     --------
@@ -643,7 +507,9 @@ def evaluate_recording_cross_domain(
         gt_cxs    = [float(v) for v in batch["gt_cx"]]
         gt_cys    = [float(v) for v in batch["gt_cy"]]
 
-        # Timing für K2 (Laufzeit)
+        # Timing K2 (Laufzeit): Forward-Pass pro Bild (Batch-Zeit / B), cuda.sync
+        # vor/nach. Der Kreisfit wird pro Frame separat gemessen und addiert –
+        # inference_ms = Forward-Pass + Kreisfit (exkl. Preprocessing/Resize).
         if device.type == 'cuda':
             torch.cuda.synchronize()
         t0       = time.perf_counter()
@@ -652,22 +518,27 @@ def evaluate_recording_cross_domain(
         pred_bin = (cage_p > threshold).long()
         if device.type == 'cuda':
             torch.cuda.synchronize()
-        infer_ms_list.append((time.perf_counter() - t0) * 1000.0 / images.shape[0])
+        infer_ms_per_image = (time.perf_counter() - t0) * 1000.0 / images.shape[0]
 
         bm = compute_batch_metrics(pred_bin, masks_gt)
         all_metrics.append(bm)
 
         for i in range(images.shape[0]):
             mask_np = pred_bin[i].cpu().numpy().astype(np.uint8)
-            cx_512, cy_512 = extract_centroid_from_mask(mask_np)
 
+            # inference_ms = Forward-Pass (per-Bild) + Kreisfit (Contour + Centroid)
+            t_fit = time.perf_counter()
+            cx_512, cy_512 = extract_centroid_from_mask(mask_np)
+            fit_ms   = (time.perf_counter() - t_fit) * 1000.0
+            total_ms = infer_ms_per_image + fit_ms
+            infer_ms_list.append(total_ms)
+
+            # per-Frame-CSV (V2): frame_nr, x_center, y_center (1024-Space), inference_ms
             row = {
-                "frame_nr":   int(frame_nrs[i]),
-                "gt_cx_1024": gt_cxs[i],
-                "gt_cy_1024": gt_cys[i],
-                "x_center_512":  "", "y_center_512":  "",
-                "x_center_1024": "", "y_center_1024": "",
-                "deviation_px":  "", "deviation_mm":  "",
+                "frame_nr":     int(frame_nrs[i]),
+                "x_center":     "",
+                "y_center":     "",
+                "inference_ms": f"{total_ms:.4f}",
             }
 
             if cx_512 is not None:
@@ -675,25 +546,21 @@ def evaluate_recording_cross_domain(
                     cx_512, cy_512, crop_config, orig_w=orig_w, orig_h=orig_h,
                     image_size=image_size,
                 )
+                # Abweichung nur INTERN fuer die Summary (nicht ins per-Frame-CSV):
+                # GT = Holland cage_outer aus der .mat (DD#34), Join per frame_nr (DD#15).
                 dev_px = float(np.sqrt((cx_1024 - gt_cxs[i])**2 +
                                        (cy_1024 - gt_cys[i])**2))
-                dev_mm = dev_px * pixel_to_mm if not np.isnan(pixel_to_mm) else float("nan")
-                row.update({
-                    "x_center_512":  f"{cx_512:.4f}",  "y_center_512":  f"{cy_512:.4f}",
-                    "x_center_1024": f"{cx_1024:.4f}", "y_center_1024": f"{cy_1024:.4f}",
-                    "deviation_px":  f"{dev_px:.4f}",  "deviation_mm":  f"{dev_mm:.6f}",
-                })
                 dev_px_list.append(dev_px)
+                row["x_center"] = f"{cx_1024:.4f}"
+                row["y_center"] = f"{cy_1024:.4f}"
 
             per_frame_rows.append(row)
 
-    # ── per-Frame CSV ───────────────────────────────────────────────────────
+    # ── per-Frame CSV (V2: frame_nr, x_center, y_center, inference_ms) ───────
     if out_csv is not None:
         out_csv = Path(out_csv)
         out_csv.parent.mkdir(parents=True, exist_ok=True)
-        _cols = ["frame_nr", "x_center_512", "y_center_512",
-                 "x_center_1024", "y_center_1024",
-                 "gt_cx_1024", "gt_cy_1024", "deviation_px", "deviation_mm"]
+        _cols = ["frame_nr", "x_center", "y_center", "inference_ms"]
         with open(out_csv, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(_cols)

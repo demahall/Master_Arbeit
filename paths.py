@@ -16,14 +16,14 @@ OUELLET_DIR = BASE_DIR / "Output_Data" / "Ouellet_Algorithmus" # NPZ + CSV je Au
 
 # ── Aufnahme-Konventionen (SSOT, DD#1) ───────────────────────────────────────
 # Vollständige Ordnernamen (inkl. _001_OK-Suffix) relativ zu BASE_TIF_DIR
-SOURCE_RECORDING  = "GMNL_127N_6-5k_noAir_001_OK"
+SOURCE_RECORDING  = "GMNL_127N_6-5k_noAir_001_OK" # -> Aufnahme_0
 TARGET_RECORDINGS = [
-    "GMNS_6_5k_127N_noAir_norattle_001_OK",   # kontrollierter L→S
-    "GMNL_127N_6-5k_Air_001_OK",
-    "GMNS_6_5k_127N_withAir_tickle_001_OK",
-    "GMNS_6_5k_221_noAir_001_OK",
-    "GMNS_6_5k_221_withAir_001_OK",
-    "GMNL_127N_7-5k_Air_001_OK",
+    "GMNS_6_5k_127N_noAir_norattle_001_OK",   # kontrollierter L→S  -> Aufnahme_1
+    "GMNL_127N_6-5k_Air_001_OK", # -> Aufnahme_2
+    "GMNS_6_5k_127N_withAir_tickle_001_OK", # -> Aufnahme_3
+    "GMNS_6_5k_221_noAir_001_OK", # -> Aufnahme_4
+    "GMNS_6_5k_221_withAir_001_OK", # -> Aufnahme_5
+    "GMNL_127N_7-5k_Air_001_OK", # -> Aufnahme_6
 ]
 
 # ── Yang Algorithmus ──────────────────────────────────────────────────────────

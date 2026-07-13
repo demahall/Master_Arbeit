@@ -16,11 +16,11 @@ Verwendung (aus Projektstamm):
     python Yang_Algorithmus/mittelpunkt_csv.py --checkpoint <pfad>
 
 CSV-Spalten:
-    filename          Echter Dateiname (z.B. 'Y Camera-000001.tif')
-    frame_nr          Vorzeichenbehafteter Frame-Index (aus Dateiname; negativ = vor Trigger)
-    x_center          Mittelpunkt x [Original-px, 0–1024]
-    y_center          Mittelpunkt y [Original-px, 0–1024]
-    inferenz_zeit_ms  Inferenz + Kreisfit pro Bild [ms]
+    filename      Echter Dateiname (z.B. 'Y Camera-000001.tif')
+    frame_nr      Vorzeichenbehafteter Frame-Index (aus Dateiname; negativ = vor Trigger)
+    x_center      Mittelpunkt x [Original-px, 0–1024]
+    y_center      Mittelpunkt y [Original-px, 0–1024]
+    inference_ms  Forward-Pass + Kreisfit pro Bild [ms] (exkl. Preprocessing/Resize)
 """
 
 from __future__ import annotations
@@ -267,7 +267,7 @@ def run_inference(
 
     with open(output_csv, 'w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
-        writer.writerow(['filename', 'frame_nr', 'x_center', 'y_center', 'inferenz_zeit_ms'])
+        writer.writerow(['filename', 'frame_nr', 'x_center', 'y_center', 'inference_ms'])
 
         for batch in tqdm(loader, desc='SAM-UNet Inferenz', unit='batch'):
             images    = batch['image'].to(device)   # [B, 3, H, W]
@@ -290,6 +290,7 @@ def run_inference(
             infer_ms_per_img = (time.perf_counter() - t0) * 1000.0 / B
 
             # Pro Bild: Kreisfit + Koordinaten-Rückskalierung
+            # inference_ms = Forward-Pass (infer_ms_per_img) + Kreisfit (centroid_ms).
             for i in range(B):
                 image_id = image_ids[i]
                 frame_nr = _parse_frame_nr(image_id)
@@ -300,7 +301,7 @@ def run_inference(
                 total_ms = infer_ms_per_img + centroid_ms
 
                 if cx_net is None:
-                    writer.writerow([image_id, frame_nr, '', '', f"{total_ms:.3f}"])
+                    writer.writerow([image_id, frame_nr, '', '', f"{total_ms:.4f}"])
                     n_empty += 1
                     continue
 
@@ -323,7 +324,7 @@ def run_inference(
                 writer.writerow([
                     image_id, frame_nr,
                     f"{cx:.4f}", f"{cy:.4f}",
-                    f"{total_ms:.3f}",
+                    f"{total_ms:.4f}",
                 ])
                 n_ok += 1
 
