@@ -49,7 +49,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mat_loader.eval_params import EvalParams, explore_mat
 from mat_loader.frame_alignment import build_alignment_from_frame_nrs, get_valid_frames
-from paths import SOURCE_RECORDING, TARGET_RECORDINGS, get_output_dir
+from paths import RECORDINGS_BY_NAME, get_output_dir
 
 
 # ===========================================================================
@@ -68,22 +68,23 @@ def get_canonical_test_fnrs(mat_path) -> "set[int] | None":
     Target (train_count=1000, test_fraction=0.0): Rest nach 1000 Train, kein Val.
 
     Gibt None zurueck (mit Warnung), wenn die Aufnahme nicht in paths.py
-    (SOURCE_RECORDING/TARGET_RECORDINGS) bekannt ist oder metadata.csv fehlt –
-    in dem Fall wird NICHT gefiltert (Fallback: alle Frames der CSVs).
+    (RECORDINGS) bekannt ist oder metadata.csv fehlt – in dem Fall wird
+    NICHT gefiltert (Fallback: alle Frames der CSVs).
     """
     from Yang_Algorithmus.tools.mittelpunkt_csv import _get_test_split_frames
 
     recording_dir = Path(mat_path).resolve().parent.parent.parent
     name = recording_dir.name
 
-    if name == SOURCE_RECORDING:
-        train_count, test_fraction = 900, 0.10
-    elif name in TARGET_RECORDINGS:
-        train_count, test_fraction = 1000, 0.0
-    else:
-        print(f"  [WARN] Aufnahme '{name}' nicht in SOURCE_RECORDING/TARGET_RECORDINGS "
-              f"(paths.py) – kein kanonischer Test-Split, es wird NICHT gefiltert.")
+    info = RECORDINGS_BY_NAME.get(name)
+    if info is None:
+        print(f"  [WARN] Aufnahme '{name}' nicht in RECORDINGS (paths.py) "
+              f"– kein kanonischer Test-Split, es wird NICHT gefiltert.")
         return None
+    if info["role"] == "source":
+        train_count, test_fraction = 900, 0.10
+    else:
+        train_count, test_fraction = 1000, 0.0
 
     out_dir = get_output_dir('yang', recording_dir)
     try:

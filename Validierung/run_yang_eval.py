@@ -39,8 +39,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from paths import (BASE_TIF_DIR, MASK_DIR, SOURCE_RECORDING, TARGET_RECORDINGS,
-                   get_output_dir)
+from paths import MASK_DIR, RECORDINGS, get_output_dir
 from Yang_Algorithmus.pipeline.evaluate import evaluate_recording_cross_domain
 from Yang_Algorithmus.tools.crop_selector import load_crop_for_recording
 
@@ -95,7 +94,7 @@ def find_checkpoint(run_index: int, method: str = "sup") -> Path:
         f"Erwartet: {exact}\n"
         f"Modell zuerst trainieren:\n"
         f"  python -m Yang_Algorithmus.run "
-        f"--source_recording {SOURCE_RECORDING} --epochs 600 "
+        f"--source_recording {RECORDINGS['A']['name']} --epochs 600 "
         f"--init_seed {run_index} --run_index {run_index} --skip-crop-confirm"
     )
 
@@ -105,9 +104,24 @@ def find_checkpoint(run_index: int, method: str = "sup") -> Path:
 # ===========================================================================
 
 def _get_test_split(recording_dir: Path, out_dir: Path) -> set:
-    """Testset-frame_nrs via split_seed=42 (identisch ueber alle 3 Laeufe)."""
+    """K1 Source-Testset-frame_nrs (Rest nach train_count=900 + 15% Val, split_seed=42, DD#3)."""
     from Yang_Algorithmus.tools.mittelpunkt_csv import _get_test_split_frames
     return _get_test_split_frames(recording_dir, out_dir, split_seed=42)
+
+
+def _get_target_test_split(recording_dir: Path, out_dir: Path) -> set:
+    """
+    K3 Target-Testset-frame_nrs fuer APMT (Rest nach train_count=1000, split_seed=42, DD#3/#37).
+
+    Identisch zum Split, den training_apmt.py beim Training zurueckhaelt
+    (self.target_test_image_ids) – notwendig, um Leckage bei der APMT-Auswertung
+    zu vermeiden (DD#38): der APMT-Teacher hat die restlichen ~ Frames bereits
+    als unlabeled Input trainiert, nicht aber diese Testmenge.
+    """
+    from Yang_Algorithmus.tools.mittelpunkt_csv import _get_test_split_frames
+    return _get_test_split_frames(
+        recording_dir, out_dir, split_seed=42, train_count=1000, test_fraction=0.0,
+    )
 
 
 # ===========================================================================
@@ -126,7 +140,11 @@ def eval_recording(
 
     eval_split:
         "K1_source" → eval_frame_set = Testsplit (Rest nach train_count=900 + 15% Val, DD#3, split_seed=42)
-        "K3_target" → eval_frame_set = None (alle validen Holland-Frames)
+        "K3_target" → method='sup':  eval_frame_set = None (alle validen Holland-Frames;
+                                      Supervised-Checkpoint sieht Target nie, keine Leckage, DD#38)
+                      method='apmt': eval_frame_set = Target-Testset (Rest nach train_count=1000,
+                                      DD#3/#37/#38 — vermeidet Leckage, da der APMT-Teacher die
+                                      restlichen Frames bereits als unlabeled Input trainiert hat)
     """
     out_dir = get_output_dir('yang', recording_dir)
     crop_config, _ = load_crop_for_recording(recording_dir, out_dir)
@@ -136,6 +154,11 @@ def eval_recording(
         print(f"  [K1] eval_frame_set: @test_split (split_seed=42) berechnen...")
         eval_frame_set = _get_test_split(recording_dir, out_dir)
         print(f"  [K1] Testset: {len(eval_frame_set)} Frames")
+    elif eval_split == "K3_target" and method == "apmt":
+        print(f"  [K3] method=apmt → eval_frame_set: @target_test_split "
+              f"(train_count=1000, split_seed=42) berechnen, um Leckage zu vermeiden...")
+        eval_frame_set = _get_target_test_split(recording_dir, out_dir)
+        print(f"  [K3] Target-Testset: {len(eval_frame_set)} Frames")
 
     perframe_csv = out_dir / f"yang_eval{_tag(method)}_run{run_index}_perframe.csv"
 
@@ -254,20 +277,18 @@ def main(args_list=None) -> list[dict]:
 
     all_results: list[dict] = []
 
-    # ── K1: Source In-Domain (Testsplit, DD#3: Rest nach train_count=900 + 15% Val) ──
-    src_dir = BASE_TIF_DIR / SOURCE_RECORDING
-    if args.only is None or args.only == SOURCE_RECORDING:
-        print(f"\n[1/7] K1 Source: {SOURCE_RECORDING}")
-        r = eval_recording(ckpt, src_dir, "K1_source", run_index, method)
-        all_results.append(r)
-
-    # ── K3: Targets Cross-Domain (alle validen Frames) ────────────────────
-    for idx, rec in enumerate(TARGET_RECORDINGS, start=2):
-        tgt_dir = BASE_TIF_DIR / rec
+    # ── K1 Source (Testsplit, DD#3: Rest nach train_count=900 + 15% Val) /
+    #    K3 Targets (alle validen Frames) – Rollen aus RECORDINGS[letter]["role"] ──
+    for idx, info in enumerate(RECORDINGS.values(), start=1):
+        rec = info["name"]
         if args.only is not None and args.only != rec:
             continue
-        print(f"\n[{idx}/7] K3 Target: {rec}")
-        r = eval_recording(ckpt, tgt_dir, "K3_target", run_index, method)
+        if info["role"] == "source":
+            print(f"\n[{idx}/7] K1 Source: {rec}")
+            r = eval_recording(ckpt, info["path"], "K1_source", run_index, method)
+        else:
+            print(f"\n[{idx}/7] K3 Target: {rec}")
+            r = eval_recording(ckpt, info["path"], "K3_target", run_index, method)
         all_results.append(r)
 
     if not all_results:

@@ -712,7 +712,7 @@ def test_apmt_checkpoint_contains_5_components():
     print("  T-APMT-09 Test 3: Checkpoint enthaelt alle 5 Keys")
     print("=" * 60)
 
-    from training_utils import load_checkpoint
+    from Yang_Algorithmus.pipeline.training_utils import load_checkpoint
 
     with tempfile.TemporaryDirectory() as tmpdir:
         cfg = _SmokeConfig()
@@ -973,7 +973,7 @@ def test_backward_compat_supervised_checkpoint():
         device = torch.device('cpu')
 
         # Erzeuge einen supervised Checkpoint (training.py Format: key='model')
-        from model import SAMUNet
+        from Yang_Algorithmus.pipeline.model import SAMUNet
         sup_model = SAMUNet(in_channels=3, n_classes=2, base=8, use_sam=False)
         save_checkpoint(
             ckpt_path,

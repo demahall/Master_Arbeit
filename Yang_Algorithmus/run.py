@@ -10,14 +10,18 @@ auf Windows den  if __name__ == '__main__': Guard benötigt.
 Verwendung – supervised (bisheriger Modus):
     python -m Yang_Algorithmus.run --source_recording GMNL_127N_6-5k_noAir_001_OK --epochs 600
 
-Verwendung – APMT/WSMT (T-APMT-11):
-    python run.py --mode apmt
-                  --source_recording FAG_M_7.5krpm_203NPL_stable_noAir_001
-                  --target_recording FAG_M_7.5krpm_203NPL_rattling_noAir_001
+Verwendung – APMT/WSMT (T-APMT-11, Buchstaben-Kürzel seit T4):
+    python -m Yang_Algorithmus.run --mode apmt --source A --target B
                   [--epochs 80] [--n_iter 225]
                   [--target_eval_mat "D:\\...\\evalParam.mat"]
                   [--no-use_sam]
                   [--resume checkpoints/checkpoint_epoch_0030.pt]
+
+    --source/--target sind Buchstaben-Kürzel aus RECORDING_LETTERS (paths.py,
+    T1). Sie bestimmen zusammen den experiment_name-Unterordner
+    (T4): experiments/sam_unet_apmt/A_nach_B/run<k>_seed<s>/ – verhindert,
+    dass mehrere Transfer-Tasks (unterschiedliche Targets) sich gegenseitig
+    überschreiben.
 
     --epochs/--n_iter ohne Angabe -> TrainConfig-Default (80/225, 1:1 Yang bei
     n_labeled_train=900, batch_size=4: n_iter=900/4=225, epochs=18000/225=80).
@@ -33,7 +37,7 @@ import sys
 from pathlib import Path
 
 import torch
-from paths import (BASE_TIF_DIR, MASK_DIR, SOURCE_RECORDING,
+from paths import (BASE_TIF_DIR, MASK_DIR, RECORDINGS,
                    get_output_dir, find_mat_file)
 from Yang_Algorithmus.tools.crop_selector import confirm_crop, load_crop_for_recording
 
@@ -62,14 +66,23 @@ def build_parser() -> argparse.ArgumentParser:
         type=str,
         default=None,
         help='Ordnername der gelabelten Source-Aufnahme relativ zu BASE_TIF_DIR '
-             '(z.B. GMNL_127N_6-5k_noAir_001_OK).',
+             '(z.B. GMNL_127N_6-5k_noAir_001_OK). Nur für --mode supervised.',
     )
     parser.add_argument(
-        '--target_recording',
+        '--source',
         type=str,
         default=None,
-        help='Ordnername der ungelabelten Target-Aufnahme relativ zu BASE_TIF_DIR. '
-             'Pflicht für --mode wsmt/apmt.',
+        help='Buchstaben-Kürzel der gelabelten Source-Aufnahme aus RECORDING_LETTERS '
+             '(paths.py, z.B. A). Pflicht für --mode wsmt/apmt; ersetzt --source_recording '
+             'dort und bestimmt zusammen mit --target den experiment_name-Unterordner '
+             '(T4: <arch>_<mode>/<source>_nach_<target>).',
+    )
+    parser.add_argument(
+        '--target',
+        type=str,
+        default=None,
+        help='Buchstaben-Kürzel der ungelabelten Target-Aufnahme aus RECORDING_LETTERS '
+             '(paths.py, z.B. B). Pflicht für --mode wsmt/apmt.',
     )
     parser.add_argument(
         '--target_eval_mat',
@@ -132,6 +145,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     return parser
+
+
+def resolve_source_dir(args) -> Path | None:
+    """
+    Loest den Source-TIF-Ordner aus den CLI-Argumenten auf.
+
+    supervised : --source_recording (voller Name relativ zu BASE_TIF_DIR)
+    wsmt/apmt  : --source (Buchstaben-Kuerzel aus RECORDING_LETTERS, T4)
+
+    Gibt None zurueck, wenn das jeweils zustaendige Argument fehlt oder
+    (bei wsmt/apmt) der Buchstabe unbekannt ist.
+    """
+    if args.mode == 'supervised':
+        if not args.source_recording:
+            return None
+        return Path(BASE_TIF_DIR) / args.source_recording
+    if args.source in RECORDINGS:
+        return RECORDINGS[args.source]['path']
+    return None
 
 
 # ===========================================================================
@@ -219,6 +251,13 @@ def run_supervised(args, device, crop_config):
         cfg_kwargs['epochs'] = args.epochs
     cfg = TrainConfig(**cfg_kwargs)
 
+    from Yang_Algorithmus.pipeline.training_utils import write_run_config
+    config_path = write_run_config(
+        cfg, mode='supervised',
+        extra={'source_recording': args.source_recording},
+    )
+    print(f"  config.json: {config_path}")
+
     print(f"\n{'='*55}")
     print(f"  Phase 3: Training (supervised)")
     print(f"  init_seed={cfg.init_seed}  split_seed={cfg.split_seed}  run_index={cfg.run_index}")
@@ -278,16 +317,19 @@ def run_apmt(args, device, crop_config):
     from Yang_Algorithmus.config import TrainConfig
     from Yang_Algorithmus.pipeline.training_apmt import APMTTrainer
 
-    if not args.source_recording:
-        print("FEHLER: --source_recording muss angegeben werden.")
+    if not args.source or args.source not in RECORDINGS:
+        print(f"FEHLER: --source (Buchstaben-Kürzel aus RECORDING_LETTERS, z.B. A) "
+              f"muss für --mode {args.mode} angegeben werden. "
+              f"Bekannt: {sorted(RECORDINGS)}")
         sys.exit(1)
-    source_dir = Path(BASE_TIF_DIR) / args.source_recording
+    source_dir = RECORDINGS[args.source]['path']
 
-    if args.target_recording is None:
-        print(f"FEHLER: --mode {args.mode} erfordert --target_recording.")
+    if not args.target or args.target not in RECORDINGS:
+        print(f"FEHLER: --mode {args.mode} erfordert --target "
+              f"(Buchstaben-Kürzel aus RECORDING_LETTERS, z.B. B). "
+              f"Bekannt: {sorted(RECORDINGS)}")
         sys.exit(1)
-
-    target_dir = Path(BASE_TIF_DIR) / args.target_recording
+    target_dir = RECORDINGS[args.target]['path']
 
     # ── Config ───────────────────────────────────────────────────────────────
     apmt_flags = {
@@ -296,7 +338,10 @@ def run_apmt(args, device, crop_config):
     }[args.mode]
 
     arch = 'sam_unet' if args.use_sam else 'unet'
-    experiment_name = f"{arch}_{args.mode}"   # e.g. "sam_unet_apmt", "unet_wsmt"
+    # T4: experiment_name traegt Source/Target-Buchstaben, damit mehrere
+    # Transfer-Tasks (unterschiedliche Targets) sich nicht gegenseitig
+    # ueberschreiben: experiments/<arch>_<mode>/<source>_nach_<target>/run<k>_seed<s>/
+    experiment_name = f"{arch}_{args.mode}/{args.source}_nach_{args.target}"
 
     cfg_kwargs = dict(
         mode                = args.mode,
@@ -306,8 +351,8 @@ def run_apmt(args, device, crop_config):
         sigma_noise         = args.sigma_noise,
         temperature         = args.temperature,
         alpha_ema           = args.alpha_ema,
-        source_recording    = args.source_recording or str(source_dir),
-        target_recording    = args.target_recording,
+        source_recording    = RECORDINGS[args.source]['name'],
+        target_recording    = RECORDINGS[args.target]['name'],
         target_eval_mat     = args.target_eval_mat,
         init_seed           = args.init_seed,
         run_index           = args.run_index,
@@ -322,6 +367,12 @@ def run_apmt(args, device, crop_config):
 
     # T-APMT-12: Voraussetzungen pruefen VOR GPU-Allokation
     validate_apmt_preconditions(source_dir, target_dir, cfg)
+
+    # T5: config.json NACH validate_apmt_preconditions (setzt cfg.eval_mode),
+    # damit der geschriebene Snapshot den tatsaechlich verwendeten eval_mode zeigt.
+    from Yang_Algorithmus.pipeline.training_utils import write_run_config
+    config_path = write_run_config(cfg, mode=args.mode)
+    print(f"  config.json: {config_path}")
 
     print(f"\n{'='*55}")
     print(f"  APMT Training  (Modus: {args.mode})")
@@ -348,7 +399,7 @@ def main(args_list=None):
     args   = parser.parse_args(args_list)
 
     # ── Crop-Konfiguration (gemeinsam für alle Modi) ──────────────────────
-    source_dir = Path(BASE_TIF_DIR) / args.source_recording if args.source_recording else None
+    source_dir = resolve_source_dir(args)
     if source_dir is not None:
         output_dir = get_output_dir('yang', source_dir)
         crop_config, crop_source = load_crop_for_recording(source_dir, output_dir)
@@ -403,7 +454,7 @@ if __name__ == '__main__':
         RUN_INDEX = 1      # ← für Lauf 2: 2, für Lauf 3: 3
         INIT_SEED = 1       # ← für Lauf 2: 2, für Lauf 3: 3
         main([
-            '--source_recording', SOURCE_RECORDING,
+            '--source_recording', RECORDINGS['A']['name'],
             '--epochs',           '600',
             '--batch_size',       '4',
             '--num_workers',      '4',

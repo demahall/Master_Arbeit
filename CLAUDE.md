@@ -25,6 +25,7 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 **Open TODOs (priority order):**
 - [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline). ✅ D-1 Fehlerkarte erledigt (01.07.2026) – `diagnostics/error_map.py`.
 - [ ] **DEFERRED (bis Christiane)** – APMT-Code + APMT-Decisions NICHT vor validiertem Baseline (CLAUDE.md „Do NOT: Phase 7")
+- [ ] T6: Evaluation-Pfade für Transfer-Tasks: CSV-Ablage unter MASK_DIR/Transfer_Aufgaben/A_nach_B/ mit per-Frame-CSVs und eval_summary_a_nach_b.csv.
  - [ ] V6 - **Kontaktstellenanalyse (DEFERRED)** – Winkelabhängige Fehleranalyse Ouellet vs. Holland aus Ellipsenparametern; nach Zwischenkolloquium
 
 
@@ -48,8 +49,22 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 
 **Test:** Deferred — Kriterien bei Implementierung definieren.
 
+---
+
+### T6: Evaluation-Pfade für Transfer-Tasks
+Problem: Aktuell gibt es kein Ablagekonzept für APMT-Evaluationsergebnisse.
+Task: Unter MASK_DIR/Transfer_Aufgaben/A_nach_B/ ablegen:
+  - Per-Frame-CSV: {Aufnahme}_{methode}_run_{x}.csv (z.B. B_apmt_run_1.csv)
+  - Summary: eval_summary_a_nach_b.csv (aggregiert über 3 Runs)
+  Format der eval_summary identisch mit supervised eval_summary.
+  Pfadkonstruktion in evaluate.py / mittelpunkt_csv.py anpassen.
+Affected files: evaluate.py, mittelpunkt_csv.py, ggf. aggregate_yang.py
+Test: Nach einem APMT-Run liegen CSVs im korrekten Ordner mit
+  korrektem Namensformat.
+Vorbedingung: T1, T4.
 
 ---
+
 ## Directory Structure
 
 ```
@@ -138,6 +153,24 @@ FAG_M_7.5krpm_203NPL_stable_noAir_001
  │   └── Clearance size: S | M | L (Führungsspiel / manufacturing tolerance)
  └── Bearing manufacturer (e.g. FAG)
 ```
+
+---
+
+## Recording Letter Mapping (T1/T7)
+
+Buchstaben-Kürzel für Ordnernamen und CLI-Eingaben (`RECORDING_LETTERS`/`RECORDINGS` in `paths.py`, DD siehe T1/T2). Verwendet u.a. in `Yang_Algorithmus/run.py` (`--source`/`--target` für `--mode apmt/wsmt`, T4).
+
+| Buchstabe | Voller Name | Klasse (S/L) | Rolle |
+|-----------|--------------|:---:|--------|
+| A | `GMNL_127N_6-5k_noAir_001_OK` | L | Source |
+| B | `GMNS_6_5k_127N_noAir_norattle_001_OK` | S | Target (kontrollierter L→S-Zwilling) |
+| C | `GMNL_127N_6-5k_Air_001_OK` | L | Target |
+| D | `GMNS_6_5k_127N_withAir_tickle_001_OK` | S | Target |
+| E | `GMNS_6_5k_221_noAir_001_OK` | S | Target |
+| F | `GMNS_6_5k_221_withAir_001_OK` | S | Target |
+| G | `GMNL_127N_7-5k_Air_001_OK` | L | Target |
+
+Klasse (S/L) = Führungsspiel, abgeleitet aus dem `GMNS`/`GMNL`-Präfix (`paths.py:_recording_class`). Lookup: `letter_to_path(letter)` → Pfad, `RECORDINGS[letter]` → `{name, path, class, mat_path, role}`, `RECORDINGS_BY_NAME[name]` → derselbe Eintrag über den vollen Namen.
 
 ---
 ## roi_cache.json File Structure
@@ -259,11 +292,14 @@ For method-internal import trees: read the source files directly.
 | Variable | Value |
 |----------|-------|
 | `BASE_TIF_DIR` | `D:/Masterthesis/Ausgewertete_Bilder/GMNS_mit ZhouWerten` |
-| `SOURCE_RECORDING` | `"GMNL_127N_6-5k_noAir_001_OK"` |
-| `TARGET_RECORDINGS` | 6 Aufnahmen, siehe paths.py (alle `_001_OK`-Suffix) |
+| `RECORDINGS` | Zentrales Dict `{Buchstabe: {name, path, class, mat_path, role}}` (T2), siehe [Recording Letter Mapping](#recording-letter-mapping-t1t7) |
+| `RECORDING_LETTERS` | `{Buchstabe: voller Name}` (T1) – SSOT für die Namen in `RECORDINGS` |
+| `ALL_RECORDINGS` | Namensliste, Source zuerst dann Targets (T3), abgeleitet aus `RECORDINGS` |
 | `MASK_DIR` | `D:/Masterthesis/Output_Data/Yang_Algorithmus` |
 | `CHECK_POINT_PATH` | `Yang_Algorithmus/checkpoints/best_model.pt` |
 | `OUELLET_DIR` | `D:/Masterthesis/Output_Data/Ouellet_Algorithmus` |
+
+> `SOURCE_RECORDING`/`TARGET_RECORDINGS` existieren seit T3 nicht mehr (ersetzt durch `RECORDINGS`).
 
 Dynamic path helpers (already implemented):
 ```python
@@ -449,7 +485,25 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 
 38. **`mittelpunkt_csv.py`: `--eval_frame_set` unterstützt `@test_split` (K1 Source) und `@target_test_split` (K3 Target/APMT), 18.07.2026.** `_get_test_split_frames()` ist generalisiert um `train_count`/`test_fraction`-Parameter (Source-Default 900/0.10; Target 1000/0.0). `@target_test_split` berechnet exakt denselben Split, den `training_apmt.py` beim Training zurückhält (`self.target_test_image_ids`) — gedacht für die Auswertung von **APMT-Checkpoints**. **Nicht verwenden für die supervised-Baseline-Cross-Domain-Eval** (`run_yang_eval.py`s K3): der supervised Checkpoint sieht nie Target-Daten, dort bleibt `eval_frame_set=None` (alle validen Frames) korrekt — keine Leckage-Gefahr, da keine Trainingsberührung.
 
-39. **`validierung_drei_methoden.py`: `get_canonical_test_fnrs(mat_path)` filtert Ouellet+Yang-CSV vor dem Plot auf denselben Test-Split (18.07.2026).** Leitet die Aufnahme automatisch aus dem `.mat`-Pfad ab (`<recording_dir>/Evaluation/Data/*.mat`, DD#22-Konvention — kein zusätzliches GUI-Feld nötig, robuster als manuelle Ordnerauswahl im Batch-Modus). Erkennt Source/Target via `paths.SOURCE_RECORDING`/`TARGET_RECORDINGS` und ruft `mittelpunkt_csv._get_test_split_frames()` mit den passenden Parametern auf. Filtert `ouellet_df`/`yang_df` per `frame_nr`-Zugehörigkeit VOR `build_aligned_arrays()`. Unbekannte Aufnahme oder fehlende `metadata.csv` → Warnung, kein Filtern (Fallback: CSVs unverändert wie übergeben).
+39. **`validierung_drei_methoden.py`: `get_canonical_test_fnrs(mat_path)` filtert Ouellet+Yang-CSV vor dem Plot auf denselben Test-Split (18.07.2026, Source/Target-Erkennung aktualisiert 19.07.2026 nach T3).** Leitet die Aufnahme automatisch aus dem `.mat`-Pfad ab (`<recording_dir>/Evaluation/Data/*.mat`, DD#22-Konvention — kein zusätzliches GUI-Feld nötig, robuster als manuelle Ordnerauswahl im Batch-Modus). Erkennt Source/Target via `paths.RECORDINGS_BY_NAME[name]['role']` (DD#45/#46; ersetzt das seit T3 entfernte `paths.SOURCE_RECORDING`/`TARGET_RECORDINGS`) und ruft `mittelpunkt_csv._get_test_split_frames()` mit den passenden Parametern auf. Filtert `ouellet_df`/`yang_df` per `frame_nr`-Zugehörigkeit VOR `build_aligned_arrays()`. Unbekannte Aufnahme oder fehlende `metadata.csv` → Warnung, kein Filtern (Fallback: CSVs unverändert wie übergeben).
+
+40. **`TrainConfig` (config.py, mode=apmt/wsmt) Epoch/Iteration-Defaults 1:1 zu Yang (18.07.2026).** `batch_size=4`, `n_iter=225` (= `n_labeled_train/batch_size` bei `n_labeled_train=900`, konservativer Sicherheitswert nach Abzug invalider/Masken-Problem-Frames), `epochs=80` (= 18000/225; 18000 = Yangs Gesamt-Iterationsbudget `n_iter=30 × epochs=600` bei Yangs `n_labeled=60`). Dadurch entspricht ein "Epoch" — wie bei Yang — exakt einem vollständigen Pass durch die gelabelten Trainingsdaten (900/4 = 225, kein Rest). `save_every_n=5` (statt 10) für feinere Checkpoint-Granularität bei nur 80 Epochs (16 Snapshots ≈ 425 MB, gegenüber 8 Snapshots bei `save_every_n=10`). Gilt nur für `config.py`s `TrainConfig` (APMT/WSMT) — die separate `TrainConfig` in `pipeline/training.py` (Supervised, Default `epochs=200`) ist davon unberührt.
+
+41. **`run.py`: `--epochs`/`--n_iter` Argparse-Default = `None` statt fixem Wert.** `run_supervised()`/`run_apmt()` befüllen `cfg_kwargs` conditional (`if args.epochs is not None: cfg_kwargs['epochs'] = args.epochs`), sodass ohne explizites CLI-Flag der jeweils **eigene** `TrainConfig`-Default greift (Supervised: `pipeline/training.py` Default 200; APMT/WSMT: `config.py` Default 80/225, DD#40). Verhindert, dass ein globaler Argparse-Default den anderen Modus überschreibt.
+
+42. **`run.py` `__main__`-Block: `sys.argv`-Weiche (`if len(sys.argv) > 1: main() else: <hartkodierter B3-Fallback>`), 18.07.2026.** Vorher hat der `__main__`-Block IMMER eine hartkodierte Argument-Liste an `main()` übergeben und damit jede CLI-Eingabe stillschweigend ignoriert (`python -m Yang_Algorithmus.run --mode apmt ...` hätte den B3-Supervised-Batch-Lauf gestartet statt der übergebenen Flags). Fallback (nur bei 0 Argumenten, z.B. Doppelklick) bleibt der ursprüngliche hartkodierte Supervised-B3-Batch-Lauf (DD#7).
+
+43. **`run_yang_eval.py`/`aggregate_yang.py`: `--method` (Default `'sup'`, choices `sup`/`apmt`) taggt alle Output-Dateinamen, 18.07.2026.** `sup` bleibt untagged (Rückwärtskompatibilität zu bereits abgeschlossenen B5-Läufen: `yang_eval_run{k}_perframe.csv`, `yang_eval_summary_run{k}.csv`, `yang_bewertungsmatrix.csv` unverändert). `apmt` erhält Suffix `_apmt`: `yang_eval_apmt_run{k}_perframe.csv`, `yang_eval_summary_apmt_run{k}.csv`, `yang_bewertungsmatrix_apmt.csv`. `find_checkpoint(run_index, method)` sucht je nach `method` in `experiments/sam_unet_supervised/` bzw. `experiments/sam_unet_apmt/`. **Wichtig:** Für `method='apmt'` + `eval_split='K3_target'` wird `eval_frame_set` zwingend auf das Target-Testset gesetzt (`_get_target_test_split()`, äquivalent zu `@target_test_split`, train_count=1000, DD#37/#38) statt `None` — sonst würde K3 auf Frames auswerten, die der APMT-Teacher bereits als unlabeled Input trainiert hat (Leckage). Für `method='sup'` bleibt `eval_frame_set=None` korrekt (DD#38: kein Leckage-Risiko, Supervised-Checkpoint sieht Target nie). `plot_results.py` kennt das `_apmt`-Tag noch **nicht** — liest weiterhin nur die untagged (`sup`) Dateien; Erweiterung für APMT-Plots ist offen.
+
+44. **Labeled-Daten-Zyklus in `training_apmt.py` (`itertools.cycle(train_dl_l)`, T-APMT-09) mischt nur EINMAL zu Trainingsbeginn, nicht pro Epoche — bewusst so belassen (18.07.2026).** `itertools.cycle` iteriert den DataLoader (`shuffle=True`) genau einmal vollständig, cached alle Batches und wiederholt danach exakt dieselbe Reihenfolge endlos (kein Reshuffle pro Epoche). Da `n_iter` jetzt exakt `n_labeled_train/batch_size` entspricht (DD#40, keine krumme Division), deckt der erste — einzige gemischte — Durchlauf bereits exakt eine komplette Epoche ab; jede weitere Epoche wiederholt dieselbe (einmal zufällige) Reihenfolge 1:1, was der Yang-Semantik entspricht (1 Epoch = 1 exakter Pass). Kein Fix nötig, solange `n_iter × batch_size == n_labeled_train` gilt. Das Target/Unlabeled-DataLoader (`train_dl_u`) ist davon nicht betroffen — dort wird pro Epoche ein neuer, frisch gemischter Iterator erzeugt (`for batch_u in train_dl_u:`).
+
+45. **`RECORDING_LETTERS`/`RECORDINGS` in `paths.py`: Buchstaben-Kürzel als SSOT für Aufnahme-Metadaten (T1/T2, 19.07.2026).** `RECORDING_LETTERS` (`{Buchstabe: voller Name}`, A=Source, B–G=Targets) ist die Basis; `RECORDINGS` (`{Buchstabe: {name, path, class, mat_path, role}}`) wird daraus abgeleitet — `class` (S/L) aus dem `GMNS`/`GMNL`-Präfix (`_recording_class()`), `role` (`"source"`/`"target"`) aus Buchstabe A vs. B–G, `mat_path` via `find_mat_file()`. `RECORDINGS_BY_NAME` (`{voller Name: Eintrag}`) ist der Reverse-Lookup für Skripte, die mit Namen statt Buchstaben arbeiten (z.B. Domain-Erkennung über `RECORDINGS_BY_NAME[name]['role']`). `letter_to_path(letter)` löst direkt zum Pfad auf; unbekannte Buchstaben werfen `KeyError` mit Klartext-Meldung. Mapping-Tabelle: siehe [Recording Letter Mapping](#recording-letter-mapping-t1t7).
+
+46. **`SOURCE_RECORDING`/`TARGET_RECORDINGS` existieren seit T3 (19.07.2026) nicht mehr — vollständig durch `RECORDINGS`/`ALL_RECORDINGS` ersetzt, keine deprecated Views.** `ALL_RECORDINGS` (Namensliste, Source zuerst dann Targets, abgeleitet aus `RECORDINGS`) ersetzt das vormals 4× duplizierte lokale `_ALL_RECORDINGS`-Pattern in `aggregate_yang.py`, `aggregate_ouellet.py`, `plot_results.py`, `confirm_crop_all.py`. Domain-/Source-Erkennung (vormals `rec == SOURCE_RECORDING`) läuft jetzt über `RECORDINGS_BY_NAME[rec]['role'] == 'source'` (`plot_results.py`, `validierung_drei_methoden.py`, DD#39). `run_yang_eval.py` iteriert direkt über `RECORDINGS.values()` (ein gemeinsamer Loop für K1 Source + K3 Targets statt vormals zwei getrennten Codepfaden).
+
+47. **`run.py` `--mode apmt/wsmt`: `--source`/`--target` (Buchstaben, T4, 19.07.2026) ersetzen `--source_recording`/`--target_recording` für diese Modi.** `--source_recording` bleibt ausschließlich für `--mode supervised` gültig. `experiment_name` trägt für apmt/wsmt zusätzlich die Source/Target-Buchstaben: `f"{arch}_{mode}/{source}_nach_{target}"` → `experiments/sam_unet_apmt/A_nach_B/run<k>_seed<s>/` (verhindert Kollisionen zwischen mehreren Transfer-Tasks mit unterschiedlichem Target; ergänzt das Pfadschema aus DD#20). `resolve_source_dir(args)` in `run.py` kapselt die modusabhängige Pfad-Auflösung (supervised: `BASE_TIF_DIR / args.source_recording`; apmt/wsmt: `RECORDINGS[args.source]['path']`, `None` bei fehlendem/unbekanntem Buchstaben) — wird sowohl von `main()` (Crop-Konfiguration) als auch von `test_run.py` genutzt.
+
+48. **`write_run_config()` (`training_utils.py`, T5, 19.07.2026) schreibt eine menschenlesbare `config.json` in jeden Run-Ordner.** Serialisiert die komplette `TrainConfig`-Instanz per `dataclasses.asdict()` (funktioniert für beide `TrainConfig`-Varianten: supervised aus `pipeline/training.py` und APMT/WSMT aus `config.py`; `Path`-Felder werden über `json.dump(..., default=str)` serialisiert). `mode` wird immer explizit gesetzt/überschrieben, da die supervised-`TrainConfig` kein eigenes `mode`-Feld besitzt. `run_supervised()` schreibt direkt nach `cfg`-Erstellung (mit `extra={'source_recording': ...}`, da das dort kein Dataclass-Feld ist); `run_apmt()` schreibt NACH `validate_apmt_preconditions()`, damit der Snapshot den tatsächlich ermittelten `eval_mode` zeigt statt nur den Dataclass-Default. Zielordner: `cfg.checkpoint_dir.parent` (der Run-Ordner selbst, nicht `checkpoints/`).
 
 ---
 

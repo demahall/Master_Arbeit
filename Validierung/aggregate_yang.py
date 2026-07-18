@@ -41,10 +41,7 @@ from collections import defaultdict
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from paths import MASK_DIR, SOURCE_RECORDING, TARGET_RECORDINGS
-
-# Aufnahmen-Reihenfolge (K1 zuerst, dann K3 Targets in Reihenfolge aus paths.py)
-_ALL_RECORDINGS = [SOURCE_RECORDING] + list(TARGET_RECORDINGS)
+from paths import MASK_DIR, ALL_RECORDINGS
 
 # L->S-Zwilling: selbe Bedingungen wie Source, nur S-Lagerung statt L
 _L2S_ZWILLING = "GMNS_6_5k_127N_noAir_norattle_001_OK"
@@ -177,7 +174,7 @@ def aggregate(all_rows: list[list[dict]]) -> list[dict]:
             by_rec[row["recording"]].append(row)
 
     agg_results = []
-    for rec in _ALL_RECORDINGS:
+    for rec in ALL_RECORDINGS:
         rows = by_rec.get(rec, [])
         if not rows:
             print(f"  [WARN] Keine Daten fuer Aufnahme: {rec}")

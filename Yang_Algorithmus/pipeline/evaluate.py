@@ -295,6 +295,45 @@ def save_results_csv(results: dict, path: Path):
     print(f"  Ergebnisse gespeichert: {path}")
 
 
+# Format identisch zu run_yang_eval.py's _SUMMARY_COLS (DD#43/yang_eval_summary_run{k}.csv) —
+# T6: gemeinsame Spaltenliste, damit Transfer-Task-Summaries (eval_summary_a_nach_b.csv)
+# und die bestehenden K1/K3-Summaries kompatibel bleiben.
+SUMMARY_COLS = [
+    "run_index", "recording", "eval_split", "n_frames",
+    "accuracy", "precision", "recall", "f1", "iou",
+    "centroid_dev_mean_px", "centroid_dev_std_px",
+    "centroid_dev_mean_mm", "centroid_dev_std_mm",
+    "inference_ms_mean", "pixel_to_mm",
+]
+
+
+def append_summary_row(row: dict, summary_csv: Path) -> None:
+    """
+    Hängt eine Zeile an eine Summary-CSV an (T6), Spalten = SUMMARY_COLS.
+
+    Schreibt den Header nur beim ersten Aufruf (Datei existiert noch nicht).
+    `row` muss zusätzlich zu den evaluate_recording_cross_domain()-Feldern
+    'run_index' und 'eval_split' enthalten. Für Transfer-Tasks entsteht so
+    eine einzige, über mehrere Läufe wachsende Datei (eval_summary_a_nach_b.csv)
+    statt einer separaten Datei pro Lauf.
+    """
+    summary_csv = Path(summary_csv)
+    summary_csv.parent.mkdir(parents=True, exist_ok=True)
+    write_header = not summary_csv.exists()
+    with open(summary_csv, 'a', newline='', encoding='utf-8') as f:
+        writer = csv.writer(f)
+        if write_header:
+            writer.writerow(SUMMARY_COLS)
+        writer.writerow([_fmt_summary_val(row.get(c, "")) for c in SUMMARY_COLS])
+    print(f"  Summary-Zeile angehängt: {summary_csv}")
+
+
+def _fmt_summary_val(v):
+    if isinstance(v, float):
+        return f"{v:.8f}" if v == v else "nan"   # NaN-Check
+    return v
+
+
 # ===========================================================================
 # CROSS-DOMAIN DATASET (Modul-Ebene – nötig für DataLoader num_workers > 0)
 # ===========================================================================
@@ -362,6 +401,9 @@ def evaluate_recording_cross_domain(
     num_workers:     int            = 4,
     orig_size:       tuple          = (1024, 1024),
     out_csv:         Optional[Path] = None,
+    summary_csv:     Optional[Path] = None,
+    run_index:       Optional[int]  = None,
+    eval_split:      Optional[str]  = None,
 ) -> dict:
     """
     Cross-Domain Evaluation für eine Aufnahme (B4).
@@ -384,6 +426,13 @@ def evaluate_recording_cross_domain(
                       Spalten (V3): frame_nr, x_center, y_center, a, b, angle_deg [1024-px],
                       inference_ms [Forward-Pass + Kreisfit]. Abweichung/Holland-GT
                       werden NICHT geschrieben – nur intern für die Summary genutzt.
+    summary_csv     : Pfad für eine wachsende Summary-CSV (T6, z.B. Transfer-Tasks
+                      eval_summary_a_nach_b.csv); None = kein Export. Hängt eine Zeile
+                      an (Spalten: evaluate.SUMMARY_COLS, Format identisch zu
+                      run_yang_eval.py). Erfordert run_index/eval_split (sonst ValueError).
+    run_index       : Lauf-Nummer für die Summary-Zeile (Pflicht wenn summary_csv gesetzt).
+    eval_split      : "K1_source" | "K3_target" für die Summary-Zeile (Pflicht wenn
+                      summary_csv gesetzt).
 
     Rückgabe
     --------
@@ -404,6 +453,12 @@ def evaluate_recording_cross_domain(
     mask_root       = Path(mask_root)
     checkpoint_path = Path(checkpoint_path)
     orig_h, orig_w  = orig_size
+
+    if summary_csv is not None and (run_index is None or eval_split is None):
+        raise ValueError(
+            "summary_csv gesetzt, aber run_index/eval_split fehlen "
+            "(beide Pflicht für eine vollständige Summary-Zeile, T6)."
+        )
 
     # ── Gerät ──────────────────────────────────────────────────────────────
     if device is None:
@@ -478,14 +533,21 @@ def evaluate_recording_cross_domain(
         print(f"  [WARN] {recording_dir.name}: Keine auswertbaren Frames "
               f"(eval_frame_set={len(eval_frame_set) if eval_frame_set else 'alle'}, "
               f"GT-Masken in {mask_dir})")
-        return {
+        empty_result = {
             "recording": recording_dir.name, "n_frames": 0,
             "accuracy": float("nan"), "precision": float("nan"),
             "recall": float("nan"), "f1": float("nan"), "iou": float("nan"),
             "centroid_dev_mean_px": float("nan"), "centroid_dev_std_px": float("nan"),
             "centroid_dev_mean_mm": float("nan"), "centroid_dev_std_mm": float("nan"),
+            "inference_ms_mean": float("nan"),
             "pixel_to_mm": pixel_to_mm,
         }
+        if summary_csv is not None:
+            append_summary_row(
+                {**empty_result, "run_index": run_index, "eval_split": eval_split},
+                summary_csv,
+            )
+        return empty_result
 
     # ── Dataset: TIF + GT-Maske, Crop+Resize auf 512 ─────────────────────────
     ds = _CrossDomainDataset(frame_records, crop_config, image_size)
@@ -605,6 +667,10 @@ def evaluate_recording_cross_domain(
     }
 
     _print_results_cross_domain(result)
+
+    if summary_csv is not None:
+        append_summary_row({**result, "run_index": run_index, "eval_split": eval_split}, summary_csv)
+
     return result
 
 

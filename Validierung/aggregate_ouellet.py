@@ -26,11 +26,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from paths import (BASE_DIR, BASE_TIF_DIR, SOURCE_RECORDING, TARGET_RECORDINGS,
+from paths import (BASE_DIR, BASE_TIF_DIR, ALL_RECORDINGS,
                    get_output_dir, load_mat_from_data_subfolder)
 from mat_loader.frame_alignment import build_frame_alignment, get_valid_frames
-
-_ALL_RECORDINGS = [SOURCE_RECORDING] + list(TARGET_RECORDINGS)
 
 _ERGEBNISSE_DIR = BASE_DIR / "Output_Data" / "Ergebnisse"
 _OUT_CSV        = _ERGEBNISSE_DIR / "ouellet_bewertungsmatrix.csv"
@@ -244,11 +242,11 @@ def main(args_list=None) -> list[dict]:
     out_path = Path(args.out) if args.out else _OUT_CSV
 
     print(f"\n  {'='*60}")
-    print(f"  Ouellet Aggregation – {len(_ALL_RECORDINGS)} Aufnahmen")
+    print(f"  Ouellet Aggregation – {len(ALL_RECORDINGS)} Aufnahmen")
     print(f"  {'='*60}")
 
     results = []
-    for rec in _ALL_RECORDINGS:
+    for rec in ALL_RECORDINGS:
         row = aggregate_recording(rec)
         if row is not None:
             results.append(row)

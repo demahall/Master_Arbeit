@@ -62,7 +62,7 @@ def test_sam_components():
     print("  Test 3: SAM-Komponenten (Gl. 1, 2, 3)")
     print("=" * 60)
 
-    from model import SpatialAttention, ChannelAttention, SAM
+    from Yang_Algorithmus.pipeline.model import SpatialAttention, ChannelAttention, SAM
 
     B, F_l, F_g, H, W = 2, 64, 128, 128, 128
     x = torch.randn(B, F_l, H, W)

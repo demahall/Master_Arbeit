@@ -11,11 +11,15 @@ Enthält:
     save_checkpoint   – Flexibles Checkpoint-Speichern (dict of tensors)
     load_checkpoint   – Checkpoint laden → raw dict
     make_writer       – TensorBoard SummaryWriter erstellen
+    write_run_config  – config.json im Run-Ordner schreiben (T5)
 """
 
+import dataclasses
+import json
 import math
 import torch
 from pathlib import Path
+from typing import Optional
 from torch.utils.tensorboard import SummaryWriter
 
 
@@ -122,6 +126,59 @@ def load_checkpoint(
         teacher.load_state_dict(ckpt['teacher_state_dict'])
     """
     return torch.load(Path(path), map_location=device, weights_only=False)
+
+
+# ===========================================================================
+# RUN-CONFIG (T5)
+# ===========================================================================
+
+def write_run_config(
+    cfg,
+    mode: str,
+    extra: Optional[dict] = None,
+    run_dir: Optional[str | Path] = None,
+) -> Path:
+    """
+    Schreibt eine menschenlesbare config.json in den Run-Ordner (T5).
+
+    Problem: Config steckte bisher nur in .pt-Checkpoints (torch.load nötig,
+    langsam); supervised-Checkpoints hatten gar keine Config. Kein schneller
+    Überblick über einen Run ohne PyTorch-Import möglich.
+
+    Serialisiert alle Felder der TrainConfig-Instanz (dataclasses.asdict –
+    funktioniert für die supervised TrainConfig aus pipeline/training.py
+    UND die APMT/WSMT-TrainConfig aus config.py). Path-Werte werden als
+    String serialisiert (json.dump default=str).
+
+    Parameter
+    ---------
+    cfg     : TrainConfig-Instanz (supervised ODER APMT/WSMT-Variante)
+    mode    : 'supervised' | 'wsmt' | 'apmt' – wird immer gesetzt/überschrieben,
+              da die supervised-TrainConfig kein eigenes mode-Feld besitzt.
+    extra   : Zusätzliche Felder, die nicht Teil der TrainConfig-Dataclass sind
+              (z.B. source_recording für supervised, wo es kein Dataclass-Feld ist).
+    run_dir : Ziel-Ordner (Default: cfg.checkpoint_dir.parent – der Run-Ordner
+              run<k>_seed<s>/, in dem checkpoints/ und runs/ liegen, DD#20).
+              Wird erzeugt, falls er noch nicht existiert.
+
+    Rückgabe
+    --------
+    Path zur geschriebenen config.json
+    """
+    if run_dir is None:
+        run_dir = Path(cfg.checkpoint_dir).parent
+    run_dir = Path(run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    data = dataclasses.asdict(cfg)
+    data['mode'] = mode
+    if extra:
+        data.update(extra)
+
+    out_path = run_dir / 'config.json'
+    with open(out_path, 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=2, ensure_ascii=False, default=str)
+    return out_path
 
 
 # ===========================================================================

@@ -25,12 +25,10 @@ from pathlib import Path
 
 
 
-from paths import BASE_TIF_DIR, SOURCE_RECORDING, TARGET_RECORDINGS, get_output_dir
+from paths import BASE_TIF_DIR, ALL_RECORDINGS, get_output_dir
 from Yang_Algorithmus.tools.crop_selector import (
     CropSelector, CropManager, confirm_crop, load_crop_for_recording,
 )
-
-ALL_RECORDINGS = [SOURCE_RECORDING] + TARGET_RECORDINGS
 
 
 def _default_crop(recording_dir: Path, output_dir: Path) -> dict:

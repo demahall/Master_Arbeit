@@ -49,7 +49,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from paths import (BASE_DIR, BASE_TIF_DIR, MASK_DIR,
-                   SOURCE_RECORDING, TARGET_RECORDINGS,
+                   ALL_RECORDINGS, RECORDINGS_BY_NAME,
                    get_output_dir, load_mat_from_data_subfolder)
 from mat_loader.frame_alignment import build_frame_alignment
 
@@ -59,8 +59,11 @@ _YANG_AGG_CSV     = MASK_DIR / "yang_bewertungsmatrix.csv"
 _OUELLET_AGG_CSV  = _ERGEBNISSE_DIR / "ouellet_bewertungsmatrix.csv"
 
 # ── Aufnahmereihenfolge & Labels ───────────────────────────────────────────────
-_ALL_RECORDINGS = [SOURCE_RECORDING] + list(TARGET_RECORDINGS)
 _L2S_TRANSFER   = "GMNS_6_5k_127N_noAir_norattle_001_OK"
+
+
+def _is_source(rec: str) -> bool:
+    return RECORDINGS_BY_NAME[rec]["role"] == "source"
 
 _SHORT = {
     "GMNL_127N_6-5k_noAir_001_OK":          "L 127N\n6.5k,no Air (Source)",
@@ -149,7 +152,7 @@ def build_merged(
     best_worst_rank: 1 = bester (niedrigster Fehler), 7 = schlechtester.
     """
     rows = []
-    for rec in _ALL_RECORDINGS:
+    for rec in ALL_RECORDINGS:
         y = yang.get(rec)
         o = ouellet.get(rec)
         if y is None or o is None:
@@ -454,7 +457,7 @@ def plot1_centroid_boxplot(
     _YANG_COLORS = ["#0b3d6e", "#1f77b4", "#7ab8e8"]  # dunkel → hell
     _OUL_COLOR   = "#ff7f0e"
 
-    recs = [r for r in _ALL_RECORDINGS if boxplot_data.get(r) is not None]
+    recs = [r for r in ALL_RECORDINGS if boxplot_data.get(r) is not None]
     if not recs:
         print("  [WARN] Plot 1 Boxplot: keine Daten -> übersprungen")
         return
@@ -581,7 +584,7 @@ def plot2a_yang_segmentierung(yang: dict[str, dict], out_path: Path) -> None:
     Zellformat: avg (min–max) über 3 Runs.
     Source-Zeile via midrule abgetrennt; L→S-Transfer markiert.
     """
-    recs = [r for r in _ALL_RECORDINGS if r in yang]
+    recs = [r for r in ALL_RECORDINGS if r in yang]
     lines = [
         r"% Requires package: booktabs",
         r"\begin{table}[htbp]",
@@ -595,7 +598,7 @@ def plot2a_yang_segmentierung(yang: dict[str, dict], out_path: Path) -> None:
 
     for rec in recs:
         row  = yang[rec]
-        name = _rec_name(rec, rec == SOURCE_RECORDING, rec == _L2S_TRANSFER)
+        name = _rec_name(rec, _is_source(rec), rec == _L2S_TRANSFER)
         cells = " & ".join([
             name,
             _tex_metric(row, "accuracy"),
@@ -605,7 +608,7 @@ def plot2a_yang_segmentierung(yang: dict[str, dict], out_path: Path) -> None:
             _tex_metric(row, "iou"),
         ])
         lines.append(f"  {cells} \\\\")
-        if rec == SOURCE_RECORDING:
+        if _is_source(rec):
             lines.append(r"\midrule")
 
     lines += [
@@ -634,7 +637,7 @@ def plot2b_inferenzzeit(
     Je ein gemittelter Wert — Yang über 3 Runs, Ouellet gesamt.
     Keine Run-Statistik (keine min–max).
     """
-    recs = [r for r in _ALL_RECORDINGS if r in yang or r in ouellet]
+    recs = [r for r in ALL_RECORDINGS if r in yang or r in ouellet]
     lines = [
         r"% Requires package: booktabs",
         r"\begin{table}[htbp]",
@@ -647,13 +650,13 @@ def plot2b_inferenzzeit(
     ]
 
     for rec in recs:
-        name  = _rec_name(rec, rec == SOURCE_RECORDING, rec == _L2S_TRANSFER)
+        name  = _rec_name(rec, _is_source(rec), rec == _L2S_TRANSFER)
         o_ms  = _sf(ouellet.get(rec, {}).get("inference_ms_avg", ""))
         y_ms  = _sf(yang.get(rec, {}).get("inference_ms_avg", ""))
         o_s   = f"{o_ms:.1f}" if not math.isnan(o_ms) else "---"
         y_s   = f"{y_ms:.1f}" if not math.isnan(y_ms) else "---"
         lines.append(f"  {name} & {o_s} & {y_s} \\\\")
-        if rec == SOURCE_RECORDING:
+        if _is_source(rec):
             lines.append(r"\midrule")
 
     lines += [
@@ -817,8 +820,8 @@ def main(args_list=None) -> None:
         score = m.get("rank_score", "")
         print(f"    Rang {m['best_worst_rank']:>2}  {m['recording']:<50}  score={score}")
 
-    print(f"\n  [3/5] Plot 1: Boxplot Methodenvergleich (lädt per-Frame-Daten, {len(_ALL_RECORDINGS)} Aufnahmen) ...")
-    boxplot_data: dict[str, dict | None] = {rec: load_boxplot_data(rec) for rec in _ALL_RECORDINGS}
+    print(f"\n  [3/5] Plot 1: Boxplot Methodenvergleich (lädt per-Frame-Daten, {len(ALL_RECORDINGS)} Aufnahmen) ...")
+    boxplot_data: dict[str, dict | None] = {rec: load_boxplot_data(rec) for rec in ALL_RECORDINGS}
     plot1_centroid_boxplot(boxplot_data, out_dir / "plot1_centroid_boxplot.svg")
 
     print("\n  [4/5] Plot 2: Zwei LaTeX-Tabellen (Segmentierung + Inferenzzeit) ...")
@@ -829,7 +832,7 @@ def main(args_list=None) -> None:
         print("\n  [5/5] Plot 3: uebersprungen (--skip_plot3)")
     else:
         orbit_override = tuple(args.orbit_recordings) if args.orbit_recordings else None
-        recs_to_load = list(orbit_override) if orbit_override else _ALL_RECORDINGS
+        recs_to_load = list(orbit_override) if orbit_override else ALL_RECORDINGS
         n = len(recs_to_load)
         print(f"\n  [5/5] Plot 3: Käfigorbit (lädt per-Frame-Daten, {n} Aufnahmen) ...")
         perframe: dict[str, dict | None] = {}

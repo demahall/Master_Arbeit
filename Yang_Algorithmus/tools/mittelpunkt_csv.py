@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import csv
 import re
+import sys
 import time
 from pathlib import Path
 from typing import Optional
@@ -41,8 +42,8 @@ from tqdm import tqdm
 from Yang_Algorithmus.pipeline.centroid import extract_centroid_from_mask
 from Yang_Algorithmus.pipeline.model import SAMUNet
 from Yang_Algorithmus.tools.crop_selector import confirm_crop, load_crop_for_recording
-from paths import (CHECK_POINT_PATH, BASE_TIF_DIR,
-                   get_recording_dir, get_output_dir)
+from paths import (CHECK_POINT_PATH, BASE_TIF_DIR, LETTER_BY_NAME,
+                   get_recording_dir, get_output_dir, get_transfer_output_dir)
 
 
 # ===========================================================================
@@ -440,10 +441,26 @@ def main(args_list=None) -> None:
         help='Lauf-Nummer (1/2/3); kodiert Methode+Lauf im Dateinamen',
     )
     parser.add_argument(
+        '--source', type=str, default=None,
+        help='Buchstaben-Kürzel der Source-Aufnahme (T6, Transfer-Task). Nur zusammen mit '
+             '--target: Ausgabe nach MASK_DIR/Transfer_Aufgaben/<source>_nach_<target>/ '
+             '(Dateiname dann {Buchstabe}_{method}_run_{run_index}.csv) statt '
+             'MASK_DIR/<aufnahme>/.',
+    )
+    parser.add_argument(
+        '--target', type=str, default=None,
+        help='Buchstaben-Kürzel der Target-Aufnahme (T6, Transfer-Task). Siehe --source.',
+    )
+    parser.add_argument(
         '--skip-crop-confirm', action='store_true',
         help='Crop-Bestätigung überspringen (für Batch-Jobs)',
     )
     args = parser.parse_args(args_list)
+
+    if bool(args.source) != bool(args.target):
+        raise ValueError(
+            "--source und --target müssen zusammen angegeben werden (T6, Transfer-Task)."
+        )
 
     checkpoint_path = Path(args.checkpoint) if args.checkpoint else CHECK_POINT_PATH
     if not checkpoint_path.exists():
@@ -462,8 +479,22 @@ def main(args_list=None) -> None:
         recording_dir = get_recording_dir()
 
     # Ausgabepfad
-    out_dir    = get_output_dir('yang', recording_dir)
-    output_csv = out_dir / f"{recording_dir.name}_{args.method}_run_{args.run_index}.csv"
+    # out_dir bleibt IMMER der Standard-Aufnahme-Ordner (metadata.csv/crop_config.json
+    # liegen dort, DD#1) – nur das Ziel der Ergebnis-CSV wechselt für Transfer-Tasks (T6).
+    out_dir = get_output_dir('yang', recording_dir)
+    if args.source and args.target:
+        letter = LETTER_BY_NAME.get(recording_dir.name)
+        if letter is None:
+            raise ValueError(
+                f"Aufnahme '{recording_dir.name}' nicht in RECORDINGS (paths.py) – "
+                f"Buchstabe für Transfer-Task-Dateinamen unbekannt."
+            )
+        transfer_dir = get_transfer_output_dir(args.source, args.target)
+        output_csv = transfer_dir / f"{letter}_{args.method}_run_{args.run_index}.csv"
+        print(f"  Transfer-Task: {args.source.upper()}_nach_{args.target.upper()}  "
+              f"(Buchstabe dieser Aufnahme: {letter})")
+    else:
+        output_csv = out_dir / f"{recording_dir.name}_{args.method}_run_{args.run_index}.csv"
 
     # ── eval_frame_set auflösen ───────────────────────────────────────────
     eval_frame_set = None

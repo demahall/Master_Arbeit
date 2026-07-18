@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 
 from Yang_Algorithmus.run import build_parser, resolve_source_dir, validate_apmt_preconditions
+from paths import BASE_TIF_DIR, RECORDINGS
 
 
 # ===========================================================================
@@ -25,11 +26,12 @@ def test_supervised_mode_is_default():
     print("=" * 60)
 
     parser = build_parser()
-    args   = parser.parse_args(['--tif_dir', '/some/path'])
+    args   = parser.parse_args([])
 
     assert args.mode == 'supervised', f"Erwartet 'supervised', got '{args.mode}'"
     assert args.use_sam is True,      f"Erwartet use_sam=True, got {args.use_sam}"
-    assert args.target_recording is None
+    assert args.source is None
+    assert args.target is None
     assert args.source_recording is None
     assert args.target_eval_mat  is None
     print(f"  mode={args.mode}  use_sam={args.use_sam}  OK")
@@ -37,7 +39,7 @@ def test_supervised_mode_is_default():
 
 
 def test_apmt_mode_args_parsed():
-    """T-APMT-11 Test 2: --mode apmt mit allen APMT-Argumenten korrekt geparst."""
+    """T-APMT-11 Test 2: --mode apmt mit allen APMT-Argumenten korrekt geparst (T4: --source/--target)."""
     print("=" * 60)
     print("  T-APMT-11 Test 2: --mode apmt Argumente korrekt")
     print("=" * 60)
@@ -45,8 +47,8 @@ def test_apmt_mode_args_parsed():
     parser = build_parser()
     args   = parser.parse_args([
         '--mode',              'apmt',
-        '--source_recording',  'FAG_M_stable_001',
-        '--target_recording',  'FAG_M_rattling_001',
+        '--source',             'A',
+        '--target',             'B',
         '--target_eval_mat',   '/data/evalParam.mat',
         '--epochs',            '100',
         '--n_iter',            '50',
@@ -57,8 +59,8 @@ def test_apmt_mode_args_parsed():
     ])
 
     assert args.mode              == 'apmt'
-    assert args.source_recording  == 'FAG_M_stable_001'
-    assert args.target_recording  == 'FAG_M_rattling_001'
+    assert args.source             == 'A'
+    assert args.target             == 'B'
     assert args.target_eval_mat   == '/data/evalParam.mat'
     assert args.epochs            == 100
     assert args.n_iter            == 50
@@ -66,49 +68,44 @@ def test_apmt_mode_args_parsed():
     assert abs(args.sigma_noise - 0.05) < 1e-9
     assert abs(args.alpha_ema   - 0.999) < 1e-9
 
-    print(f"  mode={args.mode}  source={args.source_recording}  target={args.target_recording}")
+    print(f"  mode={args.mode}  source={args.source}  target={args.target}")
     print(f"  use_sam={args.use_sam}  n_iter={args.n_iter}  sigma_noise={args.sigma_noise}")
     print("  -> PASS\n")
 
 
 def test_wsmt_mode_args_parsed():
-    """T-APMT-11 Test 3: --mode wsmt korrekt geparst."""
+    """T-APMT-11 Test 3: --mode wsmt korrekt geparst (T4: --source/--target)."""
     print("=" * 60)
     print("  T-APMT-11 Test 3: --mode wsmt Argumente korrekt")
     print("=" * 60)
 
     parser = build_parser()
     args   = parser.parse_args([
-        '--mode',             'wsmt',
-        '--source_recording', 'Source_001',
-        '--target_recording', 'Target_001',
+        '--mode',   'wsmt',
+        '--source', 'A',
+        '--target', 'B',
     ])
 
-    assert args.mode             == 'wsmt'
-    assert args.source_recording == 'Source_001'
-    assert args.target_recording == 'Target_001'
+    assert args.mode   == 'wsmt'
+    assert args.source == 'A'
+    assert args.target == 'B'
     assert args.use_sam          is True    # default
-    print(f"  mode={args.mode}  source={args.source_recording}  use_sam={args.use_sam}")
+    print(f"  mode={args.mode}  source={args.source}  use_sam={args.use_sam}")
     print("  -> PASS\n")
 
 
-def test_resolve_source_dir_source_recording_wins():
-    """T-APMT-11 Test 4: --source_recording hat Vorrang ueber --tif_dir."""
+def test_resolve_source_dir_supervised():
+    """T-APMT-11 Test 4: supervised -> --source_recording (voller Name) unter BASE_TIF_DIR."""
     print("=" * 60)
-    print("  T-APMT-11 Test 4: source_recording hat Vorrang vor tif_dir")
+    print("  T-APMT-11 Test 4: resolve_source_dir supervised")
     print("=" * 60)
-
-    from paths import BASE_TIF_DIR
 
     parser = build_parser()
     args   = parser.parse_args([
-        '--mode',             'apmt',
         '--source_recording', 'MyRecording_001',
-        '--target_recording', 'Target_001',
-        '--tif_dir',          '/other/path',
     ])
 
-    result = resolve_source_dir(args)
+    result   = resolve_source_dir(args)
     expected = Path(BASE_TIF_DIR) / 'MyRecording_001'
 
     print(f"  resolve_source_dir() = {result}")
@@ -117,35 +114,43 @@ def test_resolve_source_dir_source_recording_wins():
     print("  -> PASS\n")
 
 
-def test_resolve_source_dir_tif_dir_fallback():
-    """T-APMT-11 Test 5: --tif_dir als Fallback wenn source_recording fehlt."""
+def test_resolve_source_dir_apmt_letter():
+    """T-APMT-11 Test 5 (T4): apmt/wsmt -> --source (Buchstabe) via RECORDINGS[letter]['path']."""
     print("=" * 60)
-    print("  T-APMT-11 Test 5: tif_dir als Fallback fuer source")
+    print("  T-APMT-11 Test 5: resolve_source_dir apmt (Buchstaben-Kuerzel)")
     print("=" * 60)
 
     parser = build_parser()
     args   = parser.parse_args([
-        '--tif_dir', '/absolute/path/to/recording',
+        '--mode',   'apmt',
+        '--source', 'A',
+        '--target', 'B',
     ])
 
-    result = resolve_source_dir(args)
-    assert result == Path('/absolute/path/to/recording'), f"Fallback falsch: {result}"
-    print(f"  resolve_source_dir() = {result}  OK")
+    result   = resolve_source_dir(args)
+    expected = RECORDINGS['A']['path']
+
+    print(f"  resolve_source_dir() = {result}")
+    print(f"  expected             = {expected}")
+    assert result == expected, f"Erwartet {expected}, got {result}"
     print("  -> PASS\n")
 
 
-def test_resolve_source_dir_none_when_both_missing():
-    """T-APMT-11 Test 6: resolve_source_dir gibt None zurueck wenn weder noch."""
+def test_resolve_source_dir_none_when_missing():
+    """T-APMT-11 Test 6: resolve_source_dir -> None wenn das zustaendige Argument fehlt."""
     print("=" * 60)
-    print("  T-APMT-11 Test 6: resolve_source_dir -> None wenn beide fehlen")
+    print("  T-APMT-11 Test 6: resolve_source_dir -> None wenn Argument fehlt")
     print("=" * 60)
 
     parser = build_parser()
-    args   = parser.parse_args([])   # keine Pfad-Argumente
 
-    result = resolve_source_dir(args)
-    assert result is None, f"Erwartet None, got {result}"
-    print("  resolve_source_dir() = None  OK")
+    args_sup = parser.parse_args([])   # supervised, kein --source_recording
+    assert resolve_source_dir(args_sup) is None, "supervised ohne --source_recording sollte None ergeben"
+
+    args_apmt = parser.parse_args(['--mode', 'apmt', '--target', 'B'])   # kein --source
+    assert resolve_source_dir(args_apmt) is None, "apmt ohne --source sollte None ergeben"
+
+    print("  resolve_source_dir() = None  OK (supervised + apmt)")
     print("  -> PASS\n")
 
 
@@ -155,7 +160,7 @@ def test_apmt_config_flags_correct():
     print("  T-APMT-11 Test 7: APMT- und WSMT-Config Flags korrekt")
     print("=" * 60)
 
-    from config import TrainConfig
+    from Yang_Algorithmus.config import TrainConfig
 
     # APMT: beide Flags True
     cfg_apmt = TrainConfig(
@@ -199,10 +204,10 @@ def test_resume_arg_passed_through():
 
     parser = build_parser()
     args   = parser.parse_args([
-        '--mode',             'apmt',
-        '--source_recording', 'Src',
-        '--target_recording', 'Tgt',
-        '--resume',           'checkpoints/checkpoint_epoch_0030.pt',
+        '--mode',   'apmt',
+        '--source', 'A',
+        '--target', 'B',
+        '--resume', 'checkpoints/checkpoint_epoch_0030.pt',
     ])
 
     assert args.resume == 'checkpoints/checkpoint_epoch_0030.pt', \
@@ -239,7 +244,7 @@ def test_missing_source_mat_aborts():
     print("  T-APMT-12 Test 1: fehlendes source .mat -> SystemExit")
     print("=" * 60)
 
-    from config import TrainConfig
+    from Yang_Algorithmus.config import TrainConfig
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -262,9 +267,10 @@ def test_missing_source_mat_aborts():
             assert exc.code == 1, f"Erwartet exit-code 1, got {exc.code}"
 
         assert exited, "SystemExit wurde nicht ausgeloest"
-        # eval_mode darf nicht auf 'quantitative' gesetzt worden sein
-        assert cfg.eval_mode == 'qualitative', \
-            f"eval_mode sollte nach Abbruch unveraendert bleiben, got {cfg.eval_mode}"
+        # validate_apmt_preconditions() bricht vor dem Setzen von cfg.eval_mode ab ->
+        # Wert bleibt beim TrainConfig-Default ('quantitative', config.py).
+        assert cfg.eval_mode == 'quantitative', \
+            f"eval_mode sollte nach Abbruch unveraendert (Default) bleiben, got {cfg.eval_mode}"
 
     print("  SystemExit(1) korrekt ausgeloest  OK")
     print("  -> PASS\n")
@@ -276,7 +282,7 @@ def test_missing_target_mat_qualitative():
     print("  T-APMT-12 Test 2: fehlendes target .mat -> qualitative")
     print("=" * 60)
 
-    from config import TrainConfig
+    from Yang_Algorithmus.config import TrainConfig
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -308,7 +314,7 @@ def test_valid_source_and_target_quantitative():
     print("  T-APMT-12 Test 3: beide .mat vorhanden -> quantitative")
     print("=" * 60)
 
-    from config import TrainConfig
+    from Yang_Algorithmus.config import TrainConfig
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
@@ -342,9 +348,9 @@ if __name__ == '__main__':
     test_supervised_mode_is_default()
     test_apmt_mode_args_parsed()
     test_wsmt_mode_args_parsed()
-    test_resolve_source_dir_source_recording_wins()
-    test_resolve_source_dir_tif_dir_fallback()
-    test_resolve_source_dir_none_when_both_missing()
+    test_resolve_source_dir_supervised()
+    test_resolve_source_dir_apmt_letter()
+    test_resolve_source_dir_none_when_missing()
     test_apmt_config_flags_correct()
     test_resume_arg_passed_through()
 

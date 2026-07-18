@@ -1,9 +1,13 @@
 """
 Test des Dataset & Dataloader mit synthetischen Daten.
-Simuliert die vollständige Daten-Pipeline ohne echte Bilder.
+Prueft CageBearingDataset gegen die reale, aufnahmegekoppelte Architektur
+(tif_dir + MASK_DIR/<name>/{masks,metadata.csv}, DD#1/#18) statt gegen eine
+synthetische Multi-Config-Struktur mit eigenstaendigem image_dir/mask_dir.
 """
 
+import contextlib
 import tempfile
+import csv
 import numpy as np
 import cv2
 import torch
@@ -11,128 +15,89 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from pathlib import Path
-import csv
 
 # Eigene Module
+import Yang_Algorithmus.pipeline.dataset as dataset_mod
 from Yang_Algorithmus.pipeline.dataset import CageBearingDataset, UnlabeledCageDataset, split_dataset, get_dataloaders
 
-
-def create_synthetic_dataset(
-    base_dir: Path,
-    n_configs: int = 3,
-    n_images_per_config: int = 20,
-    image_size: int = 1024,
-):
-    """
-    Erzeugt einen kompletten synthetischen Datensatz:
-    - .tif-Bilder in images/<config>/
-    - _mask.png in masks/<config>/
-    - Holland-CSV in holland/
-    """
-    image_dir = base_dir / 'images'
-    mask_dir = base_dir / 'masks'
-    holland_dir = base_dir / 'holland'
-
-    for d in [image_dir, mask_dir, holland_dir]:
-        d.mkdir(parents=True, exist_ok=True)
-
-    rng = np.random.default_rng(42)
-    all_holland_rows = []
-
-    for cfg_idx in range(n_configs):
-        config_name = f'config_{chr(65 + cfg_idx)}'  # config_A, config_B, ...
-        (image_dir / config_name).mkdir(exist_ok=True)
-        (mask_dir / config_name).mkdir(exist_ok=True)
-
-        # Jede Konfiguration hat leicht andere Geometrie
-        base_r_inner = 180 + cfg_idx * 5
-        base_r_outer = 210 + cfg_idx * 5
-        base_cx = 512 + rng.uniform(-3, 3)
-        base_cy = 512 + rng.uniform(-3, 3)
-
-        for img_idx in range(n_images_per_config):
-            frame_name = f'frame_{img_idx:04d}'
-
-            # Leichte Frame-zu-Frame-Variation (Exzentrizität, Rauschen)
-            cx = base_cx + rng.uniform(-2, 2)
-            cy = base_cy + rng.uniform(-2, 2)
-            r_inner = base_r_inner + rng.uniform(-1, 1)
-            r_outer = base_r_outer + rng.uniform(-1, 1)
-
-            # ── Synthetisches Bild erzeugen ──
-            img = _make_simple_bearing_image(
-                image_size, cx, cy, r_inner, r_outer,
-                noise_std=8 + cfg_idx * 3,  # Mehr Rauschen bei höheren Configs
-                rng=rng,
-            )
-
-            # ── Maske erzeugen (Holland-Kreisfit) ──
-            mask, quality = make_mask_from_params(
-                (image_size, image_size),
-                cx_inner=cx, cy_inner=cy, r_inner=r_inner,
-                cx_outer=cx + 0.3, cy_outer=cy - 0.2, r_outer=r_outer,
-                image_id=frame_name,
-            )
-
-            # ── Speichern ───────────────────
-            img_path = image_dir / config_name / f'{frame_name}.tif'
-            mask_path = mask_dir / config_name / f'{frame_name}_mask.png'
-
-            cv2.imwrite(str(img_path), img)
-            cv2.imwrite(str(mask_path), mask)  # mask ist schon {0, 255}
-
-            # ── Holland-Daten sammeln ────────
-            all_holland_rows.append({
-                'image_id': frame_name,
-                'config': config_name,
-                'cx_inner': f'{cx:.3f}',
-                'cy_inner': f'{cy:.3f}',
-                'r_inner': f'{r_inner:.3f}',
-                'cx_outer': f'{cx + 0.3:.3f}',
-                'cy_outer': f'{cy - 0.2:.3f}',
-                'r_outer': f'{r_outer:.3f}',
-            })
-
-    # ── CSV schreiben ────────────────────
-    csv_path = holland_dir / 'all_configs.csv'
-    with open(csv_path, 'w', newline='') as f:
-        writer = csv.DictWriter(f, fieldnames=[
-            'image_id', 'config', 'cx_inner', 'cy_inner', 'r_inner',
-            'cx_outer', 'cy_outer', 'r_outer'
-        ])
-        writer.writeheader()
-        writer.writerows(all_holland_rows)
-
-    total = n_configs * n_images_per_config
-    print(f"  Synthetischer Datensatz erstellt:")
-    print(f"    {n_configs} Konfigurationen × {n_images_per_config} Bilder = {total}")
-    print(f"    Bilder:  {image_dir}")
-    print(f"    Masken:  {mask_dir}")
-    print(f"    Holland: {csv_path}")
-    return base_dir
+IMG_SIZE = 64   # klein fuer Testgeschwindigkeit (reale Pipeline nutzt 512)
 
 
-def _make_simple_bearing_image(
-    size, cx, cy, r_inner, r_outer, noise_std=10, rng=None
-):
-    """Einfaches synthetisches Lagerbild."""
-    if rng is None:
-        rng = np.random.default_rng()
-
+def _write_bearing_tif(path: Path, size: int, cx: float, cy: float,
+                        r_inner: float, r_outer: float, noise_std: float, rng) -> None:
+    """Schreibt ein einfaches synthetisches Lagerbild (Ring) als TIF (RGB, wie echte Aufnahmen)."""
     img = np.full((size, size), 30, dtype=np.float32)
     Y, X = np.ogrid[:size, :size]
-    dist = np.sqrt((X - cx)**2 + (Y - cy)**2)
-
-    # Käfig
-    cage = (dist >= r_inner) & (dist <= r_outer)
-    img[cage] = 140
-
-    # Außenring
-    img[(dist > r_outer) & (dist <= r_outer + 30)] = 210
-
-    # Rauschen
+    dist = np.sqrt((X - cx) ** 2 + (Y - cy) ** 2)
+    img[(dist >= r_inner) & (dist <= r_outer)] = 140          # Käfig
+    img[(dist > r_outer) & (dist <= r_outer + size * 0.3)] = 210  # Außenring
     img += rng.normal(0, noise_std, img.shape).astype(np.float32)
-    return np.clip(img, 0, 255).astype(np.uint8)
+    img = np.clip(img, 0, 255).astype(np.uint8)
+    cv2.imwrite(str(path), cv2.cvtColor(img, cv2.COLOR_GRAY2BGR))
+
+
+def _write_ring_mask(path: Path, size: int, cx: float, cy: float,
+                      r_inner: float, r_outer: float) -> None:
+    """Schreibt eine binäre Ringmaske (Käfig) als PNG, {0, 255}."""
+    Y, X = np.ogrid[:size, :size]
+    dist = np.sqrt((X - cx) ** 2 + (Y - cy) ** 2)
+    mask = np.where((dist >= r_inner) & (dist <= r_outer), 255, 0).astype(np.uint8)
+    cv2.imwrite(str(path), mask)
+
+
+def _write_metadata_csv(path: Path, stems: list) -> None:
+    """Schreibt metadata.csv nach DD#18-Schema, flag='OK' für alle Frames."""
+    with open(path, 'w', newline='', encoding='utf-8') as f:
+        w = csv.writer(f)
+        w.writerow(['filename', 'frame_nr',
+                    'cx_inner', 'cy_inner', 'a_inner', 'b_inner', 'alpha_inner',
+                    'cx_outer', 'cy_outer', 'a_outer', 'b_outer', 'alpha_outer',
+                    'flag', 'problem'])
+        for i, stem in enumerate(stems):
+            w.writerow([stem, i, 0, 0, 0, 0, 0.0, 0, 0, 0, 0, 0.0, 'OK', ''])
+
+
+@contextlib.contextmanager
+def synthetic_recording(n_frames: int = 60, image_size: int = IMG_SIZE):
+    """
+    Erzeugt eine synthetische Aufnahme (tif_dir + Masken + metadata.csv) und
+    patcht MASK_DIR/BASE_TIF_DIR im dataset-Modul, damit CageBearingDataset
+    den temporären Pfad statt der echten paths.py-Konstanten verwendet
+    (gleiches Pattern wie verify_dataflow.py, T-APMT-15).
+
+    Liefert den tif_dir-Pfad; räumt Temp-Dateien und gepatchte Modul-
+    Attribute beim Verlassen des with-Blocks automatisch auf.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        name = 'test_recording'
+        tif_dir   = tmp / 'tif' / name
+        mask_root = tmp / 'masks'
+        mask_dir  = mask_root / name / 'masks'
+        tif_dir.mkdir(parents=True, exist_ok=True)
+        mask_dir.mkdir(parents=True, exist_ok=True)
+
+        rng = np.random.default_rng(42)
+        stems = [f'frame_{i:04d}' for i in range(n_frames)]
+        cx = cy = image_size / 2
+        r_inner, r_outer = image_size * 0.28, image_size * 0.40
+
+        for stem in stems:
+            _write_bearing_tif(tif_dir / f'{stem}.tif', image_size, cx, cy,
+                                r_inner, r_outer, noise_std=8, rng=rng)
+            _write_ring_mask(mask_dir / f'{stem}_mask.png', image_size, cx, cy,
+                              r_inner, r_outer)
+        _write_metadata_csv(mask_root / name / 'metadata.csv', stems)
+
+        orig_mask_dir     = dataset_mod.MASK_DIR
+        orig_base_tif_dir = dataset_mod.BASE_TIF_DIR
+        dataset_mod.MASK_DIR     = mask_root
+        dataset_mod.BASE_TIF_DIR = tmp / 'tif'
+        try:
+            yield tif_dir
+        finally:
+            dataset_mod.MASK_DIR     = orig_mask_dir
+            dataset_mod.BASE_TIF_DIR = orig_base_tif_dir
 
 
 def test_dataset():
@@ -141,38 +106,30 @@ def test_dataset():
     print("  Test 1: CageBearingDataset")
     print("=" * 60)
 
-    base_dir = Path('/tmp/cage_cv_test')
-    create_synthetic_dataset(base_dir, n_configs=3, n_images_per_config=20)
+    with synthetic_recording(n_frames=60) as tif_dir:
+        ds = CageBearingDataset(tif_dir, image_size=IMG_SIZE, augment=False)
 
-    ds = CageBearingDataset(
-        image_dir=base_dir / 'images',
-        mask_dir=base_dir / 'masks',
-        holland_csv=base_dir / 'holland' / 'all_configs.csv',
-        image_size=512,
-        augment=False,
-    )
+        print(f"\n  Dataset Größe: {len(ds)}")
+        assert len(ds) == 60, f"Erwartet 60, bekommen {len(ds)}"
 
-    print(f"\n  Dataset Größe: {len(ds)}")
-    assert len(ds) == 60, f"Erwartet 60, bekommen {len(ds)}"
+        # Erstes Sample prüfen
+        sample = ds[0]
+        print(f"  Image Shape:    {sample['image'].shape}")
+        print(f"  Image Dtype:    {sample['image'].dtype}")
+        print(f"  Image Range:    [{sample['image'].min():.3f}, {sample['image'].max():.3f}]")
+        print(f"  Mask Shape:     {sample['mask'].shape}")
+        print(f"  Mask Dtype:     {sample['mask'].dtype}")
+        print(f"  Mask Klassen:   {torch.unique(sample['mask']).tolist()}")
+        print(f"  Meta:           {sample['meta']}")
 
-    # Erstes Sample prüfen
-    sample = ds[0]
-    print(f"  Image Shape:    {sample['image'].shape}")
-    print(f"  Image Dtype:    {sample['image'].dtype}")
-    print(f"  Image Range:    [{sample['image'].min():.3f}, {sample['image'].max():.3f}]")
-    print(f"  Mask Shape:     {sample['mask'].shape}")
-    print(f"  Mask Dtype:     {sample['mask'].dtype}")
-    print(f"  Mask Klassen:   {torch.unique(sample['mask']).tolist()}")
-    print(f"  Meta:           {sample['meta']}")
-
-    assert sample['image'].shape == (1, 512, 512)
-    assert sample['image'].dtype == torch.float32
-    assert sample['mask'].shape == (512, 512)
-    assert sample['mask'].dtype == torch.int64
-    assert set(torch.unique(sample['mask']).tolist()).issubset({0, 1})
+        # Bilder sind RGB (3 Kanäle) – CageBearingDataset liest immer IMREAD_COLOR
+        assert sample['image'].shape == (3, IMG_SIZE, IMG_SIZE)
+        assert sample['image'].dtype == torch.float32
+        assert sample['mask'].shape == (IMG_SIZE, IMG_SIZE)
+        assert sample['mask'].dtype == torch.int64
+        assert set(torch.unique(sample['mask']).tolist()).issubset({0, 1})
 
     print("  → PASS")
-    return ds
 
 
 def test_augmentation():
@@ -181,70 +138,59 @@ def test_augmentation():
     print("  Test 2: Augmentation")
     print("=" * 60)
 
-    base_dir = Path('/tmp/cage_cv_test')
+    with synthetic_recording(n_frames=10) as tif_dir:
+        ds_no_aug = CageBearingDataset(tif_dir, image_size=IMG_SIZE, augment=False)
+        ds_aug    = CageBearingDataset(tif_dir, image_size=IMG_SIZE, augment=True)
 
-    ds_no_aug = CageBearingDataset(
-        image_dir=base_dir / 'images',
-        mask_dir=base_dir / 'masks',
-        image_size=512, augment=False,
-    )
+        # Gleicher Index, aber augmentierte Version sollte anders aussehen
+        s_orig = ds_no_aug[0]
+        s_aug  = ds_aug[0]
 
-    ds_aug = CageBearingDataset(
-        image_dir=base_dir / 'images',
-        mask_dir=base_dir / 'masks',
-        image_size=512, augment=True,
-    )
+        # Maske hat weiterhin nur {0, 1}
+        assert set(torch.unique(s_aug['mask']).tolist()).issubset({0, 1})
 
-    # Gleicher Index, aber augmentierte Version sollte anders aussehen
-    s_orig = ds_no_aug[0]
-    s_aug = ds_aug[0]
+        # Bild-Bereich bleibt in [0, 1]
+        assert s_aug['image'].min() >= 0.0
+        assert s_aug['image'].max() <= 1.0
 
-    # Maske hat weiterhin nur {0, 1}
-    assert set(torch.unique(s_aug['mask']).tolist()).issubset({0, 1})
+        # Bild hat sich (wahrscheinlich) verändert
+        diff = (s_orig['image'] - s_aug['image']).abs().mean()
+        print(f"  Mittlere Pixeldifferenz (orig vs. aug): {diff:.4f}")
+        print(f"  Augmentierte Maske, Klassen: {torch.unique(s_aug['mask']).tolist()}")
 
-    # Bild-Bereich bleibt in [0, 1]
-    assert s_aug['image'].min() >= 0.0
-    assert s_aug['image'].max() <= 1.0
-
-    # Bild hat sich (wahrscheinlich) verändert
-    diff = (s_orig['image'] - s_aug['image']).abs().mean()
-    print(f"  Mittlere Pixeldifferenz (orig vs. aug): {diff:.4f}")
-    print(f"  Augmentierte Maske, Klassen: {torch.unique(s_aug['mask']).tolist()}")
     print("  → PASS")
 
 
 def test_split():
-    """Test: Train/Val/Test-Split nach Konfiguration."""
+    """Test: Train/Val/Test-Split auf Bildebene (DD#3: feste train_count)."""
     print("\n" + "=" * 60)
     print("  Test 3: Train/Val/Test Split")
     print("=" * 60)
 
-    base_dir = Path('/tmp/cage_cv_test')
-    ds = CageBearingDataset(
-        image_dir=base_dir / 'images',
-        mask_dir=base_dir / 'masks',
-        image_size=512,
-    )
+    with synthetic_recording(n_frames=60) as tif_dir:
+        ds = CageBearingDataset(tif_dir, image_size=IMG_SIZE)
 
-    train, val, test = split_dataset(
-        ds, val_fraction=0.15, test_fraction=0.10,
-        seed=42, by_config=True,
-    )
+        train, val, test = split_dataset(
+            ds, val_fraction=0.15, test_fraction=0.10,
+            seed=42, train_count=40,
+        )
 
-    print(f"  Train: {len(train)} Samples")
-    print(f"  Val:   {len(val)} Samples")
-    print(f"  Test:  {len(test)} Samples")
+        print(f"  Train: {len(train)} Samples")
+        print(f"  Val:   {len(val)} Samples")
+        print(f"  Test:  {len(test)} Samples")
 
-    # Kein Overlap
-    train_ids = set(train.indices)
-    val_ids = set(val.indices)
-    test_ids = set(test.indices)
-    assert len(train_ids & val_ids) == 0, "Overlap Train/Val!"
-    assert len(train_ids & test_ids) == 0, "Overlap Train/Test!"
-    assert len(val_ids & test_ids) == 0, "Overlap Val/Test!"
-    assert len(train_ids) + len(val_ids) + len(test_ids) == len(ds)
+        # Kein Overlap
+        train_ids = set(train.indices)
+        val_ids   = set(val.indices)
+        test_ids  = set(test.indices)
+        assert len(train_ids & val_ids) == 0, "Overlap Train/Val!"
+        assert len(train_ids & test_ids) == 0, "Overlap Train/Test!"
+        assert len(val_ids & test_ids) == 0, "Overlap Val/Test!"
+        assert len(train_ids) + len(val_ids) + len(test_ids) == len(ds)
+        assert len(train) == 40, f"Erwartet train_count=40, bekommen {len(train)}"
 
-    print("  Kein Overlap zwischen Splits ✓")
+        print("  Kein Overlap zwischen Splits ✓")
+
     print("  → PASS")
 
 
@@ -254,72 +200,65 @@ def test_dataloader():
     print("  Test 4: DataLoader (Batch-Verarbeitung)")
     print("=" * 60)
 
-    base_dir = Path('/tmp/cage_cv_test')
+    with synthetic_recording(n_frames=60) as tif_dir:
+        train_dl, val_dl, test_dl = get_dataloaders(
+            tif_dir=tif_dir,
+            image_size=IMG_SIZE,
+            batch_size=4,
+            num_workers=0,      # 0 für Test-Stabilität
+            seed=42,
+            train_count=40,
+        )
 
-    train_dl, val_dl, test_dl = get_dataloaders(
-        image_dir=base_dir / 'images',
-        mask_dir=base_dir / 'masks',
-        holland_csv=base_dir / 'holland' / 'all_configs.csv',
-        image_size=512,
-        batch_size=4,
-        num_workers=0,      # 0 für Test-Stabilität
-        seed=42,
-        split_by_config=True,
-    )
+        # Einen Batch laden
+        batch = next(iter(train_dl))
 
-    # Einen Batch laden
-    batch = next(iter(train_dl))
+        print(f"\n  Batch-Shapes:")
+        print(f"    Images:    {batch['image'].shape}")
+        print(f"    Masks:     {batch['mask'].shape}")
+        print(f"    Meta IDs:  {batch['meta']['image_id']}")
 
-    print(f"\n  Batch-Shapes:")
-    print(f"    Images:    {batch['image'].shape}")
-    print(f"    Masks:     {batch['mask'].shape}")
-    print(f"    Meta IDs:  {batch['meta']['image_id']}")
-
-    assert batch['image'].shape == (4, 1, 512, 512)
-    assert batch['mask'].shape == (4, 512, 512)
+        assert batch['image'].shape == (4, 3, IMG_SIZE, IMG_SIZE)
+        assert batch['mask'].shape == (4, IMG_SIZE, IMG_SIZE)
 
     print("  → PASS")
-    return train_dl
 
 
-def test_visualization(train_dl):
-    """Visualisiert einen Batch für manuelle Kontrolle."""
-    print("\n" + "=" * 60)
-    print("  Test 5: Batch-Visualisierung")
-    print("=" * 60)
+def _visualize_batch_debug(train_dl, out_path: Path = None) -> None:
+    """
+    Manuelle Debug-Visualisierung eines Batches – kein pytest-Test (kein
+    'test_'-Präfix, wird daher nicht automatisch von pytest eingesammelt).
 
+    Beispielaufruf:
+        with synthetic_recording(n_frames=10) as tif_dir:
+            train_dl, _, _ = get_dataloaders(tif_dir=tif_dir, image_size=IMG_SIZE,
+                                              batch_size=4, num_workers=0, train_count=6)
+            _visualize_batch_debug(train_dl)
+    """
     batch = next(iter(train_dl))
+    n = batch['image'].shape[0]
 
-    fig, axes = plt.subplots(2, 4, figsize=(20, 10))
-    fig.suptitle("DataLoader Test – Ein Batch (4 Samples)", fontsize=14, fontweight='bold')
+    fig, axes = plt.subplots(2, n, figsize=(5 * n, 10))
+    fig.suptitle("DataLoader Debug – Ein Batch", fontsize=14, fontweight='bold')
 
-    for i in range(4):
-        img = batch['image'][i, 0].numpy()    # [512, 512]
-        msk = batch['mask'][i].numpy()         # [512, 512]
-        meta = {
-            'image_id': batch['meta']['image_id'][i],
-            'config_name': batch['meta']['config_name'][i],
-        }
+    for i in range(n):
+        img = batch['image'][i].permute(1, 2, 0).numpy()   # [H, W, 3]
+        msk = batch['mask'][i].numpy()                      # [H, W]
+        image_id = batch['meta']['image_id'][i]
 
-        # Bild
-        axes[0, i].imshow(img, cmap='gray', vmin=0, vmax=1)
-        axes[0, i].set_title(f"{meta.get('image_id', '?')}\n{meta.get('config_name', '?')}")
+        axes[0, i].imshow(img)
+        axes[0, i].set_title(image_id)
         axes[0, i].axis('off')
 
-        # Maske
         axes[1, i].imshow(msk, cmap='gray')
         axes[1, i].set_title(f'Maske | Käfig-Px: {msk.sum():,}')
         axes[1, i].axis('off')
 
-    axes[0, 0].set_ylabel('Bild\n(augmentiert)', fontsize=11)
-    axes[1, 0].set_ylabel('Ground Truth\n(Holland-Kreisfit)', fontsize=11)
-
     plt.tight_layout()
-    out_path = Path('/mnt/user-data/outputs/dataloader_test.png')
+    out_path = out_path or Path(tempfile.gettempdir()) / 'dataloader_test.png'
     plt.savefig(out_path, dpi=120, bbox_inches='tight')
-    plt.close()
+    plt.close(fig)
     print(f"  Visualisierung: {out_path}")
-    print("  → PASS")
 
 
 # ===========================================================================
