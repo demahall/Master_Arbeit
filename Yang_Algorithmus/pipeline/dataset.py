@@ -320,10 +320,14 @@ class UnlabeledCageDataset(Dataset):
 
     Parameter
     ---------
-    tif_dir     : Pfad zum TIF-Bildordner (nicht-TIF-Dateien werden ignoriert)
-    image_size  : Netzwerk-Eingabegröße (512 nach Yang et al.)
-    crop_config : Optional — identischer Crop-Dict wie CageBearingDataset
-    transform   : Nicht genutzt, für API-Kompatibilität reserviert
+    tif_dir        : Pfad zum TIF-Bildordner (nicht-TIF-Dateien werden ignoriert)
+    image_size     : Netzwerk-Eingabegröße (512 nach Yang et al.)
+    crop_config    : Optional — identischer Crop-Dict wie CageBearingDataset
+    transform      : Nicht genutzt, für API-Kompatibilität reserviert
+    allowed_stems  : Optional — Menge von Dateinamen ohne Endung (image_id).
+                     Wenn gesetzt, werden nur .tif-Dateien geladen, deren Stem
+                     enthalten ist (DD#3: APMT-Split, Target-Trainingsmenge
+                     auf train_count einschränken).
     """
 
     def __init__(
@@ -332,6 +336,7 @@ class UnlabeledCageDataset(Dataset):
         image_size: int = 512,
         crop_config: Optional[dict] = None,
         transform=None,
+        allowed_stems: Optional[set] = None,
     ):
         self.tif_dir    = Path(tif_dir)
         self.image_size = image_size
@@ -339,7 +344,8 @@ class UnlabeledCageDataset(Dataset):
 
         # Nur .tif-Dateien — andere Dateitypen werden still ignoriert
         self.image_paths = sorted(
-            [p for p in self.tif_dir.iterdir() if p.suffix.lower() == '.tif'],
+            [p for p in self.tif_dir.iterdir() if p.suffix.lower() == '.tif'
+             and (allowed_stems is None or p.stem in allowed_stems)],
             key=lambda p: p.name,
         )
 
@@ -392,20 +398,41 @@ def split_dataset(
     val_fraction:   float = 0.15,
     test_fraction:  float = 0.10,
     seed:           int   = 42,
+    train_count:    Optional[int] = 900,
 ) -> tuple[Subset, Subset, Subset]:
     """
     Teilt das Dataset zufällig in Train / Val / Test auf Bildebene.
 
+    DD#3 (revidiert): fixe Trainingsanzahl statt Prozentsplit, damit die
+    absolute Trainingsmenge über Aufnahmen mit unterschiedlich vielen validen
+    Frames vergleichbar bleibt.
+
     Parameter
     ----------
-    val_fraction  : Anteil Validierungsbilder (z.B. 0.15 = 15%)
-    test_fraction : Anteil Testbilder         (z.B. 0.10 = 10%)
+    val_fraction  : Anteil Validierungsbilder an der Gesamtmenge (z.B. 0.15 = 15%).
+                    Bezieht sich immer auf n = len(dataset), nicht auf den Rest
+                    nach train_count. Nur im Source-Modus (test_fraction>0) wirksam.
+    test_fraction : Modus-Schalter, sofern train_count gesetzt ist:
+                    > 0  → Source-Modus: Rest nach train_count/val_fraction geht in Test.
+                    == 0 → Target-Modus: kompletter Rest nach train_count geht in Test,
+                           kein Val-Split (leeres Subset) – kein Early-Stopping/Tuning
+                           auf Target-Seite (DD#3, revidiert 18.07.2026).
+                    Ist train_count=None, wirkt test_fraction wie gehabt als
+                    direkter Prozentanteil (Legacy-Prozentsplit).
     seed          : Zufallszahl-Startwert – gleicher Seed → identischer Split
+    train_count   : Feste Trainingsbildanzahl (Default 900, Source-Konvention aus DD#3).
+                    None → Legacy-Prozentsplit (75/15/10 bei den Defaultwerten).
+                    Wirft ValueError, wenn n < train_count.
 
-    Beispiel bei 3000 Bildern:
-        test:  300 Bilder (10%)   → wird während Training nie berührt
-        val:   450 Bilder (15%)   → Evaluation nach jeder Epoche
-        train: 2250 Bilder (75%)  → Training + Augmentation
+    Beispiel Source (train_count=900, val_fraction=0.15, test_fraction=0.10, n=1284):
+        train: 900 Bilder
+        val:   193 Bilder (15% von n)
+        test:  191 Bilder (Rest)
+
+    Beispiel Target (train_count=1000, test_fraction=0.0, n=1257):
+        train: 1000 Bilder
+        val:   0 Bilder (kein Val-Split für Target)
+        test:  257 Bilder (kompletter Rest)
 
     Rückgabe
     --------
@@ -419,14 +446,42 @@ def split_dataset(
     # Zufällig mischen
     indices = rng.permutation(n).tolist()
 
-    n_test = int(n * test_fraction)
-    n_val  = int(n * val_fraction)
+    if train_count is not None:
+        if n < train_count:
+            raise ValueError(
+                f"Nicht genug valide Frames für train_count={train_count}: "
+                f"nur {n} valide Frames vorhanden."
+            )
 
-    test_idx  = indices[:n_test]
-    val_idx   = indices[n_test : n_test + n_val]
-    train_idx = indices[n_test + n_val:]
+        if test_fraction > 0:
+            # Source-Modus: fixes Train, 15%-Val, Rest Test
+            n_val  = int(round(val_fraction * n))
+            n_test = n - train_count - n_val
+            if n_test < 0:
+                raise ValueError(
+                    f"train_count={train_count} + val_fraction={val_fraction} "
+                    f"({n_val} Bilder) übersteigt die verfügbaren {n} Frames."
+                )
+        else:
+            # Target-Modus: fixes Train, kompletter Rest als Test, kein Val
+            # (kein Early-Stopping/Tuning auf Target-Seite, DD#3 revidiert 18.07.2026)
+            n_val  = 0
+            n_test = n - train_count
 
-    print(f"  Split (seed={seed}):")
+        train_idx = indices[:train_count]
+        val_idx   = indices[train_count : train_count + n_val]
+        test_idx  = indices[train_count + n_val : train_count + n_val + n_test]
+    else:
+        # Legacy-Prozentsplit (Fallback, z.B. für ältere Tests)
+        n_test = int(n * test_fraction)
+        n_val  = int(n * val_fraction)
+
+        test_idx  = indices[:n_test]
+        val_idx   = indices[n_test : n_test + n_val]
+        train_idx = indices[n_test + n_val:]
+
+    count_info = f", train_count={train_count}" if train_count is not None else ""
+    print(f"  Split (seed={seed}{count_info}):")
     print(f"    Train: {len(train_idx):5d} Bilder ({100*len(train_idx)/n:.1f}%)")
     print(f"    Val:   {len(val_idx):5d} Bilder ({100*len(val_idx)/n:.1f}%)")
     print(f"    Test:  {len(test_idx):5d} Bilder ({100*len(test_idx)/n:.1f}%)")
@@ -450,6 +505,7 @@ def get_dataloaders(
     val_fraction:   float = 0.15,
     test_fraction:  float = 0.10,
     seed:           int   = 42,
+    train_count:    Optional[int] = 900,
     aug_config:     Optional[dict] = None,
     crop_config:    Optional[dict] = None,
 ) -> tuple[DataLoader, DataLoader, DataLoader]:
@@ -474,9 +530,11 @@ def get_dataloaders(
     num_workers   : Parallele Datenlader-Prozesse
                     Windows/Linux RTX: 4
                     Mac MPS:           0  (MPS verlangt num_workers=0)
-    val_fraction  : Anteil Validierungsbilder (0.15 = 15%)
-    test_fraction : Anteil Testbilder         (0.10 = 10%)
+    val_fraction  : Anteil Validierungsbilder an der Gesamtmenge (0.15 = 15%, nur Source-Modus)
+    test_fraction : Modus-Schalter für split_dataset (>0 = Source-Modus mit Val+Test-Split,
+                    0.0 = Target-Modus: kein Val, Rest komplett in Test)
     seed          : Zufallsseed für reproduzierbaren Split
+    train_count   : Feste Trainingsbildanzahl (DD#3, Default 900). None → Legacy-Prozentsplit.
 
     Rückgabe
     --------
@@ -507,6 +565,7 @@ def get_dataloaders(
         val_fraction=val_fraction,
         test_fraction=test_fraction,
         seed=seed,
+        train_count=train_count,
     )
 
     # ── Trainings-Dataset: MIT Augmentation ──────────────────────────────

@@ -102,7 +102,7 @@ def preprocess_single(tif_path: str,
         gray = img.copy()
 
     # Crop auf ROI-Bounding-Box
-    crop, bbox = crop_to_mask(gray, coarse_mask)
+    crop, bbox = crop_to_mask(gray, coarse_mask) #crop = nur gecroppte Bild, keine mask enthalten
 
     t_load = time.perf_counter() - t0 #Zeit aufzuladen
 

@@ -14,10 +14,13 @@ Verwendung – APMT/WSMT (T-APMT-11):
     python run.py --mode apmt
                   --source_recording FAG_M_7.5krpm_203NPL_stable_noAir_001
                   --target_recording FAG_M_7.5krpm_203NPL_rattling_noAir_001
-                  --epochs 100 --n_iter 50
+                  [--epochs 80] [--n_iter 225]
                   [--target_eval_mat "D:\\...\\evalParam.mat"]
                   [--no-use_sam]
                   [--resume checkpoints/checkpoint_epoch_0030.pt]
+
+    --epochs/--n_iter ohne Angabe -> TrainConfig-Default (80/225, 1:1 Yang bei
+    n_labeled_train=900, batch_size=4: n_iter=900/4=225, epochs=18000/225=80).
 
 Routing:
     --mode supervised  →  training.py  (SAM-UNet Baseline, wie bisher)
@@ -93,7 +96,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     # ── Training allgemein ───────────────────────────────────────────────────
-    parser.add_argument('--epochs',      type=int,   default=200)
+    parser.add_argument('--epochs',      type=int,   default=None,
+                        help='Epochen. Default: None -> TrainConfig-eigener Default '
+                             '(supervised: 200; apmt/wsmt: 80, 1:1 Yang bei n_labeled=900, batch=4).')
     parser.add_argument('--batch_size',  type=int,   default=4,
                         help='RTX 3060: 4-8, Mac: 2')
     parser.add_argument('--num_workers', type=int,   default=4,
@@ -108,8 +113,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help='Lauf-Nummer; bestimmt experiments/-Unterordner (run<k>_seed<s>)')
 
     # ── APMT-Hyperparameter ──────────────────────────────────────────────────
-    parser.add_argument('--n_iter',      type=int,   default=100,
-                        help='Iterationen pro Epoche (APMT, Yang N_iter)')
+    parser.add_argument('--n_iter',      type=int,   default=None,
+                        help='Iterationen pro Epoche (APMT, Yang N_iter). Default: None -> '
+                             'TrainConfig-eigener Default 225 (= n_labeled_train/batch_size, '
+                             '1 Epoch = 1 exakter Pass, 1:1 Yang).')
     parser.add_argument('--sigma_noise', type=float, default=0.05,
                         help='Gauss-Rauschen Std für Strong-Augmentation')
     parser.add_argument('--temperature', type=float, default=1.0,
@@ -202,13 +209,15 @@ def run_supervised(args, device, crop_config):
         sys.exit(1)
     source_dir = Path(BASE_TIF_DIR) / args.source_recording
 
-    cfg = TrainConfig(
-        epochs         = args.epochs,
+    cfg_kwargs = dict(
         batch_size     = args.batch_size,
         num_workers    = args.num_workers,
         init_seed      = args.init_seed,
         run_index      = args.run_index,
     )
+    if args.epochs is not None:
+        cfg_kwargs['epochs'] = args.epochs
+    cfg = TrainConfig(**cfg_kwargs)
 
     print(f"\n{'='*55}")
     print(f"  Phase 3: Training (supervised)")
@@ -289,13 +298,11 @@ def run_apmt(args, device, crop_config):
     arch = 'sam_unet' if args.use_sam else 'unet'
     experiment_name = f"{arch}_{args.mode}"   # e.g. "sam_unet_apmt", "unet_wsmt"
 
-    cfg = TrainConfig(
+    cfg_kwargs = dict(
         mode                = args.mode,
         use_sam             = args.use_sam,
-        epochs              = args.epochs,
         batch_size          = args.batch_size,
         num_workers         = args.num_workers,
-        n_iter              = args.n_iter,
         sigma_noise         = args.sigma_noise,
         temperature         = args.temperature,
         alpha_ema           = args.alpha_ema,
@@ -307,6 +314,11 @@ def run_apmt(args, device, crop_config):
         experiment_name     = experiment_name,
         **apmt_flags,
     )
+    if args.epochs is not None:
+        cfg_kwargs['epochs'] = args.epochs
+    if args.n_iter is not None:
+        cfg_kwargs['n_iter'] = args.n_iter
+    cfg = TrainConfig(**cfg_kwargs)
 
     # T-APMT-12: Voraussetzungen pruefen VOR GPU-Allokation
     validate_apmt_preconditions(source_dir, target_dir, cfg)
@@ -378,20 +390,26 @@ def main(args_list=None):
 
 
 if __name__ == '__main__':
-    # B3: 3 Läufe from scratch. init_seed variiert (1/2/3), run_index = Laufnummer.
-    # split_seed=42 ist in TrainConfig fest verdrahtet → identisches Testset.
-    # DD#7: --resume WEGLASSEN beim Erststart. Nur bei Unterbrechung auf denselben
-    #        Lauf-Ordner zeigen: experiments/sam_unet_supervised/run<k>_seed<s>/
-    RUN_INDEX = 3      # ← für Lauf 2: 2, für Lauf 3: 3
-    INIT_SEED = 3       # ← für Lauf 2: 2, für Lauf 3: 3
-    main([
-        '--source_recording', SOURCE_RECORDING,
-        '--epochs',           '600',
-        '--batch_size',       '4',
-        '--num_workers',      '4',
-        '--init_seed',        str(INIT_SEED),
-        '--run_index',        str(RUN_INDEX),
-        '--skip-crop-confirm',
-        # Nur bei Fortsetzung nach Unterbrechung einkommentieren:
-        '--resume', f'Yang_Algorithmus/experiments/sam_unet_supervised/run{RUN_INDEX}_seed{INIT_SEED}/checkpoints/checkpoint_epoch_0120.pt',
-    ])
+    if len(sys.argv) > 1:
+        # CLI-Nutzung (z.B. python -m Yang_Algorithmus.run --mode apmt ...):
+        # sys.argv hat Vorrang, main() parst es via argparse-Default (args_list=None).
+        main()
+    else:
+        # Kein CLI-Arg übergeben → Fallback auf hartkodierten B3-Batch-Lauf.
+        # B3: 3 Läufe from scratch. init_seed variiert (1/2/3), run_index = Laufnummer.
+        # split_seed=42 ist in TrainConfig fest verdrahtet → identisches Testset.
+        # DD#7: --resume WEGLASSEN beim Erststart. Nur bei Unterbrechung auf denselben
+        #        Lauf-Ordner zeigen: experiments/sam_unet_supervised/run<k>_seed<s>/
+        RUN_INDEX = 1      # ← für Lauf 2: 2, für Lauf 3: 3
+        INIT_SEED = 1       # ← für Lauf 2: 2, für Lauf 3: 3
+        main([
+            '--source_recording', SOURCE_RECORDING,
+            '--epochs',           '600',
+            '--batch_size',       '4',
+            '--num_workers',      '4',
+            '--init_seed',        str(INIT_SEED),
+            '--run_index',        str(RUN_INDEX),
+            '--skip-crop-confirm',
+            # Nur bei Fortsetzung nach Unterbrechung einkommentieren:
+            #'--resume', f'Yang_Algorithmus/experiments/sam_unet_supervised/run{RUN_INDEX}_seed{INIT_SEED}/checkpoints/checkpoint_epoch_0120.pt',
+        ])

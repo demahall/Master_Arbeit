@@ -5,16 +5,26 @@ Masterarbeit – Danil Almahalli, TU Darmstadt PTW
 
 Vergleich der Mittelpunkt-Genauigkeit auf denselben Testframes:
     Holland  → Baseline aus .mat-Datei  (alle Frames vorhanden)
-    Ouellet  → CSV (alle oder nur Testframes, mit/ohne frame_nr-Spalte)
-    Yang     → CSV aus mittelpunkt_csv.py (--method sup --run_index N --eval_frame_set @test_split)
-               enthält 'frame_nr'-Spalte
+    Ouellet  → CSV (beliebig, mit frame_nr-Spalte – wird automatisch gefiltert)
+    Yang     → CSV aus mittelpunkt_csv.py (--method sup --run_index N --eval_frame_set @test_split
+               bzw. @target_test_split), enthält 'frame_nr'-Spalte
+
+Kanonischer Test-Split (DD#3, get_canonical_test_fnrs()):
+    Die Aufnahme wird aus dem .mat-Pfad abgeleitet (<recording_dir>/Evaluation/Data/*.mat,
+    DD#22) und anhand von paths.py als Source oder Target erkannt. Für diese Aufnahme
+    wird der kanonische Test-Split (Source: train_count=900/test_fraction=0.10;
+    Target: train_count=1000/test_fraction=0.0) via mittelpunkt_csv._get_test_split_frames()
+    berechnet und VOR dem Frame-Matching auf Ouellet- und Yang-CSV angewendet – unabhängig
+    davon, ob die übergebenen CSVs bereits vorgefiltert sind. So vergleichen alle drei
+    Methoden garantiert dieselben Testdateien. Ist die Aufnahme unbekannt oder fehlt
+    metadata.csv, wird NICHT gefiltert (Fallback: CSVs wie übergeben).
 
 Frame-Matching-Logik:
     Alle drei CSVs werden nach frame_nr (signed integer) sortiert.
     frame_nr ist der primäre Join-Key für Holland, Ouellet und Yang.
     Holland-Array-Position i = i-te Zeile der nach frame_nr sortierten Ouellet-CSV.
-    Yang enthält nur Testframes (Teilmenge); gemeinsame frame_nr-Werte
-    bilden die Schnittmenge aller drei Methoden.
+    Nach der Test-Split-Filterung bilden gemeinsame frame_nr-Werte die Schnittmenge
+    aller drei Methoden.
 
 Plots:
     A) Abweichungsvergleich (Zeitverlauf + Histogramm)
@@ -39,6 +49,52 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from mat_loader.eval_params import EvalParams, explore_mat
 from mat_loader.frame_alignment import build_alignment_from_frame_nrs, get_valid_frames
+from paths import SOURCE_RECORDING, TARGET_RECORDINGS, get_output_dir
+
+
+# ===========================================================================
+# KANONISCHER TEST-SPLIT (DD#3) – gleiche Testdateien fuer Holland/Ouellet/Yang
+# ===========================================================================
+
+def get_canonical_test_fnrs(mat_path) -> "set[int] | None":
+    """
+    Leitet die Aufnahme aus dem .mat-Pfad ab (DD#22-Konvention:
+    <recording_dir>/Evaluation/Data/*.mat) und berechnet die kanonische
+    Test-Split-Frame-Menge (DD#3), damit Ouellet, Yang und Holland vor dem
+    Plotten auf DIESELBEN Testdateien gefiltert werden koennen – unabhaengig
+    davon, ob die uebergebenen CSVs bereits vorgefiltert sind.
+
+    Source (train_count=900, test_fraction=0.10): Rest nach 900 Train + 15% Val.
+    Target (train_count=1000, test_fraction=0.0): Rest nach 1000 Train, kein Val.
+
+    Gibt None zurueck (mit Warnung), wenn die Aufnahme nicht in paths.py
+    (SOURCE_RECORDING/TARGET_RECORDINGS) bekannt ist oder metadata.csv fehlt –
+    in dem Fall wird NICHT gefiltert (Fallback: alle Frames der CSVs).
+    """
+    from Yang_Algorithmus.tools.mittelpunkt_csv import _get_test_split_frames
+
+    recording_dir = Path(mat_path).resolve().parent.parent.parent
+    name = recording_dir.name
+
+    if name == SOURCE_RECORDING:
+        train_count, test_fraction = 900, 0.10
+    elif name in TARGET_RECORDINGS:
+        train_count, test_fraction = 1000, 0.0
+    else:
+        print(f"  [WARN] Aufnahme '{name}' nicht in SOURCE_RECORDING/TARGET_RECORDINGS "
+              f"(paths.py) – kein kanonischer Test-Split, es wird NICHT gefiltert.")
+        return None
+
+    out_dir = get_output_dir('yang', recording_dir)
+    try:
+        return _get_test_split_frames(
+            recording_dir, out_dir, split_seed=42,
+            train_count=train_count, test_fraction=test_fraction,
+        )
+    except FileNotFoundError as e:
+        print(f"  [WARN] Kanonischer Test-Split nicht berechenbar ({e}) – "
+              f"es wird NICHT gefiltert.")
+        return None
 
 
 # ===========================================================================
@@ -590,6 +646,20 @@ class ValidationGUI:
                         yang_paths[i],
                         required_cols={"frame_nr", "x_center", "y_center"},
                     )
+
+                # ── Kanonischer Test-Split (DD#3) – gleiche Testdateien vor dem Plot ──
+                self._set_status(f"[{i+1}/{n_pairs}] Kanonischen Test-Split ermitteln...")
+                test_fnrs = get_canonical_test_fnrs(mat_path)
+                if test_fnrs is not None:
+                    n_o_before = len(ouellet_df)
+                    ouellet_df = ouellet_df[ouellet_df["frame_nr"].isin(test_fnrs)].reset_index(drop=True)
+                    print(f"  [Test-Split] Ouellet: {n_o_before} -> {len(ouellet_df)} Frames "
+                          f"(kanonisches Testset: {len(test_fnrs)}).")
+                    if has_yang:
+                        n_y_before = len(yang_df)
+                        yang_df = yang_df[yang_df["frame_nr"].isin(test_fnrs)].reset_index(drop=True)
+                        print(f"  [Test-Split] Yang: {n_y_before} -> {len(yang_df)} Frames "
+                              f"(kanonisches Testset: {len(test_fnrs)}).")
 
                 # Frame-Matching
                 self._set_status(f"[{i+1}/{n_pairs}] Frame-Matching...")

@@ -10,12 +10,20 @@ Verwendung (aus Projektstamm):
     python -m Validierung.run_yang_eval --run_index 2
     python -m Validierung.run_yang_eval --run_index 3
 
+APMT-Teacher auswerten (--method apmt, taggt alle Output-CSVs mit '_apmt'
+damit nichts mit den Supervised-Ergebnissen kollidiert):
+    python -m Validierung.run_yang_eval --run_index 1 --method apmt
+
 Mit explizitem Checkpoint:
     python -m Validierung.run_yang_eval --run_index 1 --checkpoint <pfad>
 
-Output:
+Output (method=sup, Standard – unveraendert ggue. bisherigen Laeufen):
     MASK_DIR/yang_eval_summary_run{k}.csv          (alle 7 Aufnahmen, eine Zeile je)
     MASK_DIR/<aufnahme>/yang_eval_run{k}_perframe.csv  (per-Frame-Ergebnisse)
+
+Output (method=apmt):
+    MASK_DIR/yang_eval_summary_apmt_run{k}.csv
+    MASK_DIR/<aufnahme>/yang_eval_apmt_run{k}_perframe.csv
 
 Danach Aggregation ueber alle 3 Laeufe:
     python -m Validierung.aggregate_yang
@@ -49,18 +57,28 @@ _SUMMARY_COLS = [
 # L->S-Zwilling: selbe Lagergröße L, gleiche Drehzahl, gleiche Last, nur Gehäuse S
 _L2S_ZWILLING = "GMNS_6_5k_127N_noAir_norattle_001_OK"
 
+# Method-Tag fuer Output-Dateinamen: 'sup' bleibt untagged (Rueckwaertskompat.
+# zu bereits abgeschlossenen B5-Supervised-Laeufen), 'apmt' bekommt Suffix,
+# damit Supervised- und APMT-CSVs sich nie gegenseitig ueberschreiben.
+_EXPERIMENT_SUFFIX = {"sup": "supervised", "apmt": "apmt"}
+
+
+def _tag(method: str) -> str:
+    return "" if method == "sup" else f"_{method}"
+
 
 # ===========================================================================
 # CHECKPOINT-SUCHE
 # ===========================================================================
 
-def find_checkpoint(run_index: int) -> Path:
+def find_checkpoint(run_index: int, method: str = "sup") -> Path:
     """
     Sucht best_model.pt fuer run_index in
-    Yang_Algorithmus/experiments/sam_unet_supervised/run{k}_seed{k}/checkpoints/.
+    Yang_Algorithmus/experiments/sam_unet_{supervised|apmt}/run{k}_seed{k}/checkpoints/.
     """
+    exp_name = f"sam_unet_{_EXPERIMENT_SUFFIX[method]}"
     exp_base = (Path(__file__).resolve().parents[1]
-                / "Yang_Algorithmus" / "experiments" / "sam_unet_supervised")
+                / "Yang_Algorithmus" / "experiments" / exp_name)
 
     # exakter Pfad gemaess DD#20 (init_seed == run_index)
     exact = exp_base / f"run{run_index}_seed{run_index}" / "checkpoints" / "best_model.pt"
@@ -73,7 +91,7 @@ def find_checkpoint(run_index: int) -> Path:
         return p
 
     raise FileNotFoundError(
-        f"Kein Checkpoint fuer run_index={run_index} in {exp_base}/\n"
+        f"Kein Checkpoint fuer run_index={run_index} (method={method!r}) in {exp_base}/\n"
         f"Erwartet: {exact}\n"
         f"Modell zuerst trainieren:\n"
         f"  python -m Yang_Algorithmus.run "
@@ -101,12 +119,13 @@ def eval_recording(
     recording_dir:   Path,
     eval_split:      str,   # "K1_source" | "K3_target"
     run_index:       int,
+    method:          str = "sup",
 ) -> dict:
     """
     Wrapper um evaluate_recording_cross_domain() fuer eine Aufnahme.
 
     eval_split:
-        "K1_source" → eval_frame_set = 10%-Testset (split_seed=42)
+        "K1_source" → eval_frame_set = Testsplit (Rest nach train_count=900 + 15% Val, DD#3, split_seed=42)
         "K3_target" → eval_frame_set = None (alle validen Holland-Frames)
     """
     out_dir = get_output_dir('yang', recording_dir)
@@ -118,7 +137,7 @@ def eval_recording(
         eval_frame_set = _get_test_split(recording_dir, out_dir)
         print(f"  [K1] Testset: {len(eval_frame_set)} Frames")
 
-    perframe_csv = out_dir / f"yang_eval_run{run_index}_perframe.csv"
+    perframe_csv = out_dir / f"yang_eval{_tag(method)}_run{run_index}_perframe.csv"
 
     result = evaluate_recording_cross_domain(
         checkpoint_path=checkpoint_path,
@@ -203,6 +222,13 @@ def main(args_list=None) -> list[dict]:
         help="Lauf-Nummer (1/2/3) – bestimmt Checkpoint-Pfad und Output-Dateinamen"
     )
     parser.add_argument(
+        "--method", type=str, default="sup", choices=["sup", "apmt"],
+        help="Modelltyp (DD#35-Konvention). 'sup' (Standard) = unveraendert wie bisher "
+             "(Rueckwaertskompat. zu bereits abgeschlossenen B5-Laeufen). "
+             "'apmt' = laedt Teacher aus sam_unet_apmt/ und taggt alle Output-CSVs mit '_apmt', "
+             "damit nichts mit Supervised-Ergebnissen kollidiert."
+    )
+    parser.add_argument(
         "--checkpoint", type=str, default=None,
         help="Expliziter Checkpoint-Pfad (Standard: auto aus experiments/)"
     )
@@ -213,25 +239,26 @@ def main(args_list=None) -> list[dict]:
     args = parser.parse_args(args_list)
 
     run_index = args.run_index
+    method    = args.method
     if args.checkpoint:
         ckpt = Path(args.checkpoint)
         if not ckpt.exists():
             raise FileNotFoundError(f"Checkpoint nicht gefunden: {ckpt}")
     else:
-        ckpt = find_checkpoint(run_index)
+        ckpt = find_checkpoint(run_index, method)
 
     print(f"\n  {'='*70}")
-    print(f"  Yang B5 Eval  –  Lauf {run_index}")
+    print(f"  Yang B5 Eval  –  Lauf {run_index}  –  method={method}")
     print(f"  Checkpoint : {ckpt}")
     print(f"  {'='*70}")
 
     all_results: list[dict] = []
 
-    # ── K1: Source In-Domain (10%-Testset) ────────────────────────────────
+    # ── K1: Source In-Domain (Testsplit, DD#3: Rest nach train_count=900 + 15% Val) ──
     src_dir = BASE_TIF_DIR / SOURCE_RECORDING
     if args.only is None or args.only == SOURCE_RECORDING:
         print(f"\n[1/7] K1 Source: {SOURCE_RECORDING}")
-        r = eval_recording(ckpt, src_dir, "K1_source", run_index)
+        r = eval_recording(ckpt, src_dir, "K1_source", run_index, method)
         all_results.append(r)
 
     # ── K3: Targets Cross-Domain (alle validen Frames) ────────────────────
@@ -240,7 +267,7 @@ def main(args_list=None) -> list[dict]:
         if args.only is not None and args.only != rec:
             continue
         print(f"\n[{idx}/7] K3 Target: {rec}")
-        r = eval_recording(ckpt, tgt_dir, "K3_target", run_index)
+        r = eval_recording(ckpt, tgt_dir, "K3_target", run_index, method)
         all_results.append(r)
 
     if not all_results:
@@ -248,7 +275,7 @@ def main(args_list=None) -> list[dict]:
         return []
 
     # ── Summary CSV ───────────────────────────────────────────────────────
-    summary_csv = MASK_DIR / f"yang_eval_summary_run{run_index}.csv"
+    summary_csv = MASK_DIR / f"yang_eval_summary{_tag(method)}_run{run_index}.csv"
     save_summary_csv(all_results, summary_csv)
 
     # ── Konsolentabelle ───────────────────────────────────────────────────

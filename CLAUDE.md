@@ -28,6 +28,8 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
  - [ ] V6 - **Kontaktstellenanalyse (DEFERRED)** – Winkelabhängige Fehleranalyse Ouellet vs. Holland aus Ellipsenparametern; nach Zwischenkolloquium
 
 
+- [ ] **APMT-Eval-Runner fehlt** – `run.py:run_apmt()` ruft nach dem Training (anders als `run_supervised()`) keine CSV-Export/Auswertung auf. Es gibt noch kein Pendant zu `run_yang_eval.py` für APMT-Checkpoints, das systematisch `mittelpunkt_csv.py --method apmt --eval_frame_set @target_test_split` für alle Target-Aufnahmen aufruft. Bis dahin ist `self.target_test_image_ids` (aus `training_apmt.py`) nur manuell nutzbar. DEFERRED analog zu APMT allgemein (bis Christiane).
+
 **Ausstehend:** Kontaktstelle-Ableitung (nicht im Scope der aktuellen Validierungsphase).
 
 ---
@@ -45,6 +47,7 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 **Affected files:** neues Skript (TBD), Inputs: Ouellet `ergebnisse.csv` + Holland `.mat`
 
 **Test:** Deferred — Kriterien bei Implementierung definieren.
+
 
 ---
 ## Directory Structure
@@ -292,7 +295,7 @@ python -m Yang_Algorithmus.run --mode apmt --source_recording GMNL_127N_6-5k_noA
 
 # Export centroids CSV (B4: --recording überspringt Dialog; --eval_frame_set filtert frame_nrs)
 # --method und --run_index sind Pflicht (DD#35); Ausgabe: {Aufnahme}_{method}_run_{run_index}.csv
-# K1 – Source, nur Test-Split (10%):
+# K1 – Source, nur Test-Split (DD#3: Rest nach train_count=900 + 15% Val):
 python -m Yang_Algorithmus.tools.mittelpunkt_csv --checkpoint Yang_Algorithmus/experiments/sam_unet_supervised/run1_seed1/checkpoints/best_model.pt --recording GMNL_127N_6-5k_noAir_001_OK --method sup --run_index 1 --eval_frame_set @test_split --skip-crop-confirm
 # K3 – Target (alle validen Frames, kein eval_frame_set):
 python -m Yang_Algorithmus.tools.mittelpunkt_csv --checkpoint Yang_Algorithmus/experiments/sam_unet_supervised/run1_seed1/checkpoints/best_model.pt --recording GMNS_6_5k_127N_noAir_norattle_001_OK --method sup --run_index 1 --skip-crop-confirm
@@ -358,10 +361,7 @@ python Validierung/validierung_holland_ouellet.py
 
 2. **Masks generated once from Holland.** `mask_generator.py` creates binary ring masks from `evalParam.mat`. Masks are not regenerated per experiment.
 
-3. **Train/val/test split: 75/15/10%, seed=42, at image level.** Split bleibt random image-level 75/15/10 mit split_seed=42 (FIX über alle Läufe).
-NEU entkoppelt: init_seed variiert pro Lauf (Gewichts-Init + Batch-Shuffle).
-→ 3 Läufe = identisches Testset, verschiedene Init. Misst Reproduzierbarkeit,
-nicht Split-Varianz.
+3. **Fixed-frame split (ersetzt 75/15/10%-Split, revidiert 18.07.2026, Target-Semantik korrigiert 18.07.2026).** Source supervised: 900 train, ~195 eval (15% der validen Gesamt-Frames), Rest Test. Source APMT: identisch zu supervised. Target APMT: 1000 train, Rest = Test (alle Frames haben GT-Masken, aber **kein** Val-Split für Target — ohne Early-Stopping/Hyperparameter-Tuning auf Target-Seite wäre ein Val-Split unnötig und würde das Testset nur verdünnen; Konvergenz wird ausschließlich über den Trainings-Loss über die 80 Epochen überwacht). `split_seed=42` bleibt FIX über alle Läufe; `init_seed` variiert weiterhin pro Lauf (Gewichts-Init + Batch-Shuffle) → 3 Läufe = identisches Testset, verschiedene Init, misst Reproduzierbarkeit, nicht Split-Varianz. Begründung: Vergleichbarkeit über Aufnahmen hinweg — 900 ist konservative Untergrenze, abgeleitet aus der Aufnahme mit den meisten ungültigen Frames/Maskenproblemen. Verworfene Alternativen: reiner Prozentsplit (inkonsistente absolute Frame-Zahlen über Experimente hinweg); Drei-Wege-Split (Train/Val/Test) für Target (unnötig ohne Early-Stopping/Tuning). `split_dataset()`/`get_dataloaders()` in `dataset.py` implementiert (Target-Modus: `test_fraction=0.0` → Rest komplett in Test, kein Val). `training_apmt.py`-Verdrahtung: siehe DD#37.
 
 4. **Augmentation only on training data.** Two separate Dataset objects: `augment=True` for train, `augment=False` for val/test. This is structural, not just a flag.
 
@@ -444,6 +444,12 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 35. **`mittelpunkt_csv.py` Output-CSV: Dateiname kodiert Methode und Lauf-Nummer.** Format: `{recording_name}_{method}_run_{run_index}.csv`. `--method` (choices: `'sup'`|`'apmt'`) und `--run_index` (int) sind Pflichtargumente — kein Default, kein Raten. `run.py` ruft nach erfolgreichem supervised Training automatisch `mittelpunkt_csv.main()` mit `--method sup --run_index {run_index} --eval_frame_set @test_split --skip-crop-confirm` auf, sodass jeder Lauf eine eindeutig benannte CSV erzeugt. Verhindert gegenseitiges Überschreiben bei Run1/2/3.
 
 36. **`inference_ms` = Forward-Pass-Zeit + Kreisfit-Zeit, exkl. Preprocessing.** Entscheidung 13.07.2026 (revidiert eine zwischenzeitliche „reiner Forward-Pass"-Definition). Timing = per-Bild-Forward (Batch-Zeit / B, `torch.cuda.synchronize()` vor/nach) **plus** `extract_centroid_from_mask`-Laufzeit. Preprocessing (Resize/Normalisierung im DataLoader) ist **ausgeschlossen**. Gilt konsistent für per-Frame-CSV (`frame_nr, x_center, y_center, inference_ms`) und Summary-Mittel (`inference_ms_mean`). Umgesetzt in `evaluate_recording_cross_domain()` (B5-Pfad in `evaluate.py`) und `mittelpunkt_csv.run_inference()`.
+
+37. **`training_apmt.py` Target-Split-Verdrahtung (Anwendung von DD#3, 18.07.2026).** `APMTTrainer.train()` baut zusätzlich zum `UnlabeledCageDataset` für die Target-Aufnahme ein `CageBearingDataset` auf, um via `split_dataset(train_count=1000, test_fraction=0.0, seed=cfg.split_seed)` den kanonischen Train/Test-Split zu berechnen. Nur die Trainingsframes werden über `allowed_stems` (neuer `UnlabeledCageDataset`-Parameter, Menge von image_id-Stems) als unlabeled Daten ins Pseudo-Label-Training geladen; der Rest landet unberührt in `self.target_test_image_ids` (image_id-Strings, keine frame_nrs) für spätere Auswertung. Source-Split nutzt `get_dataloaders(seed=cfg.split_seed)` — **nicht** `cfg.init_seed` (Bugfix: hätte sonst pro Lauf einen anderen Testsplit erzeugt, Verstoß gegen die DD#3-Invariante „split_seed FIX über alle Läufe").
+
+38. **`mittelpunkt_csv.py`: `--eval_frame_set` unterstützt `@test_split` (K1 Source) und `@target_test_split` (K3 Target/APMT), 18.07.2026.** `_get_test_split_frames()` ist generalisiert um `train_count`/`test_fraction`-Parameter (Source-Default 900/0.10; Target 1000/0.0). `@target_test_split` berechnet exakt denselben Split, den `training_apmt.py` beim Training zurückhält (`self.target_test_image_ids`) — gedacht für die Auswertung von **APMT-Checkpoints**. **Nicht verwenden für die supervised-Baseline-Cross-Domain-Eval** (`run_yang_eval.py`s K3): der supervised Checkpoint sieht nie Target-Daten, dort bleibt `eval_frame_set=None` (alle validen Frames) korrekt — keine Leckage-Gefahr, da keine Trainingsberührung.
+
+39. **`validierung_drei_methoden.py`: `get_canonical_test_fnrs(mat_path)` filtert Ouellet+Yang-CSV vor dem Plot auf denselben Test-Split (18.07.2026).** Leitet die Aufnahme automatisch aus dem `.mat`-Pfad ab (`<recording_dir>/Evaluation/Data/*.mat`, DD#22-Konvention — kein zusätzliches GUI-Feld nötig, robuster als manuelle Ordnerauswahl im Batch-Modus). Erkennt Source/Target via `paths.SOURCE_RECORDING`/`TARGET_RECORDINGS` und ruft `mittelpunkt_csv._get_test_split_frames()` mit den passenden Parametern auf. Filtert `ouellet_df`/`yang_df` per `frame_nr`-Zugehörigkeit VOR `build_aligned_arrays()`. Unbekannte Aufnahme oder fehlende `metadata.csv` → Warnung, kein Filtern (Fallback: CSVs unverändert wie übergeben).
 
 ---
 

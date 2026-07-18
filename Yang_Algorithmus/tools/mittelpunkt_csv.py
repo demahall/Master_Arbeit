@@ -267,7 +267,7 @@ def run_inference(
 
     with open(output_csv, 'w', newline='', encoding='utf-8') as f:
         writer = csv.writer(f)
-        writer.writerow(['filename', 'frame_nr', 'x_center', 'y_center', 'inference_ms'])
+        writer.writerow(['filename', 'frame_nr', 'x_center', 'y_center', 'a', 'b', 'angle_deg', 'inference_ms'])
 
         for batch in tqdm(loader, desc='SAM-UNet Inferenz', unit='batch'):
             images    = batch['image'].to(device)   # [B, 3, H, W]
@@ -296,12 +296,12 @@ def run_inference(
                 frame_nr = _parse_frame_nr(image_id)
 
                 t_c = time.perf_counter()
-                cx_net, cy_net = extract_centroid_from_mask(masks_bin[i])
+                cx_net, cy_net, a_net, b_net, angle_deg = extract_centroid_from_mask(masks_bin[i])
                 centroid_ms = (time.perf_counter() - t_c) * 1000.0
                 total_ms = infer_ms_per_img + centroid_ms
 
                 if cx_net is None:
-                    writer.writerow([image_id, frame_nr, '', '', f"{total_ms:.4f}"])
+                    writer.writerow([image_id, frame_nr, '', '', '', '', '', f"{total_ms:.4f}"])
                     n_empty += 1
                     continue
 
@@ -317,13 +317,16 @@ def run_inference(
                     act_h = min(orig_hs[i], y1 + ch) - y1
                     cx = cx_net * (act_w / image_size) + x1
                     cy = cy_net * (act_h / image_size) + y1
+                    scale = act_w / image_size
                 else:
                     cx = cx_net * (orig_ws[i] / image_size)
                     cy = cy_net * (orig_hs[i] / image_size)
+                    scale = orig_ws[i] / image_size
 
                 writer.writerow([
                     image_id, frame_nr,
                     f"{cx:.4f}", f"{cy:.4f}",
+                    f"{a_net * scale:.4f}", f"{b_net * scale:.4f}", f"{angle_deg:.4f}",
                     f"{total_ms:.4f}",
                 ])
                 n_ok += 1
@@ -332,17 +335,30 @@ def run_inference(
 
 
 # ===========================================================================
-# HILFSFUNKTION: TESTSET-FRAME_NRS (B4 – K1 Source eval_frame_set)
+# HILFSFUNKTION: TESTSET-FRAME_NRS (B4 – K1 Source / K3 Target APMT eval_frame_set)
 # ===========================================================================
 
 def _get_test_split_frames(recording_dir: Path, output_dir: Path,
-                           split_seed: int = 42) -> set:
+                           split_seed: int = 42,
+                           train_count: int = 900,
+                           test_fraction: float = 0.10) -> set:
     """
-    Berechnet die frame_nrs des 10%-Testsets via split_dataset(seed=split_seed).
+    Berechnet die frame_nrs des Testsets via split_dataset(seed=split_seed).
 
-    Wird von --eval_frame_set @test_split aufgerufen: nur für die Source-Aufnahme
-    (GMNL_127N_6-5k_noAir_001_OK), da nur dort metadata.csv + gültige Masken
-    für einen supervised Split vorliegen. Targets verwenden alle validen Frames.
+    Generisch für zwei Aufrufer (DD#3):
+    - K1 Source (Default: train_count=900, test_fraction=0.10): Testset = Rest
+      nach 900 Train + 15% Val.
+    - K3 Target APMT (train_count=1000, test_fraction=0.0): Testset = kompletter
+      Rest nach 1000 Train, kein Val — identisch zum Split, den
+      training_apmt.py:APMTTrainer.train() zur Laufzeit für die unlabeled
+      Trainingsmenge verwendet (gleicher split_seed → reproduzierbar ohne
+      Training erneut anzustoßen).
+
+    Wird von --eval_frame_set @test_split (Source) bzw. @target_test_split
+    (Target, nur für APMT-Checkpoints relevant) aufgerufen. Für Supervised-
+    Baseline-Cross-Domain-Eval (K3 in run_yang_eval.py) ist dieser Split NICHT
+    einschlägig, da der supervised Checkpoint nie Target-Daten sieht — dort
+    bleibt eval_frame_set=None (alle validen Frames) korrekt.
     """
     import csv as _csv
     from Yang_Algorithmus.pipeline.dataset import CageBearingDataset, split_dataset
@@ -364,7 +380,9 @@ def _get_test_split_frames(recording_dir: Path, output_dir: Path,
         tif_dir=recording_dir, image_size=512,
         augment=False, crop_config=crop_config,
     )
-    _, _, test_sub = split_dataset(ds, seed=split_seed)
+    _, _, test_sub = split_dataset(
+        ds, seed=split_seed, train_count=train_count, test_fraction=test_fraction,
+    )
 
     test_fnrs = set()
     for i in test_sub.indices:
@@ -408,7 +426,10 @@ def main(args_list=None) -> None:
     parser.add_argument(
         '--eval_frame_set', type=str, default=None,
         help='Komma-getrennte frame_nrs (z.B. "-1500,-1499,1") oder "@test_split" '
-             '(berechnet 10%%-Testset der Source-Aufnahme via split_seed=42)',
+             '(K1 Source: Rest nach train_count=900 + 15%% Val, split_seed=42, DD#3) '
+             'oder "@target_test_split" (K3 Target APMT: Rest nach train_count=1000, '
+             'kein Val — nur fuer APMT-Checkpoints relevant, die diese Frames NICHT '
+             'im Training gesehen haben)',
     )
     parser.add_argument(
         '--method', type=str, required=True, choices=['sup', 'apmt'],
@@ -452,6 +473,14 @@ def main(args_list=None) -> None:
             print("  eval_frame_set: @test_split → Testset (split_seed=42) berechnen...")
             eval_frame_set = _get_test_split_frames(recording_dir, out_dir, split_seed=42)
             print(f"  eval_frame_set: {len(eval_frame_set)} Testframes")
+        elif raw == "@target_test_split":
+            print("  eval_frame_set: @target_test_split → Target-Testset "
+                  "(train_count=1000, split_seed=42, DD#3) berechnen...")
+            eval_frame_set = _get_test_split_frames(
+                recording_dir, out_dir, split_seed=42,
+                train_count=1000, test_fraction=0.0,
+            )
+            print(f"  eval_frame_set: {len(eval_frame_set)} Testframes (Target)")
         else:
             eval_frame_set = {int(x.strip()) for x in raw.split(",") if x.strip()}
             print(f"  eval_frame_set: {len(eval_frame_set)} frame_nrs (manuell)")

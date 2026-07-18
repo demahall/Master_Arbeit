@@ -16,7 +16,7 @@ Abhängigkeiten:
     model.py          → SAMUNet, MeanTeacherWrapper
     training_utils.py → compute_seg_loss, cosine_lr, save_checkpoint,
                         load_checkpoint, make_writer
-    dataset.py        → CageBearingDataset, UnlabeledCageDataset
+    dataset.py        → get_dataloaders, CageBearingDataset, split_dataset, UnlabeledCageDataset
     config.py         → TrainConfig (mode, APMT-Felder)
 """
 
@@ -495,24 +495,46 @@ class APMTTrainer:
         """
         from .model import SAMUNet, MeanTeacherWrapper
         from .training_utils import load_checkpoint, make_writer
-        from .dataset import get_dataloaders, UnlabeledCageDataset
+        from .dataset import get_dataloaders, CageBearingDataset, split_dataset, UnlabeledCageDataset
 
         cfg    = self.config
         device = self.device
 
         torch.manual_seed(cfg.init_seed)
 
-        # ── DataLoaders ───────────────────────────────────────────────────────
+        # ── Source-DataLoaders (DD#3: 900 Train / 15% Eval / Rest Test) ────────
+        # split_seed bleibt FIX (DD#3) – init_seed variiert nur Gewichts-Init/Shuffle.
         train_dl_l, val_dl, _ = get_dataloaders(
             tif_dir     = source_tif_dir,
             image_size  = 512,
             batch_size  = cfg.batch_size,
             num_workers = cfg.num_workers,
-            seed        = cfg.init_seed,
+            seed        = cfg.split_seed,
             crop_config = crop_config,
         )
+
+        # ── Target-Split (DD#3: 1000 Train / Rest Test, kein Val) ──────────────
+        # Alle Target-Frames haben GT-Masken (Holland), werden hier aber nur zur
+        # Bestimmung der Split-Zugehoerigkeit genutzt – UnlabeledCageDataset laedt
+        # fuer das Pseudo-Label-Training weiterhin nur die rohen TIFs, keine Masken.
+        target_ds = CageBearingDataset(
+            tif_dir=target_tif_dir, image_size=512,
+            augment=False, crop_config=crop_config,
+        )
+        target_train_sub, _, target_test_sub = split_dataset(
+            target_ds, seed=cfg.split_seed, train_count=1000, test_fraction=0.0,
+        )
+        target_train_stems = {target_ds.samples[i]['image_id'] for i in target_train_sub.indices}
+        # image_ids (Dateinamen-Stems) des Target-Testsets – fuer spaetere quantitative
+        # Auswertung (evaluate_recording_cross_domain via eval_frame_set), hier NICHT
+        # ins Training einbezogen. Frame_nr-Aufloesung erfolgt downstream ueber metadata.csv.
+        self.target_test_image_ids = sorted(
+            target_ds.samples[i]['image_id'] for i in target_test_sub.indices
+        )
+
         unlabeled_ds = UnlabeledCageDataset(
-            target_tif_dir, image_size=512, crop_config=crop_config
+            target_tif_dir, image_size=512, crop_config=crop_config,
+            allowed_stems=target_train_stems,
         )
         train_dl_u = DataLoader(
             unlabeled_ds,

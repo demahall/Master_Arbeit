@@ -2,21 +2,13 @@
 centroid.py – Centroid Extraction (Phase 5)
 ============================================
 
-Maske → Kreisfit → Mittelpunkt [px] → Vergleich mit Holland [mm]
+Maske → Ellipsenfit → Mittelpunkt [px] → Vergleich mit Holland [mm]
 
 Methode:
     Aus der segmentierten Käfigmaske werden die Kantenpixel extrahiert.
-    Ein Kreis wird per Least-Squares-Fit (SVD) auf die Kantenpunkte gefittet.
-    Der Kreismittelpunkt ist der geschätzte Käfig-Mittelpunkt.
-
-    Entspricht Yang et al. Section 2.3:
-    "the least squares method employed in APMT-SAM-UNet demonstrates
-     superior performance in estimating the center of segmented cage pixels"
-
-Warum Least-Squares statt Koordinaten-Mittelwert?
-    Beim Mittelwert aller Käfig-Pixel hat die Ring-Fläche Einfluss –
-    Taschen und Kugeln (als Lücken) verzerren das Ergebnis.
-    Der Kreisfit auf die Kontur ist robuster gegen solche Inhomogenitäten.
+    Eine Ellipse wird per cv2.fitEllipseDirect (Fitzgibbon-Pilu-Fisher 1999)
+    auf die Konturpunkte gefittet. Der Ellipsenmittelpunkt ist der geschätzte
+    Käfig-Mittelpunkt.
 """
 
 import numpy as np
@@ -26,17 +18,14 @@ from typing import Optional
 
 
 # ===========================================================================
-# KREISFIT (Least-Squares, nach Yang et al.)
+# ELLIPSENFIT (cv2.fitEllipseDirect, Fitzgibbon-Pilu-Fisher 1999)
 # ===========================================================================
 
-def fit_circle_least_squares(
+def fit_ellipse_direct(
     points: np.ndarray,
-) -> Optional[tuple[float, float, float]]:
+) -> Optional[tuple[float, float, float, float, float]]:
     """
-    Algebraischer Least-Squares Kreisfit auf 2D-Punktwolke.
-
-    Minimiert: Σ (x² + y² + Dx + Ey + F)²
-    Lösung über SVD → robust, kein Iterationsverfahren nötig.
+    Ellipsenfit via cv2.fitEllipseDirect (Fitzgibbon-Pilu-Fisher 1999).
 
     Eingang
     -------
@@ -44,30 +33,24 @@ def fit_circle_least_squares(
 
     Rückgabe
     --------
-    (cx, cy, r) oder None wenn zu wenige Punkte
+    (cx, cy, a, b, angle_deg) oder None wenn zu wenige Punkte oder cv2-Fehler.
+    a = große Halbachse, b = kleine Halbachse [px], angle_deg in [0, 360).
     """
     if len(points) < 5:
         return None
 
-    x = points[:, 0].astype(np.float64)
-    y = points[:, 1].astype(np.float64)
-
-    # Algebraisches System: [x, y, 1] · [D, E, F]ᵀ = -(x² + y²)
-    A = np.column_stack([x, y, np.ones_like(x)])
-    b = -(x**2 + y**2)
-
-    # Least-Squares via SVD (stabiler als Normalengleichung)
-    result, _, _, _ = np.linalg.lstsq(A, b, rcond=None)
-    D, E, F = result
-
-    cx = -D / 2.0
-    cy = -E / 2.0
-    r2 = cx**2 + cy**2 - F
-    if r2 <= 0:
+    pts32 = points.astype(np.float32).reshape(-1, 1, 2)
+    try:
+        (cx, cy), (w, h), angle_deg = cv2.fitEllipseDirect(pts32)
+    except cv2.error:
         return None
-    r = np.sqrt(r2)
 
-    return cx, cy, r
+    a = max(w, h) / 2.0
+    b = min(w, h) / 2.0
+    if a <= 0 or b <= 0:
+        return None
+
+    return float(cx), float(cy), float(a), float(b), float(angle_deg)
 
 
 # ===========================================================================
@@ -99,11 +82,22 @@ def extract_ring_contour(mask: np.ndarray) -> np.ndarray:
 
     if not contours:
         return np.empty((0, 2))
+    
+    # Packe alle Konturpunkte aus allen Fragmenten in ein einziges Array
+    all_points = np.vstack(contours)
+
+    #  Berechne die konvexe Hülle über alle Punkte hinweg
+    # Das liefert NUR die Pixel, die ganz außen liegen
+    hull_points = cv2.convexHull(all_points)
+
+    # Bringen in das Format [N, 2] float64
+    points = hull_points.reshape(-1, 2).astype(np.float64)
+    return points
 
     # Größte Kontur = Außenrand des Käfigs
-    largest = max(contours, key=cv2.contourArea)
-    points = largest.reshape(-1, 2).astype(np.float64)
-    return points
+    #largest = max(contours, key=cv2.contourArea)
+    #points = largest.reshape(-1, 2).astype(np.float64)
+    #return points
 
 
 # ===========================================================================
@@ -112,14 +106,14 @@ def extract_ring_contour(mask: np.ndarray) -> np.ndarray:
 
 def extract_centroid_from_mask(
     mask: np.ndarray,
-) -> tuple[Optional[float], Optional[float]]:
+) -> tuple[Optional[float], Optional[float], Optional[float], Optional[float], Optional[float]]:
     """
-    Hauptfunktion: Segmentierungsmaske → Käfig-Mittelpunkt (cx, cy).
+    Hauptfunktion: Segmentierungsmaske → Käfig-Ellipse (cx, cy, a, b, angle_deg).
 
     Ablauf:
         1. Außenkontur des Rings extrahieren
-        2. Least-Squares Kreisfit auf Konturpunkte
-        3. Kreismittelpunkt = Käfig-Mittelpunkt
+        2. Ellipsenfit via cv2.fitEllipseDirect auf Konturpunkte
+        3. Ellipsenmittelpunkt = Käfig-Mittelpunkt
 
     Eingang
     -------
@@ -127,20 +121,19 @@ def extract_centroid_from_mask(
 
     Rückgabe
     --------
-    (cx, cy) in Pixel (Netzwerkauflösung, z.B. 512×512)
-    oder (None, None) wenn kein Mittelpunkt berechenbar
+    (cx, cy, a, b, angle_deg) in Netzwerkauflösung (z.B. 512×512)
+    oder (None, None, None, None, None) wenn kein Fit berechenbar
     """
     points = extract_ring_contour(mask)
 
     if len(points) < 5:
-        return None, None
+        return None, None, None, None, None
 
-    result = fit_circle_least_squares(points)
+    result = fit_ellipse_direct(points)
     if result is None:
-        return None, None
+        return None, None, None, None, None
 
-    cx, cy, _ = result
-    return cx, cy
+    return result  # (cx, cy, a, b, angle_deg)
 
 
 def compute_centroid_deviation(

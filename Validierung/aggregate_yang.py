@@ -49,6 +49,11 @@ _ALL_RECORDINGS = [SOURCE_RECORDING] + list(TARGET_RECORDINGS)
 # L->S-Zwilling: selbe Bedingungen wie Source, nur S-Lagerung statt L
 _L2S_ZWILLING = "GMNS_6_5k_127N_noAir_norattle_001_OK"
 
+# Method-Tag fuer Output-Dateinamen (analog run_yang_eval.py): 'sup' bleibt
+# untagged (Rueckwaertskompat. zu bereits abgeschlossenen B5-Laeufen).
+def _tag(method: str) -> str:
+    return "" if method == "sup" else f"_{method}"
+
 # ── Aggregations-Schema (V1) ────────────────────────────────────────────────
 # Segmentierungsmetriken: 4 Stats (avg/min/max/range) UEBER die Laeufe.
 _SEG_METRICS = ["accuracy", "precision", "recall", "f1", "iou"]
@@ -102,14 +107,14 @@ def _domain_label(rec: str, eval_split: str) -> str:
 # LESEN DER SUMMARY-CSVS
 # ===========================================================================
 
-def load_run_csv(run_index: int) -> list[dict]:
-    """Liest yang_eval_summary_run{k}.csv und gibt Liste von row-dicts zurueck."""
-    path = MASK_DIR / f"yang_eval_summary_run{run_index}.csv"
+def load_run_csv(run_index: int, method: str = "sup") -> list[dict]:
+    """Liest yang_eval_summary[_{method}]_run{k}.csv und gibt Liste von row-dicts zurueck."""
+    path = MASK_DIR / f"yang_eval_summary{_tag(method)}_run{run_index}.csv"
     if not path.exists():
         raise FileNotFoundError(
-            f"Summary CSV fuer Lauf {run_index} nicht gefunden: {path}\n"
+            f"Summary CSV fuer Lauf {run_index} (method={method!r}) nicht gefunden: {path}\n"
             f"Zuerst ausführen:\n"
-            f"  python -m Validierung.run_yang_eval --run_index {run_index}"
+            f"  python -m Validierung.run_yang_eval --run_index {run_index} --method {method}"
         )
     rows = []
     with open(path, "r", encoding="utf-8", newline="") as f:
@@ -288,7 +293,7 @@ def print_bewertungsmatrix(agg_results: list[dict], n_runs: int) -> None:
 
     print(f"\n  {'='*90}")
     print(f"  Legende:")
-    print(f"   In-Domain (K1)       : Source-Aufnahme, 10%-Testset (split_seed=42)")
+    print(f"   In-Domain (K1)       : Source-Aufnahme, Testsplit-Rest nach train_count=900 + 15% Val (split_seed=42, DD#3)")
     print(f"   L->S Transfer (K3)   : gleiche Bedingungen, anderes Gehaeuse (kontrolliert)")
     print(f"   Confounded (K3)      : andere Vorspannung / Drehzahl / Luft (konfundiert)")
     print(f"   rng = max - min ueber {n_runs} Laeufe (Reproduzierbarkeit)")
@@ -327,14 +332,21 @@ def main(args_list=None) -> list[dict]:
         help="Welche Laeufe aggregiert werden (Standard: 1 2 3)"
     )
     parser.add_argument(
+        "--method", type=str, default="sup", choices=["sup", "apmt"],
+        help="Modelltyp (DD#35-Konvention). 'sup' (Standard) = unveraendert wie bisher. "
+             "'apmt' = liest die '_apmt'-getaggten Summary-CSVs und schreibt eine "
+             "eigene Bewertungsmatrix, ohne die Supervised-Matrix zu ueberschreiben."
+    )
+    parser.add_argument(
         "--out", type=str, default=None,
-        help="Ausgabe-CSV (Standard: MASK_DIR/yang_bewertungsmatrix.csv)"
+        help="Ausgabe-CSV (Standard: MASK_DIR/yang_bewertungsmatrix[_apmt].csv)"
     )
     args = parser.parse_args(args_list)
 
     run_indices = args.runs
+    method = args.method
     print(f"\n  {'='*60}")
-    print(f"  Yang B5 Aggregation  –  Laeufe: {run_indices}")
+    print(f"  Yang B5 Aggregation  –  Laeufe: {run_indices}  –  method={method}")
     print(f"  {'='*60}")
 
     # Alle Summary-CSVs laden
@@ -342,7 +354,7 @@ def main(args_list=None) -> list[dict]:
     missing: list[int] = []
     for k in run_indices:
         try:
-            rows = load_run_csv(k)
+            rows = load_run_csv(k, method)
             available.append(rows)
         except FileNotFoundError as e:
             print(f"  [WARN] {e}")
@@ -357,7 +369,7 @@ def main(args_list=None) -> list[dict]:
 
     agg = aggregate(available)
 
-    out_path = Path(args.out) if args.out else MASK_DIR / "yang_bewertungsmatrix.csv"
+    out_path = Path(args.out) if args.out else MASK_DIR / f"yang_bewertungsmatrix{_tag(method)}.csv"
     save_bewertungsmatrix(agg, out_path)
 
     print_bewertungsmatrix(agg, n_runs=len(available))

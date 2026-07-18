@@ -376,11 +376,12 @@ def evaluate_recording_cross_domain(
     recording_dir   : TIF-Aufnahme-Ordner
     mask_root       : MASK_DIR (enthält <aufnahme>/masks/*_mask.png)
     eval_frame_set  : None = alle validen Holland-Frames; set[int] = nur diese frame_nrs
-                      K1 (Source): 10%-Testsplit-frame_nrs; K3 (Target): alle validen
+                      K1 (Source): Testsplit-frame_nrs (Rest nach train_count=900 + 15%
+                      Val, DD#3); K3 (Target): alle validen
     crop_config     : dict mit crop_center_x/y, crop_width/height (DD#29); None = Vollbild
     orig_size       : (orig_h, orig_w) – Standard (1024, 1024) für alle Aufnahmen
     out_csv         : Pfad für per-Frame-CSV; None = kein Export.
-                      Spalten (V2): frame_nr, x_center, y_center [1024-px],
+                      Spalten (V3): frame_nr, x_center, y_center, a, b, angle_deg [1024-px],
                       inference_ms [Forward-Pass + Kreisfit]. Abweichung/Holland-GT
                       werden NICHT geschrieben – nur intern für die Summary genutzt.
 
@@ -528,16 +529,19 @@ def evaluate_recording_cross_domain(
 
             # inference_ms = Forward-Pass (per-Bild) + Kreisfit (Contour + Centroid)
             t_fit = time.perf_counter()
-            cx_512, cy_512 = extract_centroid_from_mask(mask_np)
+            cx_512, cy_512, a_512, b_512, angle_deg = extract_centroid_from_mask(mask_np)
             fit_ms   = (time.perf_counter() - t_fit) * 1000.0
             total_ms = infer_ms_per_image + fit_ms
             infer_ms_list.append(total_ms)
 
-            # per-Frame-CSV (V2): frame_nr, x_center, y_center (1024-Space), inference_ms
+            # per-Frame-CSV (V3): frame_nr, x_center, y_center, a, b, angle_deg (1024-Space), inference_ms
             row = {
                 "frame_nr":     int(frame_nrs[i]),
                 "x_center":     "",
                 "y_center":     "",
+                "a":            "",
+                "b":            "",
+                "angle_deg":    "",
                 "inference_ms": f"{total_ms:.4f}",
             }
 
@@ -546,21 +550,31 @@ def evaluate_recording_cross_domain(
                     cx_512, cy_512, crop_config, orig_w=orig_w, orig_h=orig_h,
                     image_size=image_size,
                 )
+                # Scale factor for semi-axes (crop is square so act_w == act_h)
+                if crop_config is not None:
+                    _x1   = max(0, crop_config['crop_center_x'] - crop_config['crop_width'] // 2)
+                    _actw = min(orig_w, _x1 + crop_config['crop_width']) - _x1
+                    _scale = _actw / image_size
+                else:
+                    _scale = orig_w / image_size
                 # Abweichung nur INTERN fuer die Summary (nicht ins per-Frame-CSV):
                 # GT = Holland cage_outer aus der .mat (DD#34), Join per frame_nr (DD#15).
                 dev_px = float(np.sqrt((cx_1024 - gt_cxs[i])**2 +
                                        (cy_1024 - gt_cys[i])**2))
                 dev_px_list.append(dev_px)
-                row["x_center"] = f"{cx_1024:.4f}"
-                row["y_center"] = f"{cy_1024:.4f}"
+                row["x_center"]  = f"{cx_1024:.4f}"
+                row["y_center"]  = f"{cy_1024:.4f}"
+                row["a"]         = f"{a_512 * _scale:.4f}"
+                row["b"]         = f"{b_512 * _scale:.4f}"
+                row["angle_deg"] = f"{angle_deg:.4f}"
 
             per_frame_rows.append(row)
 
-    # ── per-Frame CSV (V2: frame_nr, x_center, y_center, inference_ms) ───────
+    # ── per-Frame CSV (V3): frame_nr, x_center, y_center, a, b, angle_deg, inference_ms ──
     if out_csv is not None:
         out_csv = Path(out_csv)
         out_csv.parent.mkdir(parents=True, exist_ok=True)
-        _cols = ["frame_nr", "x_center", "y_center", "inference_ms"]
+        _cols = ["frame_nr", "x_center", "y_center", "a", "b", "angle_deg", "inference_ms"]
         with open(out_csv, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(_cols)

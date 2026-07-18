@@ -2,26 +2,34 @@
 plot_results.py – Ergebnisvisualisierung: Yang vs. Ouellet vs. Holland
 =======================================================================
 Eingabe:
-    yang_bewertungsmatrix.csv   (aggregate_yang.py  – V1-Format oder Altformat)
+    yang_bewertungsmatrix.csv   (aggregate_yang.py )
     ouellet_bewertungsmatrix.csv (aggregate_ouellet.py)
-    yang_eval_run{k}_perframe.csv  (run_yang_eval.py  – Alt- oder V2-Format)
+    yang_eval_run{k}_perframe.csv  (run_yang_eval.py  )
     {aufnahme}_ergebnisse.csv   (Ouellet batch_pipeline.py)
     evalParam.mat               (Holland Ground-Truth, je Aufnahme)
 
 Ausgabe:
     merged_results.csv
-    plot1_centroid_comparison.svg
+    plot1_centroid_boxplot.svg
     plot2_yang_repeatability.tex
     plot3_cage_orbit.svg
 
 Verwendung (aus Projektstamm):
+    # Standard: Mittel über Run 1–3 (bisheriges Verhalten)
     python -m Validierung.plot_results
-    python -m Validierung.plot_results --skip_plot3
 
-Frame-Matching (Plot 3):
+    # Nur Run 2 für den Orbit
+    python -m Validierung.plot_results --orbit_run 2
+
+    # Run 1, explizite Aufnahmen
+    python -m Validierung.plot_results --orbit_run 1 --orbit_recordings GMNL_127N_6-5k_noAir_001_OK GMNL_127N_6-5k_Air_001_OK
+
+
+Frame-Matching (Plot 1 + Plot 3):
     Yang per-Frame-CSV frame_nrs = Anker (für Source: nur Test-Split-Frames,
     für Target: alle validen Frames). Ouellet wird auf dieselben Frames gefiltert
-    (status=ok). Holland über build_frame_alignment. Intersection = gemeinsame Basis.
+    (status=ok). Holland über build_frame_alignment. Intersection aller drei
+    Quellen + alle 3 Yang-Läufe = gemeinsame Basis für Boxplot-Vergleich.
 """
 
 from __future__ import annotations
@@ -55,21 +63,19 @@ _ALL_RECORDINGS = [SOURCE_RECORDING] + list(TARGET_RECORDINGS)
 _L2S_TRANSFER   = "GMNS_6_5k_127N_noAir_norattle_001_OK"
 
 _SHORT = {
-    "GMNL_127N_6-5k_noAir_001_OK":          "L 127N\n6.5k (Source)",
-    "GMNS_6_5k_127N_noAir_norattle_001_OK":  "S 127N\n6.5k (L→S)†",
+    "GMNL_127N_6-5k_noAir_001_OK":          "L 127N\n6.5k,no Air (Source)",
+    "GMNS_6_5k_127N_noAir_norattle_001_OK":  "S 127N\n6.5k,no Air",
     "GMNL_127N_6-5k_Air_001_OK":             "L 127N\n6.5k+Air",
-    "GMNS_6_5k_127N_withAir_tickle_001_OK":  "S 127N\n+Air",
-    "GMNS_6_5k_221_noAir_001_OK":            "S 221N\n6.5k",
-    "GMNS_6_5k_221_withAir_001_OK":          "S 221N\n+Air",
+    "GMNS_6_5k_127N_withAir_tickle_001_OK":  "S 127N\n6.5k+Air+Rasseln",
+    "GMNS_6_5k_221_noAir_001_OK":            "S 221N\n6.5k,no Air",
+    "GMNS_6_5k_221_withAir_001_OK":          "S 221N\n6.5k+Air",
     "GMNL_127N_7-5k_Air_001_OK":             "L 127N\n7.5k+Air",
 }
 
 # ── Farben ────────────────────────────────────────────────────────────────────
-_C_YANG    = "#1f77b4"
-_C_OUELLET = "#ff7f0e"
-_C_HOLLAND = "#444444"
-_C_YANG_SRC    = "#0a4f8a"
-_C_OUELLET_SRC = "#c85000"
+_C_YANG    = "#0396ff"
+_C_OUELLET = "#ff7b07"
+_C_HOLLAND = "#9B0909"
 
 # ── Matplotlib-Stil ───────────────────────────────────────────────────────────
 plt.rcParams.update({
@@ -97,28 +103,6 @@ def _sf(s, default: float = float("nan")) -> float:
         return default
 
 
-def _normalize_yang_row(row: dict) -> dict:
-    """
-    Normalisiert das Altformat (pre-V1) der yang_bewertungsmatrix auf V1-Spaltennamen.
-    V1-Format hat centroid_dev_px_avg, _global_min, _global_max, _std_avg.
-    Altformat hat centroid_dev_mean_px_avg, _min, _max und centroid_dev_std_px_avg.
-    """
-    m = dict(row)
-    for u in ("px", "mm"):
-        if not m.get(f"centroid_dev_{u}_avg"):
-            m[f"centroid_dev_{u}_avg"]        = m.get(f"centroid_dev_mean_{u}_avg", "")
-            m[f"centroid_dev_{u}_global_min"] = m.get(f"centroid_dev_mean_{u}_min", "")
-            m[f"centroid_dev_{u}_global_max"] = m.get(f"centroid_dev_mean_{u}_max", "")
-            m[f"centroid_dev_{u}_std_avg"]    = m.get(f"centroid_dev_std_{u}_avg", "")
-    if not m.get("n_frames"):
-        m["n_frames"] = m.get("n_frames_avg", "")
-    if not m.get("inference_ms_avg"):
-        m["inference_ms_avg"] = m.get("inference_ms_mean_avg", "")
-        m["inference_ms_min"] = m.get("inference_ms_mean_min", "")
-        m["inference_ms_max"] = m.get("inference_ms_mean_max", "")
-    return m
-
-
 def load_yang_agg(path: Path) -> dict[str, dict]:
     if not path.exists():
         raise FileNotFoundError(
@@ -130,7 +114,7 @@ def load_yang_agg(path: Path) -> dict[str, dict]:
         for row in csv.DictReader(f):
             rec = row.get("recording", "").strip()
             if rec:
-                out[rec] = _normalize_yang_row(row)
+                out[rec] = row
     print(f"  Yang-Aggregat: {len(out)} Aufnahmen aus {path.name}")
     return out
 
@@ -264,12 +248,14 @@ def _read_ouellet_perframe(path: Path) -> dict[int, tuple[float, float]]:
     return out
 
 
-def load_perframe_data(recording: str) -> dict | None:
+def load_perframe_data(recording: str, orbit_run: int | None = None) -> dict | None:
     """
     Lädt per-Frame-Daten für Plot 3 mit Frame-Matching.
 
     Frame-Matching-Logik:
-      1. Yang per-Frame-CSVs (runs 1-3, avg) → Anker-frame_nrs
+      1. Yang per-Frame-CSVs → Anker-frame_nrs
+         orbit_run=None: Mittel über alle verfügbaren Läufe (1–3)
+         orbit_run=k:    nur yang_eval_run{k}_perframe.csv
          (für Source bereits auf Test-Split gefiltert durch run_yang_eval.py)
       2. Holland via build_frame_alignment → valide Frames
       3. Ouellet auf Anker-frame_nrs gefiltert (status=ok)
@@ -281,22 +267,26 @@ def load_perframe_data(recording: str) -> dict | None:
     ouellet_dir   = get_output_dir("ouellet", recording_dir)
     ouellet_csv   = ouellet_dir / f"{recording}_ergebnisse.csv"
 
-    # ── Yang: Mittel über verfügbare Läufe ───────────────────────────────────
+    # ── Yang: einzelner Lauf oder Mittel über verfügbare Läufe ───────────────
     yang_cx: dict[int, list[float]] = defaultdict(list)
     yang_cy: dict[int, list[float]] = defaultdict(list)
     n_runs = 0
-    for k in (1, 2, 3):
+    runs_to_check = (orbit_run,) if orbit_run is not None else (1, 2, 3)
+    for k in runs_to_check:
         p = MASK_DIR / recording / f"yang_eval_run{k}_perframe.csv"
         if p.exists():
             for fnr, (cx, cy) in _read_yang_perframe(p).items():
                 yang_cx[fnr].append(cx)
                 yang_cy[fnr].append(cy)
             n_runs += 1
+        elif orbit_run is not None:
+            print(f"  [WARN] {recording}: yang_eval_run{k}_perframe.csv nicht gefunden")
 
     if n_runs == 0:
         print(f"  [WARN] {recording}: keine Yang per-Frame-CSVs -> Plot 3 ueberspringt Aufnahme")
         return None
 
+    run_label = f"Run {orbit_run}" if orbit_run is not None else f"Mittel {n_runs} Läufe"
     yang_frames: dict[int, tuple[float, float]] = {
         fnr: (float(np.mean(yang_cx[fnr])), float(np.mean(yang_cy[fnr])))
         for fnr in yang_cx
@@ -310,9 +300,8 @@ def load_perframe_data(recording: str) -> dict | None:
         print(f"  [WARN] {e} -> Plot 3 ueberspringt {recording}")
         return None
 
-    px2mm = params.pixel_to_mm
-    x_bc  = params.x_bearing_center
-    y_bc  = params.y_bearing_center
+    x_bc      = params.x_bearing_center
+    y_bc      = params.y_bearing_center
     alignment = build_frame_alignment(params, recording_dir)
     params.close()
 
@@ -333,7 +322,7 @@ def load_perframe_data(recording: str) -> dict | None:
     n_yang_h    = len(yang_fnrs & set(holland_frames))
     n_common    = len(common_fnrs)
 
-    yang_only   = n_yang_h - n_common
+    yang_only = n_yang_h - n_common
     print(f"  {recording:<50}  Yang+Holland={n_yang_h:>5}  Intersection={n_common:>5}"
           + (f"  ({yang_only} Frames ohne Ouellet-Match)" if yang_only else ""))
 
@@ -347,108 +336,229 @@ def load_perframe_data(recording: str) -> dict | None:
         print(f"  [WARN] {recording}: kein gemeinsamer Frame -> Plot 3 ueberspringt Aufnahme")
         return None
 
-    def _to_mm(frames: dict, fnrs: list) -> tuple[np.ndarray, np.ndarray]:
-        xs = np.array([(frames[f][0] - x_bc) * px2mm for f in fnrs])
-        ys = np.array([(frames[f][1] - y_bc) * px2mm for f in fnrs])
-        return xs, ys
+    def _px_arr(frames: dict, fnrs: list, axis: int) -> np.ndarray:
+        return np.array([frames[f][axis] for f in fnrs])
 
     return {
-        "recording":    recording,
-        "n_frames":     n_common,
-        "yang_x_mm":    _to_mm(yang_frames,    common_fnrs)[0],
-        "yang_y_mm":    _to_mm(yang_frames,    common_fnrs)[1],
-        "ouellet_x_mm": _to_mm(ouellet_frames, common_fnrs)[0],
-        "ouellet_y_mm": _to_mm(ouellet_frames, common_fnrs)[1],
-        "holland_x_mm": _to_mm(holland_frames, common_fnrs)[0],
-        "holland_y_mm": _to_mm(holland_frames, common_fnrs)[1],
+        "recording":        recording,
+        "n_frames":         n_common,
+        "yang_x_px":        _px_arr(yang_frames,    common_fnrs, 0),
+        "yang_y_px":        _px_arr(yang_frames,    common_fnrs, 1),
+        "ouellet_x_px":     _px_arr(ouellet_frames, common_fnrs, 0),
+        "ouellet_y_px":     _px_arr(ouellet_frames, common_fnrs, 1),
+        "holland_x_px":     _px_arr(holland_frames, common_fnrs, 0),
+        "holland_y_px":     _px_arr(holland_frames, common_fnrs, 1),
+        "x_bearing_center": x_bc,
+        "y_bearing_center": y_bc,
+        "yang_run_label":   f"Yang (SAM-UNet, {run_label})",
     }
 
 
 # ===========================================================================
-# ABSCHNITT 4 – Plot 1: Methodenvergleich (Balkendiagramm)
+# ABSCHNITT 4 – Plot 1: Boxplot Methodenvergleich
 # ===========================================================================
 
-def plot1_centroid_comparison(
-    yang: dict[str, dict],
-    ouellet: dict[str, dict],
+def load_boxplot_data(recording: str) -> dict | None:
+    """
+    Lädt per-Frame-Abweichungsdaten für Plot 1.
+
+    Frame-Matching:
+      - Yang: 3 Läufe separat aus yang_eval_run{k}_perframe.csv
+      - Holland: cage_outer cx/cy aus build_frame_alignment
+      - Ouellet: status='ok', gefiltert auf Yang-valide Frames
+      - Gemeinsame Basis = Intersection aller 3 Yang-Läufe ∩ Holland-valid ∩ Ouellet-ok
+
+    Gibt dict mit yang_devs (dict run→np.ndarray [mm]) und oul_devs (np.ndarray [mm]) zurück.
+    """
+    recording_dir = BASE_TIF_DIR / recording
+    ouellet_dir   = get_output_dir("ouellet", recording_dir)
+    ouellet_csv   = ouellet_dir / f"{recording}_ergebnisse.csv"
+
+    try:
+        params = load_mat_from_data_subfolder(recording_dir)
+    except FileNotFoundError as e:
+        print(f"  [WARN] {e} -> Boxplot überspringt {recording}")
+        return None
+
+    px2mm     = params.pixel_to_mm
+    alignment = build_frame_alignment(params, recording_dir)
+    params.close()
+
+    holland_cx: dict[int, float] = {}
+    holland_cy: dict[int, float] = {}
+    for fnr, entry in alignment.items():
+        if entry["is_valid"] and entry["cage_outer"]:
+            holland_cx[fnr] = entry["cage_outer"]["cx"]
+            holland_cy[fnr] = entry["cage_outer"]["cy"]
+    holland_fnrs = set(holland_cx)
+
+    yang_runs: dict[int, dict[int, tuple[float, float]]] = {}
+    for k in (1, 2, 3):
+        p = MASK_DIR / recording / f"yang_eval_run{k}_perframe.csv"
+        if p.exists():
+            yang_runs[k] = _read_yang_perframe(p)
+
+    if not yang_runs:
+        print(f"  [WARN] {recording}: keine Yang per-Frame-CSVs -> Boxplot überspringt Aufnahme")
+        return None
+
+    yang_union: set[int] = set()
+    for frames in yang_runs.values():
+        yang_union.update(frames)
+
+    ouellet_all = _read_ouellet_perframe(ouellet_csv) if ouellet_csv.exists() else {}
+    oul_filtered = {fnr: xy for fnr, xy in ouellet_all.items() if fnr in yang_union}
+
+    # Intersection aller 3 Yang-Läufe ∩ Holland ∩ Ouellet
+    common: set[int] = holland_fnrs.copy()
+    for frames in yang_runs.values():
+        common &= set(frames)
+    common &= set(oul_filtered)
+    common_fnrs = sorted(common)
+
+    if not common_fnrs:
+        print(f"  [WARN] {recording}: kein gemeinsamer Frame -> Boxplot überspringt Aufnahme")
+        return None
+
+    def _dev_mm(frames: dict, fnrs: list) -> np.ndarray:
+        devs = []
+        for fnr in fnrs:
+            if fnr not in frames:
+                continue
+            mx, my = frames[fnr]
+            devs.append(math.sqrt((mx - holland_cx[fnr])**2 + (my - holland_cy[fnr])**2) * px2mm)
+        return np.array(devs, dtype=float)
+
+    yang_devs = {k: _dev_mm(frames, common_fnrs) for k, frames in yang_runs.items()}
+    oul_devs  = _dev_mm(oul_filtered, common_fnrs)
+
+    print(f"  {recording:<50}  n={len(common_fnrs)}"
+          f"  Yang-Läufe={list(yang_devs)}  Ouellet-n={len(oul_devs)}")
+
+    return {
+        "recording": recording,
+        "yang_devs": yang_devs,
+        "oul_devs":  oul_devs,
+        "px2mm":     px2mm,
+    }
+
+
+def plot1_centroid_boxplot(
+    boxplot_data: dict[str, dict | None],
     out_path: Path,
 ) -> None:
-    recs = [r for r in _ALL_RECORDINGS if r in yang and r in ouellet]
-    n    = len(recs)
-    x    = np.arange(n)
-    w    = 0.35
+    """
+    Plot 1 – Boxplot: 3 Yang-Boxen (je Lauf) + 1 Ouellet-Box pro Aufnahme.
+    28 Boxen gesamt (7 Aufnahmen × 4). Holland = Referenz = 0, keine Box.
+    """
+    _YANG_COLORS = ["#0b3d6e", "#1f77b4", "#7ab8e8"]  # dunkel → hell
+    _OUL_COLOR   = "#ff7f0e"
 
-    fig, ax = plt.subplots(figsize=(14, 5))
+    recs = [r for r in _ALL_RECORDINGS if boxplot_data.get(r) is not None]
+    if not recs:
+        print("  [WARN] Plot 1 Boxplot: keine Daten -> übersprungen")
+        return
 
-    def _vals(data: dict[str, dict], col_avg: str, col_lo: str, col_hi: str):
-        avg = [_sf(data[r].get(col_avg, "")) for r in recs]
-        lo  = [_sf(data[r].get(col_lo,  "")) for r in recs]
-        hi  = [_sf(data[r].get(col_hi,  "")) for r in recs]
-        err_lo = [max(0.0, a - l) if not (math.isnan(a) or math.isnan(l)) else 0.0
-                  for a, l in zip(avg, lo)]
-        err_hi = [max(0.0, h - a) if not (math.isnan(a) or math.isnan(h)) else 0.0
-                  for a, h in zip(avg, hi)]
-        return avg, [err_lo, err_hi]
+    # Layout: 4 Boxen pro Gruppe (Positionen 0,1,2,3), Abstand 1.5 zwischen Gruppen
+    _BOX_SPACING = 1.0
+    _GROUP_W     = 4 * _BOX_SPACING   # = 4.0
+    _GAP         = 1.5
+    _STRIDE      = _GROUP_W + _GAP    # = 5.5
 
-    y_avg,  y_err  = _vals(yang,    "centroid_dev_mm_avg", "centroid_dev_mm_global_min", "centroid_dev_mm_global_max")
-    ou_avg, ou_err = _vals(ouellet, "centroid_dev_mm_avg", "centroid_dev_mm_min",        "centroid_dev_mm_max")
+    def _group_pos(i: int) -> list[float]:
+        base = i * _STRIDE
+        return [base + j * _BOX_SPACING for j in range(4)]
 
-    yang_col   = [_C_YANG_SRC    if r == SOURCE_RECORDING else _C_YANG    for r in recs]
-    oul_col    = [_C_OUELLET_SRC if r == SOURCE_RECORDING else _C_OUELLET for r in recs]
+    flierprops = dict(marker=".", markersize=1.5, alpha=0.35,
+                      markeredgewidth=0, linestyle="none", color="#888888")
+    medianprops  = dict(color="#1a1a1a", linewidth=1.5)
+    whiskerprops = dict(color="#333333", linewidth=0.8)
+    capprops     = dict(color="#333333", linewidth=0.8)
 
-    ax.bar(x - w / 2, y_avg,  w, color=yang_col, zorder=2, label="_nolegend_")
-    ax.errorbar(x - w / 2, y_avg,  yerr=y_err,  fmt="none", ecolor="black",
-                capsize=4, elinewidth=0.8, zorder=3)
+    fig, ax = plt.subplots(figsize=(16, 6))
 
-    ax.bar(x + w / 2, ou_avg, w, color=oul_col,  zorder=2, label="_nolegend_")
-    ax.errorbar(x + w / 2, ou_avg, yerr=ou_err, fmt="none", ecolor="black",
-                capsize=4, elinewidth=0.8, zorder=3)
+    for i, rec in enumerate(recs):
+        d   = boxplot_data[rec]
+        pos = _group_pos(i)
 
-    # Source-Trennlinie
-    if SOURCE_RECORDING in recs:
-        ax.axvline(recs.index(SOURCE_RECORDING) + 0.5,
-                   color="gray", linewidth=1.0, linestyle="--", alpha=0.6)
+        for j, k in enumerate((1, 2, 3)):
+            arr = d["yang_devs"].get(k, np.array([]))
+            if len(arr) == 0:
+                continue
+            ax.boxplot(
+                arr,
+                positions=[pos[j]],
+                widths=0.72,
+                patch_artist=True,
+                showfliers=True,
+                flierprops=flierprops,
+                medianprops=medianprops,
+                whiskerprops=whiskerprops,
+                capprops=capprops,
+                boxprops=dict(facecolor=_YANG_COLORS[j], linewidth=0.5, edgecolor="#333333"),
+                manage_ticks=False,
+            )
 
-    # L→S-Annotation
-    if _L2S_TRANSFER in recs:
-        idx  = recs.index(_L2S_TRANSFER)
-        vals = [v for v in (y_avg[idx], ou_avg[idx]) if not math.isnan(v)]
-        y_top = max(vals) + 0.01 if vals else ax.get_ylim()[1] * 0.6
-        ax.text(idx, y_top, "†", ha="center", va="bottom", fontsize=12)
+        arr_oul = d.get("oul_devs", np.array([]))
+        if len(arr_oul) > 0:
+            ax.boxplot(
+                arr_oul,
+                positions=[pos[3]],
+                widths=0.72,
+                patch_artist=True,
+                showfliers=True,
+                flierprops=flierprops,
+                medianprops=medianprops,
+                whiskerprops=whiskerprops,
+                capprops=capprops,
+                boxprops=dict(facecolor=_OUL_COLOR, linewidth=0.5, edgecolor="#333333"),
+                manage_ticks=False,
+            )
 
-    ax.set_xticks(x)
-    ax.set_xticklabels([_SHORT.get(r, r) for r in recs], rotation=0, ha="center")
-    ax.set_ylabel("Centroid-Abweichung vs. Holland [mm]")
+    # Trennlinien zwischen Aufnahme-Gruppen
+    for i in range(len(recs) - 1):
+        sep = i * _STRIDE + _GROUP_W + _GAP / 2
+        ax.axvline(sep, color="#cccccc", linewidth=0.8, linestyle="-", zorder=0)
+
+
+    # X-Achse: Label unter Mitte jeder 4er-Gruppe
+    centers = [i * _STRIDE + (_GROUP_W - _BOX_SPACING) / 2 for i in range(len(recs))]
+    ax.set_xticks(centers)
+    ax.set_xticklabels([_SHORT.get(r, r) for r in recs], ha="center", fontsize=9)
+
+    ax.set_xlim(-1.0, (len(recs) - 1) * _STRIDE + _GROUP_W)
+    ax.set_ylabel("Käfigmmitelpunkt-Abweichung vs. Holland [mm]")
     ax.set_xlabel("Aufnahme")
-    ax.set_ylim(bottom=0)
-    ax.grid(axis="y", linewidth=0.5, alpha=0.7)
+    ax.set_ylim(0, 0.5)
+    ax.set_yticks(np.arange(0, 0.51, 0.10))
+    ax.set_yticks(np.arange(0, 0.51, 0.01), minor=True)
+    ax.grid(axis="y", which="major", linewidth=0.7, alpha=0.7)
+    ax.grid(axis="y", which="minor", linewidth=0.3, alpha=0.4)
     ax.set_axisbelow(True)
 
     legend_handles = [
-        mpatches.Patch(color=_C_YANG,        label="Yang SAM-UNet (Target)"),
-        mpatches.Patch(color=_C_OUELLET,     label="Ouellet (Target)"),
-        mpatches.Patch(color=_C_YANG_SRC,    label="Yang SAM-UNet (Source)"),
-        mpatches.Patch(color=_C_OUELLET_SRC, label="Ouellet (Source)"),
+        mpatches.Patch(facecolor=_YANG_COLORS[0], label="Yang Lauf 1"),
+        mpatches.Patch(facecolor=_YANG_COLORS[1], label="Yang Lauf 2"),
+        mpatches.Patch(facecolor=_YANG_COLORS[2], label="Yang Lauf 3"),
+        mpatches.Patch(facecolor=_OUL_COLOR,       label="Ouellet"),
     ]
     ax.legend(handles=legend_handles, loc="upper right", ncol=2)
-    ax.set_title("Methodenvergleich: Centroid-Abweichung vs. Holland | "
-                 "Whiskers = run-spread Yang / frame-range Ouellet | † = L→S-Transfer")
 
     fig.tight_layout()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, format="svg", bbox_inches="tight")
     plt.close(fig)
-    print(f"  Plot 1 -> {out_path.name}")
+    print(f"  Plot 1 (Boxplot) -> {out_path.name}")
 
 
 # ===========================================================================
-# ABSCHNITT 5 – Plot 2: Yang Wiederholbarkeit (LaTeX-Tabelle)
+# ABSCHNITT 5 – Plot 2: Zwei LaTeX-Tabellen (Segmentierung + Inferenzzeit)
 # ===========================================================================
 
 def _tex_metric(row: dict, metric: str) -> str:
-    a  = _sf(row.get(f"{metric}_avg",  ""))
-    lo = _sf(row.get(f"{metric}_min",  ""))
-    hi = _sf(row.get(f"{metric}_max",  ""))
+    a  = _sf(row.get(f"{metric}_avg", ""))
+    lo = _sf(row.get(f"{metric}_min", ""))
+    hi = _sf(row.get(f"{metric}_max", ""))
     if math.isnan(a):
         return "---"
     lo_s = f"{lo:.3f}" if not math.isnan(lo) else "---"
@@ -456,42 +566,36 @@ def _tex_metric(row: dict, metric: str) -> str:
     return f"{a:.3f} ({lo_s}--{hi_s})"
 
 
-def _tex_infer(row: dict) -> str:
-    a  = _sf(row.get("inference_ms_avg", ""))
-    lo = _sf(row.get("inference_ms_min", ""))
-    hi = _sf(row.get("inference_ms_max", ""))
-    if math.isnan(a):
-        return "---"
-    lo_s = f"{lo:.1f}" if not math.isnan(lo) else "---"
-    hi_s = f"{hi:.1f}" if not math.isnan(hi) else "---"
-    return f"{a:.1f} ({lo_s}--{hi_s})"
+def _rec_name(rec: str, is_src: bool, is_l2s: bool) -> str:
+    name = _SHORT.get(rec, rec).replace("\n", " ").replace("†", "").rstrip()
+    if is_l2s:
+        name = name + r"\textsuperscript{\dag}"
+    if is_src:
+        name = r"\textbf{" + name + r"}"
+    return name
 
 
-def plot2_yang_repeatability(yang: dict[str, dict], out_path: Path) -> None:
-    recs  = [r for r in _ALL_RECORDINGS if r in yang]
+def plot2a_yang_segmentierung(yang: dict[str, dict], out_path: Path) -> None:
+    """
+    Tabelle 1: 7 Aufnahmen × 5 Segmentierungsmetriken.
+    Zellformat: avg (min–max) über 3 Runs.
+    Source-Zeile via midrule abgetrennt; L→S-Transfer markiert.
+    """
+    recs = [r for r in _ALL_RECORDINGS if r in yang]
     lines = [
-        r"% Requires packages: booktabs, siunitx (optional)",
+        r"% Requires package: booktabs",
         r"\begin{table}[htbp]",
         r"\centering",
         r"\small",
-        r"\begin{tabular}{lcccccc}",
+        r"\begin{tabular}{lccccc}",
         r"\toprule",
-        (r"Aufnahme & Accuracy & Precision & Recall & F1-Score & IoU"
-         r" & Inferenz [ms] \\"),
+        r"Aufnahme & Accuracy & Precision & Recall & F1-Score & IoU \\",
         r"\midrule",
     ]
 
     for rec in recs:
-        row    = yang[rec]
-        name   = _SHORT.get(rec, rec).replace("\n", " ")
-        is_src = rec == SOURCE_RECORDING
-        is_l2s = rec == _L2S_TRANSFER
-
-        if is_l2s:
-            name = name + r"\textsuperscript{\dag}"
-        if is_src:
-            name = r"\textbf{" + name + r"}"
-
+        row  = yang[rec]
+        name = _rec_name(rec, rec == SOURCE_RECORDING, rec == _L2S_TRANSFER)
         cells = " & ".join([
             name,
             _tex_metric(row, "accuracy"),
@@ -499,27 +603,72 @@ def plot2_yang_repeatability(yang: dict[str, dict], out_path: Path) -> None:
             _tex_metric(row, "recall"),
             _tex_metric(row, "f1"),
             _tex_metric(row, "iou"),
-            _tex_infer(row),
         ])
         lines.append(f"  {cells} \\\\")
-
-        if is_src:
+        if rec == SOURCE_RECORDING:
             lines.append(r"\midrule")
 
     lines += [
         r"\bottomrule",
         r"\end{tabular}",
-        (r"\caption{Yang SAM-UNet: Segmentierungsmetriken und Inferenzzeit über 3~Läufe "
+        (r"\caption{Yang SAM-UNet: Segmentierungsmetriken über 3~Läufe "
          r"(Mittel (Min--Max)). "
          r"\textbf{Source}: In-Domain, 10\,\% Testset (\texttt{split\_seed=42}). "
          r"\textsuperscript{\dag}Kontrollierter L$\to$S-Transfer.}"),
-        r"\label{tab:yang_repeatability}",
+        r"\label{tab:yang_segmentierung}",
         r"\end{table}",
     ]
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"  Plot 2 (LaTeX) -> {out_path.name}")
+    print(f"  Plot 2a (Segmentierung) -> {out_path.name}")
+
+
+def plot2b_inferenzzeit(
+    yang: dict[str, dict],
+    ouellet: dict[str, dict],
+    out_path: Path,
+) -> None:
+    """
+    Tabelle 2: 7 Aufnahmen × 3 Spalten (Aufnahme | Ouellet | Yang).
+    Je ein gemittelter Wert — Yang über 3 Runs, Ouellet gesamt.
+    Keine Run-Statistik (keine min–max).
+    """
+    recs = [r for r in _ALL_RECORDINGS if r in yang or r in ouellet]
+    lines = [
+        r"% Requires package: booktabs",
+        r"\begin{table}[htbp]",
+        r"\centering",
+        r"\small",
+        r"\begin{tabular}{lcc}",
+        r"\toprule",
+        r"Aufnahme & Ouellet [ms] & Yang [ms] \\",
+        r"\midrule",
+    ]
+
+    for rec in recs:
+        name  = _rec_name(rec, rec == SOURCE_RECORDING, rec == _L2S_TRANSFER)
+        o_ms  = _sf(ouellet.get(rec, {}).get("inference_ms_avg", ""))
+        y_ms  = _sf(yang.get(rec, {}).get("inference_ms_avg", ""))
+        o_s   = f"{o_ms:.1f}" if not math.isnan(o_ms) else "---"
+        y_s   = f"{y_ms:.1f}" if not math.isnan(y_ms) else "---"
+        lines.append(f"  {name} & {o_s} & {y_s} \\\\")
+        if rec == SOURCE_RECORDING:
+            lines.append(r"\midrule")
+
+    lines += [
+        r"\bottomrule",
+        r"\end{tabular}",
+        (r"\caption{Inferenzzeit K2 pro Aufnahme: Ouellet (gesamt) und Yang SAM-UNet "
+         r"(Mittel über 3~Läufe). "
+         r"\textsuperscript{\dag}Kontrollierter L$\to$S-Transfer.}"),
+        r"\label{tab:inferenzzeit}",
+        r"\end{table}",
+    ]
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"  Plot 2b (Inferenzzeit) -> {out_path.name}")
 
 
 # ===========================================================================
@@ -527,19 +676,36 @@ def plot2_yang_repeatability(yang: dict[str, dict], out_path: Path) -> None:
 # ===========================================================================
 
 def plot3_cage_orbit(
-    perframe: dict[str, dict | None],
-    merged:   list[dict],
-    out_path: Path,
+    perframe:       dict[str, dict | None],
+    merged:         list[dict],
+    out_path:       Path,
+    orbit_override: tuple[str, str] | None = None,
+    max_frames:     int | None = None,
 ) -> None:
-    # Best (rank=1) und Worst (höchster Rang) bestimmen
-    ranked = {m["best_worst_rank"]: m["recording"]
-              for m in merged if isinstance(m.get("best_worst_rank"), int)}
-    if not ranked:
-        print("  [WARN] Plot 3: kein best_worst_rank -> uebersprungen")
-        return
-    max_rank  = max(ranked)
-    best_rec  = ranked.get(1)
-    worst_rec = ranked.get(max_rank)
+    def _label(rec: str, qualifier: str) -> str:
+        name = _SHORT.get(rec, rec).replace("\n", " ") if rec else "?"
+        return f"{qualifier}: {name}"
+
+    if orbit_override is not None:
+        best_rec, worst_rec = orbit_override
+        row_labels = [
+            _label(best_rec,  "Aufnahme 1"),
+            _label(worst_rec, "Aufnahme 2"),
+        ]
+    else:
+        # Best (rank=1) und Worst (höchster Rang) bestimmen
+        ranked = {m["best_worst_rank"]: m["recording"]
+                  for m in merged if isinstance(m.get("best_worst_rank"), int)}
+        if not ranked:
+            print("  [WARN] Plot 3: kein best_worst_rank -> uebersprungen")
+            return
+        max_rank  = max(ranked)
+        best_rec  = ranked.get(1)
+        worst_rec = ranked.get(max_rank)
+        row_labels = [
+            _label(best_rec,  "Beste Aufnahme"),
+            _label(worst_rec, "Schlechteste Aufnahme"),
+        ]
 
     best_d  = perframe.get(best_rec)  if best_rec  else None
     worst_d = perframe.get(worst_rec) if worst_rec else None
@@ -551,17 +717,10 @@ def plot3_cage_orbit(
     fig, axes = plt.subplots(2, 2, figsize=(12, 11))
     col_titles = ["Yang vs. Holland (SAM-UNet)", "Ouellet vs. Holland"]
 
-    def _label(rec: str, qualifier: str) -> str:
-        name = _SHORT.get(rec, rec).replace("\n", " ") if rec else "?"
-        return f"{qualifier}: {name}"
-
-    row_labels = [
-        _label(best_rec,  "Beste Aufnahme"),
-        _label(worst_rec, "Schlechteste Aufnahme"),
-    ]
-
-    ms = 2
-    al = 0.35
+    # Markergrößen und Alpha
+    _MS_CAGE    = 4     # Käfigmittelpunkte
+    _MS_BEARING = 30  # Lagerzentrum-Marker (Kreuz, deutlich größer)
+    _ALPHA      = 0.40
 
     def _draw(ax, d: dict | None, method: str, row_lbl: str, col_lbl: str) -> None:
         if d is None:
@@ -570,37 +729,48 @@ def plot3_cage_orbit(
             ax.set_title(f"{col_lbl}\n{row_lbl}", fontsize=10)
             return
 
-        hx = d["holland_x_mm"]
-        hy = d["holland_y_mm"]
+        n  = max_frames if max_frames and max_frames < d["n_frames"] else d["n_frames"]
+        hx = d["holland_x_px"][:n]
+        hy = d["holland_y_px"][:n]
         if method == "yang":
-            mx, my, color, mlabel = d["yang_x_mm"], d["yang_y_mm"], _C_YANG, "Yang (SAM-UNet)"
+            mx, my, color, mlabel = (
+                d["yang_x_px"][:n], d["yang_y_px"][:n], _C_YANG,
+                d.get("yang_run_label", "Yang (SAM-UNet)"),
+            )
         else:
-            mx, my, color, mlabel = d["ouellet_x_mm"], d["ouellet_y_mm"], _C_OUELLET, "Ouellet"
+            mx, my, color, mlabel = (
+                d["ouellet_x_px"][:n], d["ouellet_y_px"][:n], _C_OUELLET, "Ouellet"
+            )
 
-        ax.scatter(hx, hy, s=ms, alpha=al, color=_C_HOLLAND,
-                   label="Referenz (Holland)", rasterized=True, zorder=1)
-        ax.scatter(mx, my, s=ms, alpha=al, color=color,
-                   label=mlabel, rasterized=True, zorder=2)
+        # Holland cage centroids – Kreise
+        ax.scatter(hx, hy, s=_MS_CAGE, alpha=_ALPHA, color=_C_HOLLAND,
+                   marker="o", label="Referenz (Holland)", rasterized=True, zorder=2)
+        # Methoden-Centroids – Dreiecke
+        ax.scatter(mx, my, s=_MS_CAGE, alpha=_ALPHA, color=color,
+                   marker="^", label=mlabel, rasterized=True, zorder=3)
+
+        # Lagerzentrum – großer schwarzer Kreuz-Marker
+        ax.scatter(
+            d["x_bearing_center"], d["y_bearing_center"],
+            s=_MS_BEARING, color="black", marker="+",
+            linewidths=2.0, label="Lagerzentrum", zorder=5,
+        )
 
         ax.set_aspect("equal", adjustable="datalim")
         ax.grid(True, linewidth=0.4, alpha=0.5)
-        ax.set_xlabel("x − Außenring-Mittelpunkt [mm]")
-        ax.set_ylabel("y − Außenring-Mittelpunkt [mm]")
+        ax.set_xlabel("x [px]")
+        ax.set_ylabel("y [px]")
         ax.set_title(f"{col_lbl}\n{row_lbl}", fontsize=10)
 
-        leg = ax.legend(loc="upper right", markerscale=4, fontsize=8)
+        leg = ax.legend(loc="upper right", markerscale=3, fontsize=8)
         leg.get_frame().set_alpha(0.85)
-        ax.text(0.02, 0.02, f"n = {d['n_frames']}", transform=ax.transAxes,
+        ax.text(0.02, 0.02, f"n = {n}", transform=ax.transAxes,
                 fontsize=8, color="gray", va="bottom")
 
     for col, method in enumerate(["yang", "ouellet"]):
         _draw(axes[0, col], best_d,  method, row_labels[0], col_titles[col])
         _draw(axes[1, col], worst_d, method, row_labels[1], col_titles[col])
 
-    fig.suptitle(
-        "Käfigorbit: Centroid-Positionen relativ zum Außenring-Mittelpunkt",
-        fontsize=12, y=1.005,
-    )
     fig.tight_layout()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(out_path, format="svg", bbox_inches="tight")
@@ -620,6 +790,12 @@ def main(args_list=None) -> None:
                         help=f"Ausgabeverzeichnis (Standard: {_ERGEBNISSE_DIR})")
     parser.add_argument("--skip_plot3", action="store_true",
                         help="Plot 3 (Käfigorbit) überspringen – spart ~30s TIF-Scanning")
+    parser.add_argument("--orbit_recordings", nargs=2, metavar="REC",
+                        help="Zwei Aufnahme-Namen für Plot 3 (überschreibt best/worst aus Ranking)")
+    parser.add_argument("--orbit_run", type=int, default=None, choices=[1, 2, 3],
+                        help="Yang-Lauf für Plot 3: 1/2/3 (Standard: Mittel über alle Läufe)")
+    parser.add_argument("--plot3_max_frames", type=int, default=None, metavar="N",
+                        help="Plot 3: maximale Anzahl Frames pro Subplot (Standard: alle)")
     args = parser.parse_args(args_list)
 
     out_dir = Path(args.out_dir) if args.out_dir else _ERGEBNISSE_DIR
@@ -641,20 +817,26 @@ def main(args_list=None) -> None:
         score = m.get("rank_score", "")
         print(f"    Rang {m['best_worst_rank']:>2}  {m['recording']:<50}  score={score}")
 
-    print("\n  [3/5] Plot 1: Balkendiagramm Methodenvergleich ...")
-    plot1_centroid_comparison(yang, ouellet, out_dir / "plot1_centroid_comparison.svg")
+    print(f"\n  [3/5] Plot 1: Boxplot Methodenvergleich (lädt per-Frame-Daten, {len(_ALL_RECORDINGS)} Aufnahmen) ...")
+    boxplot_data: dict[str, dict | None] = {rec: load_boxplot_data(rec) for rec in _ALL_RECORDINGS}
+    plot1_centroid_boxplot(boxplot_data, out_dir / "plot1_centroid_boxplot.svg")
 
-    print("\n  [4/5] Plot 2: Yang Wiederholbarkeit (LaTeX-Tabelle) ...")
-    plot2_yang_repeatability(yang, out_dir / "plot2_yang_repeatability.tex")
+    print("\n  [4/5] Plot 2: Zwei LaTeX-Tabellen (Segmentierung + Inferenzzeit) ...")
+    plot2a_yang_segmentierung(yang, out_dir / "plot2a_yang_segmentierung.tex")
+    plot2b_inferenzzeit(yang, ouellet, out_dir / "plot2b_inferenzzeit.tex")
 
     if args.skip_plot3:
         print("\n  [5/5] Plot 3: uebersprungen (--skip_plot3)")
     else:
-        print("\n  [5/5] Plot 3: Käfigorbit (lädt per-Frame-Daten, 7 Aufnahmen) ...")
+        orbit_override = tuple(args.orbit_recordings) if args.orbit_recordings else None
+        recs_to_load = list(orbit_override) if orbit_override else _ALL_RECORDINGS
+        n = len(recs_to_load)
+        print(f"\n  [5/5] Plot 3: Käfigorbit (lädt per-Frame-Daten, {n} Aufnahmen) ...")
         perframe: dict[str, dict | None] = {}
-        for rec in _ALL_RECORDINGS:
-            perframe[rec] = load_perframe_data(rec)
-        plot3_cage_orbit(perframe, merged, out_dir / "plot3_cage_orbit.svg")
+        for rec in recs_to_load:
+            perframe[rec] = load_perframe_data(rec, orbit_run=args.orbit_run)
+        plot3_cage_orbit(perframe, merged, out_dir / "plot3_cage_orbit.svg",
+                         orbit_override, max_frames=args.plot3_max_frames)
 
     print(f"\n  {'='*65}")
     print(f"  Ausgaben: {out_dir}")
