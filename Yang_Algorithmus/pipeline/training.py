@@ -119,8 +119,9 @@ def validate_one_epoch(model, loader, device):
         loss, l_bce, l_dice = compute_seg_loss(pred, masks)
         tot_loss += loss.item(); tot_bce += l_bce.item()
         tot_dice += l_dice.item()
-        # IoU
-        cage_pred = (pred[:, 1, :, :] > 0.5).float()
+        # IoU – Arg-max über die 2 Kanäle (Hintergrund/Käfig) statt festem Threshold
+        # auf nur einem Kanal (äquivalent zu argmax auf Logits/Softmax, s. Algorithm 1).
+        cage_pred = pred.argmax(dim=1).float()
         cage_gt   = masks.float()
         inter = (cage_pred * cage_gt).sum(dim=(-2,-1))
         union = (cage_pred + cage_gt).clamp(0,1).sum(dim=(-2,-1))

@@ -213,7 +213,6 @@ def run_inference(
     image_size:      int            = 512,
     batch_size:      int            = 8,
     num_workers:     int            = 4,
-    threshold:       float          = 0.5,
     crop_config:     Optional[dict] = None,
     eval_frame_set:  Optional[set]  = None,
 ) -> tuple[int, int]:
@@ -282,15 +281,18 @@ def run_inference(
                 torch.cuda.synchronize()
             t0 = time.perf_counter()
 
-            preds     = model(images)               # [B, 2, H, W] Sigmoid
-            cage_prob = preds[:, 1, :, :]           # [B, H, W]
-            masks_bin = (cage_prob > threshold).cpu().numpy().astype(np.uint8)
+            preds     = model(images)               # [B, 2, H, W] Sigmoid je Kanal
+            # Arg-max über die 2 Kanäle (Hintergrund/Käfig) statt festem Threshold
+            # auf nur einem Kanal – sigmoid ist streng monoton, daher äquivalent zu
+            # argmax auf den rohen Logits bzw. auf softmax-normierten Werten
+            # (Algorithm 1, training_apmt.py:656).
+            masks_bin = preds.argmax(dim=1).cpu().numpy().astype(np.uint8)   # [B, H, W]  0/1
 
             if device.type == 'cuda':
                 torch.cuda.synchronize()
             infer_ms_per_img = (time.perf_counter() - t0) * 1000.0 / B
 
-            # Pro Bild: Kreisfit + Koordinaten-Rückskalierung
+            # Pro Bild: Ellipsenfit + Koordinaten-Rückskalierung
             # inference_ms = Forward-Pass (infer_ms_per_img) + Kreisfit (centroid_ms).
             for i in range(B):
                 image_id = image_ids[i]
@@ -414,10 +416,6 @@ def main(args_list=None) -> None:
     parser.add_argument(
         '--num_workers', type=int,   default=4,
         help='DataLoader Worker (Windows/Linux: 4, Mac: 0)',
-    )
-    parser.add_argument(
-        '--threshold',   type=float, default=0.5,
-        help='Binärisierungsschwelle für Käfig-Wahrscheinlichkeit (Standard: 0.5)',
     )
     parser.add_argument(
         '--recording', type=str, default=None,
@@ -549,7 +547,6 @@ def main(args_list=None) -> None:
         output_csv      = output_csv,
         batch_size      = args.batch_size,
         num_workers     = args.num_workers,
-        threshold       = args.threshold,
         crop_config     = crop_config,
         eval_frame_set  = eval_frame_set,
     )

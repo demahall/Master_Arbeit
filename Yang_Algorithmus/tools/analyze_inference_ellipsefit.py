@@ -1,29 +1,34 @@
 """
-debug_inference_circlefit.py – End-to-End Debug: Modell → Maske → Fit-Vergleich
+analyze_inference_ellipsefit.py – Wie erstellt das APMT-Teacher-Modell die Segmentierungsmaske?
 ===========================================================================
-Wählt Checkpoint + Aufnahme per Dialog, zieht einen zufälligen Frame aus
-dem Test-Split (DD#3: Rest nach train_count=900 + 15% Val, oder allen TIFs
-falls keine metadata.csv vorhanden),
-führt Inferenz durch und vergleicht drei Fit-Verfahren auf der Predicted
-Maske: Kreis (LSM), Ellipse (LSM, Fitzgibbon), Ellipse (cv2.fitEllipseDirect).
+Wählt Checkpoint + Aufnahme per Dialog, ermittelt automatisch die Rolle der
+Aufnahme (Source/Target, via paths.RECORDINGS_BY_NAME) und wertet zwei
+zufällige Frames aus dem passenden Test-Split aus:
+    Source  -> @test_split         (DD#3: Rest nach train_count=900 + 15% Val)
+    Target  -> @target_test_split  (DD#3/#38: Rest nach train_count=1000, kein Val)
+Ist die Aufnahme nicht in RECORDINGS (paths.py) hinterlegt, wird auf den
+Source-Split zurückgefallen (mit Warnung). Ohne metadata.csv: alle TIFs.
 
-Reine Diagnostik – centroid.py bleibt unverändert.
+Reine Analyse/Diagnostik – kein Unit-Test, keine Assertions. centroid.py
+bleibt unverändert (eigener Ellipsenfit hier nur für die Visualisierung,
+identisches Verfahren cv2.fitEllipseDirect). Nicht Teil von
+`python -m pytest Yang_Algorithmus/tests/`.
 
-Plot (1×3):
-    Kreis (LSM) | Ellipse (LSM) | Ellipse (cv2.fitEllipseDirect)
-    Je Panel: Predicted Maske als TP (grün) / FP+FN (orange) (falls GT-Maske
-    vorhanden, sonst reine Predicted Maske) + Fit-Kurve + Mittelpunkt +
-    Holland-Referenzellipse (rot, durchgezogen, aus metadata.csv, transformiert
-    Originalraum → 512-Netzwerkraum per direktem Resize, kein Crop).
+Plot (1×2, ein Panel pro Frame):
+    Je Panel: Predicted Maske als TP (grün) / FP+FN (orange) gegen GT-Maske
+    (falls vorhanden, sonst reine Predicted Maske) + Ellipsenfit-Kurve der
+    Prädiktion (blau) + Mittelpunkt + Holland-Referenzellipse (rot,
+    durchgezogen, aus metadata.csv, transformiert Originalraum →
+    512-Netzwerkraum per direktem Resize, kein Crop).
     Achsen mit px-Ticks, weißer Hintergrund. Wird als SVG gespeichert unter
     Output_Data/Yang_Algorithmus/Zwischen_Ergebnisse/.
 
-Konsole: Tabelle mit n_points, cx_px, cy_px, a_px, b_px, theta_deg, residual_rms,
-residual_max, fit_ms und Abweichung (cx,cy) zu Holland [px, 512-Netzwerkraum]
-je Verfahren.
+Konsole: Tabelle mit frame_nr, n_points, cx_px, cy_px, a_px, b_px, theta_deg,
+residual_rms, residual_max, fit_ms, Abweichung (cx,cy) zu Holland
+[px, 512-Netzwerkraum] sowie TP/FP+FN-Pixelzahlen je Frame.
 
 Aufruf:
-    python -m Yang_Algorithmus.tests.debug_inference_circlefit
+    python -m Yang_Algorithmus.tools.analyze_inference_ellipsefit
 """
 
 import sys
@@ -43,11 +48,11 @@ from Yang_Algorithmus.tools.mittelpunkt_csv import (
     _load_model_from_checkpoint,
     _get_test_split_frames,
 )
-from Yang_Algorithmus.pipeline.centroid import extract_ring_contour, fit_circle_least_squares
-from paths import BASE_TIF_DIR, MASK_DIR
+from Yang_Algorithmus.pipeline.centroid import extract_ring_contour
+from paths import BASE_TIF_DIR, MASK_DIR, RECORDINGS_BY_NAME
 
-CIRCLE_COLOR   = "#1100FF"   # Blau   – Fit-Kurve + Mittelpunkt in allen Panels
-HOLLAND_COLOR  = "#FF0000"   # Rot    – Holland-Referenzellipse
+PRED_FIT_COLOR = "#1100FF"   # Blau  – Prädiktions-Ellipse + Mittelpunkt
+HOLLAND_COLOR  = "#00FF0D"   # Rot   – Holland-Referenzellipse
 IMAGE_SIZE     = 512
 
 # Farben für TP/FP+FN-Panel (RGB, 0–255)
@@ -204,17 +209,16 @@ def _build_error_image(pred_mask: np.ndarray,
 
 
 # ===========================================================================
-# E1 – FitResult + Kreis-/Ellipsenfit + Residuen
+# FitResult + Ellipsenfit (cv2.fitEllipseDirect) + Residuen
 # ===========================================================================
 
 @dataclass
 class FitResult:
     cx: float
     cy: float
-    a: float                # Halbachse, a >= b; Kreis: a = b = r
-    b: float
-    theta: float             # rad; Kreis: 0.0
-    method: str               # 'circle_lsm' | 'ellipse_lsm' | 'ellipse_cv2'
+    a: float                # große Halbachse
+    b: float                # kleine Halbachse
+    theta: float             # rad
     n_points: int
     residual_rms: float
     residual_max: float
@@ -223,67 +227,9 @@ class FitResult:
     problem: str | None
 
 
-def _failed(method: str, n_points: int, fit_ms: float, problem: str) -> FitResult:
-    return FitResult(0.0, 0.0, 0.0, 0.0, 0.0, method, n_points,
+def _failed(n_points: int, fit_ms: float, problem: str) -> FitResult:
+    return FitResult(0.0, 0.0, 0.0, 0.0, 0.0, n_points,
                      float('nan'), float('nan'), fit_ms, False, problem)
-
-
-def _hartley_normalize(pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Zentrierung + Skalierung auf mittleren Abstand sqrt(2) zum Ursprung.
-    Rückgabe: (pts_norm [N,2], T [3,3] homogene Transformationsmatrix)
-    """
-    mean = pts.mean(axis=0)
-    centered = pts - mean
-    mean_dist = np.sqrt((centered ** 2).sum(axis=1)).mean()
-    s = np.sqrt(2) / mean_dist if mean_dist > 1e-9 else 1.0
-    T = np.array([
-        [s, 0.0, -s * mean[0]],
-        [0.0, s, -s * mean[1]],
-        [0.0, 0.0, 1.0],
-    ])
-    pts_h = np.column_stack([pts, np.ones(len(pts))])
-    pts_norm = (T @ pts_h.T).T[:, :2]
-    return pts_norm, T
-
-
-def _conic_to_ellipse(A: float, B: float, C: float, D: float, E: float, F: float):
-    """
-    Kegelschnitt-Koeffizienten Ax²+Bxy+Cy²+Dx+Ey+F=0 → (cx, cy, a, b, theta)
-    per Standardformeln (Eigenzerlegung der quadratischen Form). None wenn
-    kein reeller Ellipsen-Kegelschnitt (Diskriminante >= 0 oder degeneriert).
-    """
-    disc = B ** 2 - 4 * A * C
-    if disc >= 0:
-        return None
-
-    M0 = np.array([[A, B / 2, D / 2], [B / 2, C, E / 2], [D / 2, E / 2, F]])
-    M  = np.array([[A, B / 2], [B / 2, C]])
-    eigvals, eigvecs = np.linalg.eigh(M)   # aufsteigend sortiert
-
-    det_M0 = np.linalg.det(M0)
-    det_M  = eigvals[0] * eigvals[1]
-    if abs(det_M) < 1e-12 or abs(det_M0) < 1e-18:
-        return None
-
-    axes_sq = -det_M0 / (det_M * eigvals)
-    if np.any(axes_sq <= 0):
-        return None
-    axes = np.sqrt(axes_sq)
-    a, b = axes[0], axes[1]           # eigvals[0] (kleinster) -> größte Achse
-
-    det2 = 4 * A * C - B ** 2
-    cx = (B * E - 2 * C * D) / det2
-    cy = (B * D - 2 * A * E) / det2
-
-    v = eigvecs[:, 0]
-    theta = np.arctan2(v[1], v[0])
-    if theta < -np.pi / 2:
-        theta += np.pi
-    elif theta >= np.pi / 2:
-        theta -= np.pi
-
-    return cx, cy, a, b, theta
 
 
 def _ellipse_to_conic(cx: float, cy: float, a: float, b: float, theta: float):
@@ -317,100 +263,18 @@ def _conic_residuals(pts: np.ndarray, A: float, B: float, C: float,
     return np.abs(f[valid]) / grad_norm[valid]
 
 
-def fit_circle_as_fitresult(pts: np.ndarray) -> FitResult:
-    """Bestehenden Kreisfit (centroid.py) auf FitResult mappen (a = b = r, theta = 0)."""
-    t0 = time.perf_counter()
-    n = len(pts)
-    if n < 5:
-        return _failed('circle_lsm', n, (time.perf_counter() - t0) * 1000, 'too_few_points')
-
-    result = fit_circle_least_squares(pts)
-    fit_ms = (time.perf_counter() - t0) * 1000
-    if result is None:
-        return _failed('circle_lsm', n, fit_ms, 'fit_failed')
-
-    cx, cy, r = result
-    dist = np.sqrt((pts[:, 0] - cx) ** 2 + (pts[:, 1] - cy) ** 2)
-    res = np.abs(dist - r)
-    rms = float(np.sqrt(np.mean(res ** 2)))
-    rmax = float(np.max(res))
-    return FitResult(cx, cy, r, r, 0.0, 'circle_lsm', n, rms, rmax, fit_ms, True, None)
-
-
-def fit_ellipse_lsm(pts: np.ndarray) -> FitResult:
-    """
-    Direkter Ellipsenfit nach Fitzgibbon et al. (1999), Constraint 4AC-B²=1,
-    als generalisiertes Eigenwertproblem S c = λ C c (numerisch stabile
-    Zerlegung in quadratischen/linearen Teil). Hartley-Normalisierung vor
-    dem Fit, Rücktransformation der Kegelschnittmatrix danach.
-    """
-    t0 = time.perf_counter()
-    n = len(pts)
-    if n < 6:
-        return _failed('ellipse_lsm', n, (time.perf_counter() - t0) * 1000, 'too_few_points')
-
-    pts_norm, T = _hartley_normalize(pts)
-    x, y = pts_norm[:, 0], pts_norm[:, 1]
-
-    D1 = np.column_stack([x ** 2, x * y, y ** 2])
-    D2 = np.column_stack([x, y, np.ones_like(x)])
-    S1 = D1.T @ D1
-    S2 = D1.T @ D2
-    S3 = D2.T @ D2
-
-    try:
-        S3_inv = np.linalg.inv(S3)
-    except np.linalg.LinAlgError:
-        return _failed('ellipse_lsm', n, (time.perf_counter() - t0) * 1000, 'singular_S3')
-
-    T_mat = -S3_inv @ S2.T
-    M = S1 + S2 @ T_mat
-    C1 = np.array([[0.0, 0.0, 2.0], [0.0, -1.0, 0.0], [2.0, 0.0, 0.0]])
-    M = np.linalg.inv(C1) @ M
-
-    _, eigvec = np.linalg.eig(M)
-    eigvec = eigvec.real
-    cond = 4 * eigvec[0, :] * eigvec[2, :] - eigvec[1, :] ** 2
-    valid = np.where(cond > 0)[0]
-    if len(valid) == 0:
-        return _failed('ellipse_lsm', n, (time.perf_counter() - t0) * 1000, 'not_an_ellipse')
-
-    a1 = eigvec[:, valid[0]]
-    a2 = T_mat @ a1
-    An, Bn, Cn, Dn, En, Fn = np.concatenate([a1, a2])
-
-    Qn = np.array([[An, Bn / 2, Dn / 2], [Bn / 2, Cn, En / 2], [Dn / 2, En / 2, Fn]])
-    Q = T.T @ Qn @ T
-    A, B, C, D, E, F = Q[0, 0], 2 * Q[0, 1], Q[1, 1], 2 * Q[0, 2], 2 * Q[1, 2], Q[2, 2]
-
-    params = _conic_to_ellipse(A, B, C, D, E, F)
-    fit_ms = (time.perf_counter() - t0) * 1000
-    if params is None:
-        return _failed('ellipse_lsm', n, fit_ms, 'not_an_ellipse')
-    cx, cy, a, b, theta = params
-
-    res = _conic_residuals(pts, A, B, C, D, E, F)
-    if len(res) == 0:
-        return FitResult(cx, cy, a, b, theta, 'ellipse_lsm', n,
-                         float('nan'), float('nan'), fit_ms, False, 'degenerate_gradient')
-
-    rms = float(np.sqrt(np.mean(res ** 2)))
-    rmax = float(np.max(res))
-    return FitResult(cx, cy, a, b, theta, 'ellipse_lsm', n, rms, rmax, fit_ms, True, None)
-
-
 def fit_ellipse_cv2(pts: np.ndarray) -> FitResult:
     """Ellipsenfit via cv2.fitEllipseDirect (Fitzgibbon-Pilu-Fisher 1999)."""
     t0 = time.perf_counter()
     n = len(pts)
     if n < 5:
-        return _failed('ellipse_cv2', n, (time.perf_counter() - t0) * 1000, 'too_few_points')
+        return _failed(n, (time.perf_counter() - t0) * 1000, 'too_few_points')
 
     pts32 = pts.astype(np.float32).reshape(-1, 1, 2)
     try:
         (cx, cy), (w, h), angle_deg = cv2.fitEllipseDirect(pts32)
     except cv2.error:
-        return _failed('ellipse_cv2', n, (time.perf_counter() - t0) * 1000, 'cv2_error')
+        return _failed(n, (time.perf_counter() - t0) * 1000, 'cv2_error')
 
     if w >= h:
         a_full, b_full, theta_deg = w, h, angle_deg
@@ -423,17 +287,17 @@ def fit_ellipse_cv2(pts: np.ndarray) -> FitResult:
 
     fit_ms = (time.perf_counter() - t0) * 1000
     if a <= 0 or b <= 0:
-        return _failed('ellipse_cv2', n, fit_ms, 'degenerate')
+        return _failed(n, fit_ms, 'degenerate')
 
     A, B, C, D, E, F = _ellipse_to_conic(cx, cy, a, b, theta)
     res = _conic_residuals(pts, A, B, C, D, E, F)
     if len(res) == 0:
-        return FitResult(cx, cy, a, b, theta, 'ellipse_cv2', n,
+        return FitResult(cx, cy, a, b, theta, n,
                          float('nan'), float('nan'), fit_ms, False, 'degenerate_gradient')
 
     rms = float(np.sqrt(np.mean(res ** 2)))
     rmax = float(np.max(res))
-    return FitResult(cx, cy, a, b, theta, 'ellipse_cv2', n, rms, rmax, fit_ms, True, None)
+    return FitResult(cx, cy, a, b, theta, n, rms, rmax, fit_ms, True, None)
 
 
 # ===========================================================================
@@ -442,7 +306,7 @@ def fit_ellipse_cv2(pts: np.ndarray) -> FitResult:
 
 def _draw_ellipse(ax, cx: float, cy: float, a: float, b: float, theta: float,
                   color: str, label: str, linestyle: str = "-", zorder: int = 3) -> None:
-    """Fit-Kurve (Kreis: a=b) + Mittelpunkt in bestehende Axes zeichnen."""
+    """Ellipsenkurve + Mittelpunkt in bestehende Axes zeichnen."""
     t = np.linspace(0, 2 * np.pi, 720)
     ct, st = np.cos(theta), np.sin(theta)
     ex, ey = a * np.cos(t), b * np.sin(t)
@@ -468,14 +332,14 @@ def _panel_base_image(pred_mask: np.ndarray, gt_mask: np.ndarray | None):
 def main() -> None:
     # ── 1. Checkpoint auswählen ──────────────────────────────────────────────
     ckpt_path = _pick_file(
-        title="Checkpoint auswählen (.pt)",
+        title="Checkpoint auswählen (.pt) – z.B. APMT-Teacher aus experiments/sam_unet_apmt/",
         filetypes=[("PyTorch Checkpoint", "*.pt"), ("Alle Dateien", "*.*")],
     )
     print(f"Checkpoint: {ckpt_path}")
 
     # ── 2. Aufnahme auswählen ────────────────────────────────────────────────
     recording_dir = _pick_directory(
-        title="Aufnahme-Ordner auswählen (TIF-Verzeichnis)",
+        title="Aufnahme-Ordner auswählen (TIF-Verzeichnis, Source oder Target)",
         initial_dir=BASE_TIF_DIR,
     )
     print(f"Aufnahme:   {recording_dir.name}")
@@ -483,13 +347,28 @@ def main() -> None:
     out_dir = MASK_DIR / recording_dir.name
     print("Crop:       keiner – direktes Resize auf 512×512")
 
+    # ── 3. Rolle (Source/Target) bestimmen → passenden Test-Split wählen ────
+    # DD#38: Source = @test_split (900/10%), Target = @target_test_split (1000/0%).
+    info = RECORDINGS_BY_NAME.get(recording_dir.name)
+    role = info['role'] if info is not None else None
+    if role == 'target':
+        split_kwargs = dict(train_count=1000, test_fraction=0.0)
+        split_label  = '@target_test_split'
+    else:
+        split_kwargs = dict()   # Source-Default: train_count=900, test_fraction=0.10
+        split_label  = '@test_split'
+        if role is None:
+            print(f"[WARN] '{recording_dir.name}' nicht in RECORDINGS (paths.py) – "
+                  f"verwende Source-Default-Split.")
+    print(f"Rolle:      {role or 'unbekannt (Source-Default)'}")
+
     # ── 4. Frame-Pool bestimmen ───────────────────────────────────────────────
     meta_csv = out_dir / "metadata.csv"
     frame_nrs = None
     if meta_csv.exists():
         try:
-            frame_nrs = _get_test_split_frames(recording_dir, out_dir, split_seed=42)
-            print(f"Frame-Pool: Test-Split  {len(frame_nrs)} Frames (seed=42)")
+            frame_nrs = _get_test_split_frames(recording_dir, out_dir, split_seed=42, **split_kwargs)
+            print(f"Frame-Pool: {split_label}  {len(frame_nrs)} Frames (seed=42)")
         except Exception as e:
             print(f"Test-Split nicht berechnet ({e}) – alle TIFs")
 
@@ -509,127 +388,114 @@ def main() -> None:
     if not candidates:
         sys.exit("Keine Frames gefunden.")
 
-    tif_path = random.choice(candidates)
-    frame_nr = int(re.search(r'(-?\d+)\.tif$', tif_path.name).group(1))
-    print(f"Frame:      {tif_path.name}  (frame_nr={frame_nr})")
+    n_frames = min(2, len(candidates))
+    if n_frames < 2:
+        print(f"[WARN] Nur {n_frames} Frame verfügbar – Plot zeigt weniger als 2 Panels.")
+    chosen_tifs = random.sample(candidates, k=n_frames)
 
-    # ── 5. GT-Maske + Holland-Referenz laden ─────────────────────────────────
-    gt_mask = _load_gt_mask(tif_path, recording_dir)
-    if gt_mask is not None:
-        print(f"GT-Maske:   geladen  (weiß: {gt_mask.sum()} px)")
-    else:
-        print("GT-Maske:   nicht vorhanden")
-
-    holland_raw = _load_holland_reference(out_dir, frame_nr)
-
-    # ── 6. Modell + Inferenz ─────────────────────────────────────────────────
+    # ── 5. Modell laden ───────────────────────────────────────────────────────
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, ckpt_info = _load_model_from_checkpoint(ckpt_path, device)
     print(f"Modell:     {ckpt_info}")
 
-    tensor, _ , orig_w, orig_h = _load_and_preprocess(tif_path)
+    # ── 6. Pro Frame: Inferenz + Ellipsenfit + TP/FP+FN ──────────────────────
+    frame_results = []
+    for tif_path in chosen_tifs:
+        frame_nr = int(re.search(r'(-?\d+)\.tif$', tif_path.name).group(1))
 
-    holland_512 = None
-    if holland_raw is not None:
-        holland_512 = _transform_holland_to_512(holland_raw, orig_w, orig_h)
-        print(f"Holland:    cx={holland_512['cx']:.1f}  cy={holland_512['cy']:.1f}  "
-              f"a={holland_512['a']:.1f}  b={holland_512['b']:.1f}  "
-              f"theta={np.degrees(holland_512['alpha']):.1f}°  (512-Raum)")
-    else:
-        print("Holland:    kein Eintrag in metadata.csv für frame_nr={frame_nr}")
+        gt_mask = _load_gt_mask(tif_path, recording_dir)
+        holland_raw = _load_holland_reference(out_dir, frame_nr)
 
-    with torch.no_grad():
-        pred = model(tensor.to(device))         # [1, 2, 512, 512] Sigmoid
+        tensor, _, orig_w, orig_h = _load_and_preprocess(tif_path)
+        holland_512 = None
+        if holland_raw is not None:
+            holland_512 = _transform_holland_to_512(holland_raw, orig_w, orig_h)
 
-    cage_prob = pred[0, 1].cpu().numpy()        # [512, 512]
-    pred_mask = (cage_prob > 0.5).astype(np.uint8)
-    print(f"Pred-Maske: weiß={pred_mask.sum()} px  ({pred_mask.mean()*100:.1f}%)")
+        with torch.no_grad():
+            pred = model(tensor.to(device))          # [1, 2, 512, 512] Sigmoid je Kanal
+        # Arg-max über die 2 Kanäle (Hintergrund/Käfig) statt festem 0.5-Threshold
+        # auf nur einem Kanal – sigmoid ist streng monoton, daher äquivalent zu
+        # argmax auf den rohen Logits bzw. auf softmax-normierten Werten
+        # (Algorithm 1, training_apmt.py:656).
+        pred_class = pred[0].argmax(dim=0).cpu().numpy()   # [512, 512]  0=Hintergrund, 1=Käfig
+        pred_mask  = (pred_class == 1).astype(np.uint8)
 
-    # ── 7. Konturpunkte + drei Fits ──────────────────────────────────────────
-    points = extract_ring_contour(pred_mask)
-    print(f"Kontur:     {len(points)} Punkte")
+        points = extract_ring_contour(pred_mask)
+        fit = fit_ellipse_cv2(points)
 
-    fits = [
-        fit_circle_as_fitresult(points),
-        fit_ellipse_lsm(points),
-        fit_ellipse_cv2(points),
-    ]
-    panel_titles = {
-        'circle_lsm':  'Kreis (LSM)',
-        'ellipse_lsm': 'Ellipse (LSM, Fitzgibbon)',
-        'ellipse_cv2': 'Ellipse (cv2.fitEllipseDirect)',
-    }
+        base_img, stats = _panel_base_image(pred_mask, gt_mask)
 
-    # ── 8. Konsolen-Report ────────────────────────────────────────────────────
-    print(f"\n=== Fit-Vergleich  |  Aufnahme: {recording_dir.name}  |  "
-          f"Frame: {frame_nr}  |  Checkpoint: {ckpt_path.name} ===")
-    header = (f"{'Verfahren':<28}{'n':>6}{'cx_px':>9}{'cy_px':>9}{'a_px':>8}{'b_px':>8}"
-              f"{'theta°':>9}{'res_rms':>10}{'res_max':>10}{'fit_ms':>9}{'dev_holland_px':>16}")
+        frame_results.append(dict(
+            frame_nr=frame_nr, gt_mask=gt_mask, holland_512=holland_512,
+            pred_mask=pred_mask, fit=fit, base_img=base_img, stats=stats,
+        ))
+
+    # ── 7. Konsolen-Report ────────────────────────────────────────────────────
+    print(f"\n=== Teacher-Masken-Debug  |  Aufnahme: {recording_dir.name} ({role or '?'})  |  "
+          f"Checkpoint: {ckpt_path.name} ===")
+    header = (f"{'frame_nr':>10}{'n':>6}{'cx_px':>9}{'cy_px':>9}{'a_px':>8}{'b_px':>8}"
+              f"{'theta°':>9}{'res_rms':>10}{'res_max':>10}{'fit_ms':>9}{'dev_holland_px':>16}"
+              f"{'TP_px':>9}{'FP+FN_px':>10}")
     print(header)
     print("-" * len(header))
-    for fr in fits:
-        if holland_512 is not None and fr.ok:
-            dev = np.sqrt((fr.cx - holland_512['cx']) ** 2 + (fr.cy - holland_512['cy']) ** 2)
+    for r in frame_results:
+        fr = r['fit']
+        if r['holland_512'] is not None and fr.ok:
+            dev = np.sqrt((fr.cx - r['holland_512']['cx']) ** 2 + (fr.cy - r['holland_512']['cy']) ** 2)
             dev_str = f"{dev:>16.2f}"
         else:
             dev_str = f"{'--':>16}"
+        tp_str    = f"{r['stats']['tp']:>9}"              if r['stats'] else f"{'--':>9}"
+        fpfn_str  = f"{r['stats']['fp'] + r['stats']['fn']:>10}" if r['stats'] else f"{'--':>10}"
+
         if fr.ok:
-            print(f"{panel_titles[fr.method]:<28}{fr.n_points:>6}{fr.cx:>9.2f}{fr.cy:>9.2f}"
+            print(f"{r['frame_nr']:>10}{fr.n_points:>6}{fr.cx:>9.2f}{fr.cy:>9.2f}"
                   f"{fr.a:>8.2f}{fr.b:>8.2f}{np.degrees(fr.theta):>9.2f}"
-                  f"{fr.residual_rms:>10.4f}{fr.residual_max:>10.4f}{fr.fit_ms:>9.3f}{dev_str}")
+                  f"{fr.residual_rms:>10.4f}{fr.residual_max:>10.4f}{fr.fit_ms:>9.3f}"
+                  f"{dev_str}{tp_str}{fpfn_str}")
         else:
-            print(f"{panel_titles[fr.method]:<28}{fr.n_points:>6}"
-                  f"{'FAILED: ' + str(fr.problem):>50}{fr.fit_ms:>9.3f}{dev_str}")
+            print(f"{r['frame_nr']:>10}{fr.n_points:>6}"
+                  f"{'FAILED: ' + str(fr.problem):>50}{fr.fit_ms:>9.3f}{dev_str}{tp_str}{fpfn_str}")
 
-    # ── 9. TP/FP+FN berechnen ────────────────────────────────────────────────
-    if gt_mask is not None:
-        _, stats = _build_error_image(pred_mask, gt_mask)
-        total = IMAGE_SIZE * IMAGE_SIZE
-        print(f"\nPixel-Vergleich (512×512 = {total} px):")
-        print(f"  TP = {stats['tp']:>6}  ({stats['tp']/total*100:.2f}%)")
-        print(f"  FP = {stats['fp']:>6}  ({stats['fp']/total*100:.2f}%)")
-        print(f"  FN = {stats['fn']:>6}  ({stats['fn']/total*100:.2f}%)")
-        print(f"  TN = {stats['tn']:>6}  ({stats['tn']/total*100:.2f}%)")
+    # ── 8. Plot (1×N, N = Anzahl gewählter Frames) ────────────────────────────
+    fig, axes = plt.subplots(1, n_frames, figsize=(7 * n_frames, 6.5), facecolor="white")
+    if n_frames == 1:
+        axes = [axes]
 
-    # ── 10. Plot (1×3) ────────────────────────────────────────────────────────
-    base_img, _ = _panel_base_image(pred_mask, gt_mask)
-    fig, axes = plt.subplots(1, 3, figsize=(18, 6.5), facecolor="white")
-
-    for ax, fr in zip(axes, fits):
+    for ax, r in zip(axes, frame_results):
         ax.set_facecolor("white")
-        ax.imshow(base_img)
+        ax.imshow(r['base_img'])
 
+        fr = r['fit']
         if fr.ok:
-            _draw_circle_or_ellipse_label = (
-                f"Fit  a={fr.a:.1f}  b={fr.b:.1f} px" if fr.method != 'circle_lsm'
-                else f"Kreisfit  r={fr.a:.1f} px"
-            )
             _draw_ellipse(ax, fr.cx, fr.cy, fr.a, fr.b, fr.theta,
-                         color=CIRCLE_COLOR, label=_draw_circle_or_ellipse_label)
-            title = panel_titles[fr.method]
-        else:
-            title = f"{panel_titles[fr.method]}  –  {fr.problem}"
-
-        if holland_512 is not None:
-            _draw_ellipse(ax, holland_512['cx'], holland_512['cy'],
-                         holland_512['a'], holland_512['b'], holland_512['alpha'],
-                         color=HOLLAND_COLOR, label="Holland-Referenz",
+                         color=PRED_FIT_COLOR,
+                         label=f"Prädiktion  a={fr.a:.1f}  b={fr.b:.1f} px")
+        if r['holland_512'] is not None:
+            h = r['holland_512']
+            _draw_ellipse(ax, h['cx'], h['cy'], h['a'], h['b'], h['alpha'],
+                         color=HOLLAND_COLOR, label="Holland-Referenz (GT)",
                          linestyle="-", zorder=2)
 
         ax.legend(loc="upper right", fontsize=8, framealpha=0.85)
+        title = f"frame_nr={r['frame_nr']}"
+        if not fr.ok:
+            title += f"  –  {fr.problem}"
         ax.set_title(title, fontsize=11)
         ax.set_xlabel("x [px]", fontsize=9)
         ax.set_ylabel("y [px]", fontsize=9)
 
     plt.suptitle(
-        f"Aufnahme: {recording_dir.name}   |   {ckpt_path.name}   |   frame_nr={frame_nr}",
+        f"Aufnahme: {recording_dir.name} ({role or 'Rolle unbekannt'})   |   {ckpt_path.name}   |   "
+        f"Prädiktion vs. GT: grün=TP, orange=FP+FN",
         fontsize=10,
     )
     plt.tight_layout()
 
     out_plot_dir = MASK_DIR / "Zwischen_Ergebnisse"
     out_plot_dir.mkdir(parents=True, exist_ok=True)
-    out_plot_path = out_plot_dir / f"{recording_dir.name}_frame{frame_nr}_fitvergleich.svg"
+    frame_tag = "_".join(str(r['frame_nr']) for r in frame_results)
+    out_plot_path = out_plot_dir / f"{recording_dir.name}_teacher_maskdebug_frames{frame_tag}.svg"
     fig.savefig(out_plot_path, format="svg", facecolor="white")
     print(f"\nPlot gespeichert: {out_plot_path}")
 

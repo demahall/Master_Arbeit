@@ -9,7 +9,7 @@ Two replacement algorithms for the Holland algorithm (MATLAB, ~3h/3000 images, ~
 This thesis develops faster alternatives that match or exceed Holland's accuracy. Two replacement algorithms are implemented and validated against Holland as ground-truth:
 
 1. **Yang_Algorithmus** – Deep-learning segmentation (SAM-UNet) based on Yang et al. (2026).  
-   Flow: `.tif` RGB images → binary ring mask (from Holland) → U-Net training → segmentation → circle fit → centroid [px].
+   Flow: `.tif` RGB images → binary ring mask (from Holland) → U-Net training → segmentation → ellipse fit → centroid [px].
 
 2. **Ouellet_Algorithmus** – Classical CV ellipse detector based on Ouellet & Hébert (2007).  
    Flow: `.tif` RGB images → ROI definition → preprocessing → gradient lines → dual conic fit → ellipse parameters (x, y, a, b, θ) [px].
@@ -25,19 +25,128 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 **Open TODOs (priority order):**
 - [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline). ✅ D-1 Fehlerkarte erledigt (01.07.2026) – `diagnostics/error_map.py`.
 - [ ] **DEFERRED (bis Christiane)** – APMT-Code + APMT-Decisions NICHT vor validiertem Baseline (CLAUDE.md „Do NOT: Phase 7")
-- [ ] T6: Evaluation-Pfade für Transfer-Tasks: CSV-Ablage unter MASK_DIR/Transfer_Aufgaben/A_nach_B/ mit per-Frame-CSVs und eval_summary_a_nach_b.csv.
  - [ ] V6 - **Kontaktstellenanalyse (DEFERRED)** – Winkelabhängige Fehleranalyse Ouellet vs. Holland aus Ellipsenparametern; nach Zwischenkolloquium
-
 
 - [ ] **APMT-Eval-Runner fehlt** – `run.py:run_apmt()` ruft nach dem Training (anders als `run_supervised()`) keine CSV-Export/Auswertung auf. Es gibt noch kein Pendant zu `run_yang_eval.py` für APMT-Checkpoints, das systematisch `mittelpunkt_csv.py --method apmt --eval_frame_set @target_test_split` für alle Target-Aufnahmen aufruft. Bis dahin ist `self.target_test_image_ids` (aus `training_apmt.py`) nur manuell nutzbar. DEFERRED analog zu APMT allgemein (bis Christiane).
 
-**Ausstehend:** Kontaktstelle-Ableitung (nicht im Scope der aktuellen Validierungsphase).
+
+**YANG-REPRODUKTION: APMT auf Yangs Originalsetup umstellen**
+--------------------------------------------------------------
+- [ ]  T1: val_dl in training_apmt.py von Source auf Target umstellen (permanent)
+- [ ]  T2: Target-Val-Loader bauen (CageBearingDataset, 30 labeled Target-Frames)
+- [ ]  T3: Config-Parameter n_source_frames einführen (None=alle, 60=Yang)
+- [ ]  T4: Config-Parameter n_target_val_frames einführen (default 30)
+- [ ]  5: Frame-Selection-Logik mit festem Selection-Seed (Source + Target)
+- [ ]  T6: Disjointness sicherstellen: 1000 Target-Train ∩ 30 Target-Val = ∅
+- [ ]  T7: Checkpoint-Frequenz konfigurierbar (default: alle 10 Epochen)
+- [ ]  T8: Best-Model separat speichern (best_teacher.pth), unabhängig von Checkpoint-Frequenz
+- [ ]  T9: diagnose_teacher.py Kompatibilität mit neuem Checkpoint-Format verifizieren
+- [ ]  T10: 4 Runs konfigurieren und starten (A→B seed1/seed2, B→A seed1/seed2)
+
+
+---
+### T1: val_dl von Source auf Target umstellen
+Problem: val_dl in _run_loop() kommt aktuell aus get_dataloaders(source_tif_dir, ...) 
+         und evaluiert Teacher auf ~193 Source-Frames. Yang validiert auf Target-Domain.
+         Das ist eine strukturelle Abweichung die die Best-Model-Selection beeinflusst.
+Task: In training_apmt.py den val_dl durch einen Target-Val-Loader ersetzen.
+      _run_loop() soll Teacher-Performance auf Target-Val-Frames messen.
+      Änderung ist permanent für alle APMT-Runs.
+Affected files: training_apmt.py (_run_loop, get_dataloaders-Aufrufe um Zeile 509-516)
+Test: val_dl iterieren, prüfen dass Frames aus Target-Aufnahme kommen und Labels haben.
+
+### T2: Target-Val-Loader bauen
+Problem: UnlabeledCageDataset liefert keine Labels. Für Teacher-Evaluation auf Target
+         brauchen wir gelabelte Frames → CageBearingDataset auf Target-Aufnahme.
+Task: Separaten DataLoader erstellen der CageBearingDataset auf genau die 30 
+      Target-Val-Frames instantiiert (Target tif_dir + Holland GT).
+      Sicherstellen dass crop_config identisch ist zu den anderen Loadern.
+Affected files: training_apmt.py
+Test: Loader gibt (image, mask) Tupel zurück. Masken sind nicht leer. 
+      crop_config-Assertion greift.
+
+### T3: Config-Parameter n_source_frames
+Problem: Aktuell nutzt APMT alle Source-Trainingsframes (900). Yangs Setup braucht 
+         exakt 60. Steuerung über val_fraction ist zu implizit.
+Task: Config-Parameter n_source_frames einführen (default None = alle verfügbaren).
+      Wenn gesetzt: nach Frame-Listing genau N Frames mit Selection-Seed ziehen.
+      Kein Val/Test-Split auf Source-Seite — Validation läuft auf Target (T1).
+Affected files: training_apmt.py, ggf. config/CLI-Argumente
+Test: n_source_frames=60 → genau 60 Frames im train_dl_l. 
+      n_source_frames=None → bisheriges Verhalten.
+
+### T4: Config-Parameter n_target_val_frames
+Problem: Anzahl Target-Val-Frames muss konfigurierbar sein (Yang: 30).
+Task: Config-Parameter n_target_val_frames einführen (default 30).
+      Steuert wie viele gelabelte Target-Frames für Validation abgezweigt werden.
+Affected files: training_apmt.py, ggf. config/CLI-Argumente
+Test: n_target_val_frames=30 → genau 30 Frames im val_dl.
+
+### T5: Frame-Selection-Logik mit Selection-Seed
+Problem: 60 Source-Frames und 30 Target-Val-Frames müssen reproduzierbar 
+         ausgewählt werden, unabhängig vom Training-Seed.
+Task: Eigenen Selection-Seed (z.B. frame_selection_seed, default 42) einführen.
+      np.random.default_rng(seed) → choice(N, size=n, replace=False) → sorted.
+      Für Source: aus allen verfügbaren Source-Frames.
+      Für Target: aus allen verfügbaren Target-Frames, dann Split in 
+      1000 Train + 30 Val (disjunkt).
+      Selection-Seed in Config und Logging dokumentieren.
+Affected files: training_apmt.py
+Test: Zweimal mit gleichem Selection-Seed starten → identische Frame-Listen.
+
+### T6: Disjointness Target-Train und Target-Val
+Problem: 1000 Target-Trainingsframes und 30 Target-Val-Frames dürfen nicht 
+         überlappen, sonst Data Leakage.
+Task: Assertion einbauen: set(target_train_frames) ∩ set(target_val_frames) == ∅.
+      Frame-Auswahl so strukturieren dass Val zuerst gezogen wird, 
+      dann Train aus dem Rest.
+Affected files: training_apmt.py
+Test: Assertion feuert bei künstlich erzeugtem Overlap.
+
+### T7: Checkpoint-Frequenz konfigurierbar
+Problem: Bei 600 Epochen ist jede-Epoche-Speichern zu viel Speicherplatz.
+Task: Config-Parameter checkpoint_every einführen (default 10).
+      Nur alle N Epochen regulären Checkpoint speichern.
+Affected files: training_apmt.py (_run_loop, Checkpoint-Logik)
+Test: 600 Epochen mit checkpoint_every=10 → 60 Checkpoints auf Disk.
+
+### T8: Best-Model separat speichern
+Problem: Best-Model darf nicht verloren gehen wenn es zwischen zwei 
+         Checkpoint-Epochen liegt.
+Task: best_teacher.pth wird bei jeder Epoche aktualisiert wenn Teacher-Metrik 
+      auf Target-Val sich verbessert — unabhängig von checkpoint_every.
+Affected files: training_apmt.py (_run_loop)
+Test: Best-Model-Timestamp kann zwischen zwei regulären Checkpoints liegen.
+
+### T9: diagnose_teacher.py Kompatibilität
+Problem: Diagnose-Skript lädt Checkpoints an bestimmten Epochen und 
+         rekonstruiert threshold_state. Neues Checkpoint-Format und 
+         -Frequenz müssen kompatibel bleiben.
+Task: Verifizieren dass diagnose_teacher.py mit Checkpoints aus T7 
+      funktioniert. Epoch-Nummern an checkpoint_every anpassen 
+      (z.B. Epoch 10, 40, 80 → Epoch 10, 100, 300, 600).
+Affected files: diagnose_teacher.py
+Test: diagnose_teacher.py auf einen Yang-Run-Checkpoint ausführen, 
+      keine Fehler, plausible Metriken.
+
+### T10: 4 Runs konfigurieren und starten
+Problem: Yang-Reproduktionsexperiment braucht 4 Runs.
+Task: Run-Konfigurationen erstellen:
+      - A→B seed1, A→B seed2
+      - B→A seed1, B→A seed2
+      Parameter: n_source_frames=60, n_target_val_frames=30, 
+      epochs=600, batch_size=2, checkpoint_every=10,
+      frame_selection_seed=42
+      --resume NICHT setzen (from-scratch Training).
+Affected files: run-Skripte oder CLI-Aufrufe
+Test: Alle 4 Runs starten fehlerfrei, Logs zeigen korrekte Frame-Counts 
+      (60 Source, 1000 Target-Train, 30 Target-Val).
 
 ---
 
 ### V6 – Kontaktstellenanalyse (DEFERRED – nach Zwischenkolloquium)
 
-**Problem:** Ouellet liefert vollständige Ellipsenparameter (a, b, θ), Holland ebenso. Aus der winkelabhängigen Abstandsfunktion zwischen beiden Ellipsen könnte abgeleitet werden, ob systematische Fehler an bestimmten Winkelpositionen auftreten (z.B. an der Fase, bei Okklusionen). Nur für Ouellet relevant (Yang hat Kreisfit).
+**Problem:** Ouellet liefert vollständige Ellipsenparameter (a, b, θ), Holland ebenso. Aus der winkelabhängigen Abstandsfunktion zwischen beiden Ellipsen könnte abgeleitet werden, ob systematische Fehler an bestimmten Winkelpositionen auftreten (z.B. an der Fase, bei Okklusionen). Ursprünglich nur für Ouellet vorgesehen (Yang hatte Kreisfit) — seit DD#6 liefert auch Yang vollständige Ellipsenparameter (a, b, angle_deg) über `cv2.fitEllipseDirect`, Scope-Erweiterung auf Yang bei Umsetzung neu bewerten.
 
 **Task:**
 - Pro Frame: Ouellet-Ellipse und Holland-Ellipse als parametrische Kurven abtasten (φ ∈ [0, 2π], z.B. 360 Punkte)
@@ -48,20 +157,6 @@ Validate both methods as-is on real bearing images. Do not modify algorithms bef
 **Affected files:** neues Skript (TBD), Inputs: Ouellet `ergebnisse.csv` + Holland `.mat`
 
 **Test:** Deferred — Kriterien bei Implementierung definieren.
-
----
-
-### T6: Evaluation-Pfade für Transfer-Tasks
-Problem: Aktuell gibt es kein Ablagekonzept für APMT-Evaluationsergebnisse.
-Task: Unter MASK_DIR/Transfer_Aufgaben/A_nach_B/ ablegen:
-  - Per-Frame-CSV: {Aufnahme}_{methode}_run_{x}.csv (z.B. B_apmt_run_1.csv)
-  - Summary: eval_summary_a_nach_b.csv (aggregiert über 3 Runs)
-  Format der eval_summary identisch mit supervised eval_summary.
-  Pfadkonstruktion in evaluate.py / mittelpunkt_csv.py anpassen.
-Affected files: evaluate.py, mittelpunkt_csv.py, ggf. aggregate_yang.py
-Test: Nach einem APMT-Run liegen CSVs im korrekten Ordner mit
-  korrektem Namensformat.
-Vorbedingung: T1, T4.
 
 ---
 
@@ -90,7 +185,7 @@ almahalli_thesis/
 │   │   ├── training_utils.py       # Shared: compute_seg_loss, cosine_lr, Checkpoint-I/O (T-APMT-05)
 │   │   ├── training_apmt.py        # Phase 3 (APMT/WSMT): APMTTrainer, Algorithm 1, Augmentation
 │   │   ├── evaluate.py             # Phase 4: Acc/Prec/Recall/F1/IoU + centroid deviation
-│   │   └── centroid.py             # Phase 5: Mask → circle contour → least-squares centroid
+│   │   └── centroid.py             # Phase 5: Mask → ring contour (convex hull) → ellipse fit (cv2.fitEllipseDirect) → centroid
 │   ├── tools/
 │   │   ├── __init__.py
 │   │   ├── crop_selector.py        # CropSelector GUI + CropManager + confirm_crop + load_crop_for_recording
@@ -405,7 +500,7 @@ python Validierung/validierung_holland_ouellet.py
 ~12%). Der alte Wert 6.25 war reaktiver Workaround für die 1024→512-Resize-
 Imbalance und ist obsolet. Retrain nutzt 1.0.
 
-6. **Centroid extraction: outer contour → algebraic least-squares circle fit (SVD).** Currently circle fit — ellipse fit migration is a future step, not current priority.
+6. **Centroid extraction: outer contour (convex hull) → ellipse fit via `cv2.fitEllipseDirect` (Fitzgibbon-Pilu-Fisher 1999).** `extract_centroid_from_mask()` gibt `(cx, cy, a, b, angle_deg)` zurück; `mittelpunkt_csv.py` schreibt alle fünf Werte in die CSV. Frühere Design-Entscheidung sah einen algebraischen Kreisfit (SVD) mit späterer Ellipsenfit-Migration vor — die Migration ist bereits umgesetzt, kein offener Punkt mehr.
 
 7. **`run.py` as entry point** with `if __name__ == '__main__':` guard for Windows multiprocessing compatibility. The `__main__` block always passes `--resume str(CHECK_POINT_PATH)` und ist LAUF-spezifisch, nie global
 --resume darf NUR auf experiments/<exp>/run<k>_seed<s>/checkpoints/ zeigen,
@@ -473,13 +568,13 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 
 32. **`verify_algorithm1.py` und `verify_dataflow.py` sind eigenständige Verifikationsskripte (kein `test_`-Prefix).** Sie verwenden `BASE=4, IMG_SIZE=64`, synthetische Daten, CPU-only und sind jederzeit ausführbar (`python Yang_Algorithmus/verify_algorithm1.py`). Exit-Code 0 = alle Checks bestanden, 1 = mindestens ein FAIL. Sie sind kein Teil der Unit-Test-Suite (`test_*.py`) sondern Algorithmus-Dokumentation in ausführbarer Form.
 
-33. **`SAMUNet.forward()` gibt Sigmoid-Werte [0,1] zurück — kein Softmax intern.** In `training_apmt.py` wird `F.softmax(p_t, dim=1)` explizit auf die Teacher-Ausgabe angewendet, bevor `update_thresholds()` aufgerufen wird. `generate_pseudo_labels` normalisiert ebenfalls intern per Softmax (`softmax(logits / T)`). Das 2-Kanal-Ausgabeformat (Hintergrund + Käfig) macht die Klassen-Summation zu 1 erst durch Softmax sinnvoll — die Sigmoid-Ausgabe der einzelnen Kanäle summiert sich nicht zu 1.
+33. **`SAMUNet.forward()` gibt Sigmoid-Werte [0,1] zurück — kein Softmax intern.** In `training_apmt.py` wird `F.softmax(p_t, dim=1)` explizit auf die Teacher-Ausgabe angewendet, bevor `update_thresholds()` aufgerufen wird. `generate_pseudo_labels` normalisiert ebenfalls intern per Softmax (`softmax(logits / T)`). Das 2-Kanal-Ausgabeformat (Hintergrund + Käfig) macht die Klassen-Summation zu 1 erst durch Softmax sinnvoll — die Sigmoid-Ausgabe der einzelnen Kanäle summiert sich nicht zu 1. Für die Maskenbinarisierung bei Inferenz/Eval siehe DD#50 (Arg-Max über beide Kanäle statt fixem Threshold auf Kanal 1).
 
 34. **GT-Centroid für Centroid-Abweichung = `cage_outer.cx/cy` (Holland outer ring center).** Nicht avg(inner, outer). Begründung: `extract_centroid_from_mask()` verwendet `RETR_EXTERNAL` → findet die äußere Kontur des Rings → entspricht dem äußeren Rand. Ouellet fittet ebenfalls die äußere Ellipse. Holland `cage_outer` ist der konsistente Referenzpunkt für alle drei Methoden in der Bewertungsmatrix. `metadata.csv` verwendet avg(inner, outer) als Trainingssupervisions-Centroid — das ist ein separates Konzept. `evaluate_recording_cross_domain()` und `evaluate_model()` joinen immer auf `cage_outer`.
 
 35. **`mittelpunkt_csv.py` Output-CSV: Dateiname kodiert Methode und Lauf-Nummer.** Format: `{recording_name}_{method}_run_{run_index}.csv`. `--method` (choices: `'sup'`|`'apmt'`) und `--run_index` (int) sind Pflichtargumente — kein Default, kein Raten. `run.py` ruft nach erfolgreichem supervised Training automatisch `mittelpunkt_csv.main()` mit `--method sup --run_index {run_index} --eval_frame_set @test_split --skip-crop-confirm` auf, sodass jeder Lauf eine eindeutig benannte CSV erzeugt. Verhindert gegenseitiges Überschreiben bei Run1/2/3.
 
-36. **`inference_ms` = Forward-Pass-Zeit + Kreisfit-Zeit, exkl. Preprocessing.** Entscheidung 13.07.2026 (revidiert eine zwischenzeitliche „reiner Forward-Pass"-Definition). Timing = per-Bild-Forward (Batch-Zeit / B, `torch.cuda.synchronize()` vor/nach) **plus** `extract_centroid_from_mask`-Laufzeit. Preprocessing (Resize/Normalisierung im DataLoader) ist **ausgeschlossen**. Gilt konsistent für per-Frame-CSV (`frame_nr, x_center, y_center, inference_ms`) und Summary-Mittel (`inference_ms_mean`). Umgesetzt in `evaluate_recording_cross_domain()` (B5-Pfad in `evaluate.py`) und `mittelpunkt_csv.run_inference()`.
+36. **`inference_ms` = Forward-Pass-Zeit + Ellipsenfit-Zeit, exkl. Preprocessing.** Entscheidung 13.07.2026 (revidiert eine zwischenzeitliche „reiner Forward-Pass"-Definition). Timing = per-Bild-Forward (Batch-Zeit / B, `torch.cuda.synchronize()` vor/nach) **plus** `extract_centroid_from_mask`-Laufzeit. Preprocessing (Resize/Normalisierung im DataLoader) ist **ausgeschlossen**. Gilt konsistent für per-Frame-CSV (`frame_nr, x_center, y_center, inference_ms`) und Summary-Mittel (`inference_ms_mean`). Umgesetzt in `evaluate_recording_cross_domain()` (B5-Pfad in `evaluate.py`) und `mittelpunkt_csv.run_inference()`.
 
 37. **`training_apmt.py` Target-Split-Verdrahtung (Anwendung von DD#3, 18.07.2026).** `APMTTrainer.train()` baut zusätzlich zum `UnlabeledCageDataset` für die Target-Aufnahme ein `CageBearingDataset` auf, um via `split_dataset(train_count=1000, test_fraction=0.0, seed=cfg.split_seed)` den kanonischen Train/Test-Split zu berechnen. Nur die Trainingsframes werden über `allowed_stems` (neuer `UnlabeledCageDataset`-Parameter, Menge von image_id-Stems) als unlabeled Daten ins Pseudo-Label-Training geladen; der Rest landet unberührt in `self.target_test_image_ids` (image_id-Strings, keine frame_nrs) für spätere Auswertung. Source-Split nutzt `get_dataloaders(seed=cfg.split_seed)` — **nicht** `cfg.init_seed` (Bugfix: hätte sonst pro Lauf einen anderen Testsplit erzeugt, Verstoß gegen die DD#3-Invariante „split_seed FIX über alle Läufe").
 
@@ -504,6 +599,10 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 47. **`run.py` `--mode apmt/wsmt`: `--source`/`--target` (Buchstaben, T4, 19.07.2026) ersetzen `--source_recording`/`--target_recording` für diese Modi.** `--source_recording` bleibt ausschließlich für `--mode supervised` gültig. `experiment_name` trägt für apmt/wsmt zusätzlich die Source/Target-Buchstaben: `f"{arch}_{mode}/{source}_nach_{target}"` → `experiments/sam_unet_apmt/A_nach_B/run<k>_seed<s>/` (verhindert Kollisionen zwischen mehreren Transfer-Tasks mit unterschiedlichem Target; ergänzt das Pfadschema aus DD#20). `resolve_source_dir(args)` in `run.py` kapselt die modusabhängige Pfad-Auflösung (supervised: `BASE_TIF_DIR / args.source_recording`; apmt/wsmt: `RECORDINGS[args.source]['path']`, `None` bei fehlendem/unbekanntem Buchstaben) — wird sowohl von `main()` (Crop-Konfiguration) als auch von `test_run.py` genutzt.
 
 48. **`write_run_config()` (`training_utils.py`, T5, 19.07.2026) schreibt eine menschenlesbare `config.json` in jeden Run-Ordner.** Serialisiert die komplette `TrainConfig`-Instanz per `dataclasses.asdict()` (funktioniert für beide `TrainConfig`-Varianten: supervised aus `pipeline/training.py` und APMT/WSMT aus `config.py`; `Path`-Felder werden über `json.dump(..., default=str)` serialisiert). `mode` wird immer explizit gesetzt/überschrieben, da die supervised-`TrainConfig` kein eigenes `mode`-Feld besitzt. `run_supervised()` schreibt direkt nach `cfg`-Erstellung (mit `extra={'source_recording': ...}`, da das dort kein Dataclass-Feld ist); `run_apmt()` schreibt NACH `validate_apmt_preconditions()`, damit der Snapshot den tatsächlich ermittelten `eval_mode` zeigt statt nur den Dataclass-Default. Zielordner: `cfg.checkpoint_dir.parent` (der Run-Ordner selbst, nicht `checkpoints/`).
+
+49. **`get_transfer_output_dir(source_letter, target_letter)` (`paths.py`, T6, 19.07.2026) ist der zentrale Pfad-Helfer für APMT-Transfer-Task-Ergebnisse.** Löst zu `MASK_DIR/Transfer_Aufgaben/<SOURCE>_nach_<TARGET>/` auf (Buchstaben aus `RECORDINGS`, `KeyError` bei unbekanntem Buchstaben). `mittelpunkt_csv.py` erhält `--source`/`--target` (müssen zusammen angegeben werden, sonst `ValueError`) und routet die Per-Frame-CSV dann nach `{transfer_dir}/{Buchstabe}_{method}_run_{run_index}.csv` statt nach `MASK_DIR/<aufnahme>/...` — `out_dir` (für `metadata.csv`/`crop_config.json`) bleibt davon unberührt, nur das Ziel der Ergebnis-CSV wechselt. `evaluate.py` liefert `SUMMARY_COLS` + `append_summary_row()` (Format identisch zu `run_yang_eval.py`s Summary, DD#43) für die wachsende `eval_summary_{source}_nach_{target}.csv`; das automatische Aufrufen dieser Funktion nach einem APMT-Run ist noch **nicht** verdrahtet — das ist Teil des offenen TODOs "APMT-Eval-Runner fehlt" (Pendant zu `run_yang_eval.py` für APMT-Checkpoints).
+
+50. **Finale Segmentierungsmaske wird per Arg-Max über die 2 Ausgabekanäle bestimmt, nicht per festem 0.5-Threshold auf dem Käfig-Kanal (20.07.2026, Korrektur vorheriger Praxis).** `SAMUNet.forward()` liefert pro Kanal unabhängige Sigmoid-Werte (DD#33) — `(cage_prob > 0.5)` ignorierte dabei den Hintergrund-Kanal vollständig. Korrekt: `pred.argmax(dim=1)` vergleicht beide Kanäle pixelweise; da Sigmoid streng monoton ist, liefert das dasselbe Ergebnis wie Arg-Max auf den rohen Logits oder auf softmax-normierten Werten (Algorithm 1, `training_apmt.py` Gl. 16 `yhat = argmax(q, dim=1)`) — kein separater Softmax-Schritt nötig. Umgesetzt in: `mittelpunkt_csv.py::run_inference()`, `evaluate.py::evaluate_model()` + `evaluate_recording_cross_domain()`, `training.py::validate_one_epoch()`, `training_apmt.py::_validate_model()`, `tools/visualisierung.py`, `tools/analyze_inference_ellipsefit.py`. Der dadurch funktionslos gewordene `threshold`-Parameter (inkl. CLI-Flag `--threshold` in `mittelpunkt_csv.py`) wurde komplett entfernt statt nur ungenutzt belassen. **Unberührt:** `training_utils.py::compute_seg_loss()` (BCE+Dice rechnet weiterhin auf dem kontinuierlichen Sigmoid-Kanal `pred[:, 1, :, :]`, nie auf der binarisierten Maske) und die Pseudo-Label-Generierung in `training_apmt.py` (nutzte bereits vorher `argmax` auf softmax-normierten Werten mit adaptivem `τ^c_t`-Confidence-Gating, DD#33/#7 — ein separater Mechanismus, keine einfache Maskenbinarisierung). Kein Einfluss auf Modellgewichte oder bereits trainierte Checkpoints, da alle betroffenen Stellen unter `@torch.no_grad()`/`model.eval()` liegen — Arg-Max ist zudem nicht differenzierbar und fließt nirgends in `.backward()` ein.
 
 ---
 

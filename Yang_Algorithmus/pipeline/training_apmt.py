@@ -281,7 +281,9 @@ class APMTTrainer:
             masks  = batch['mask'].to(self.device)
             pred   = model(images)                           # sigmoid (B,2,H,W)
             loss, _, _ = compute_seg_loss(pred, masks)
-            cage_pred = (pred[:, 1, :, :] > 0.5).float()
+            # Arg-max über die 2 Kanäle (Hintergrund/Käfig) statt festem Threshold
+            # auf nur einem Kanal (äquivalent zu argmax auf Logits/Softmax, s. Algorithm 1).
+            cage_pred = pred.argmax(dim=1).float()
             cage_gt   = masks.float()
             inter = (cage_pred * cage_gt).sum(dim=(-2, -1))
             union = (cage_pred + cage_gt).clamp(0, 1).sum(dim=(-2, -1))

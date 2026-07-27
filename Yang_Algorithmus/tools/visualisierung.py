@@ -70,7 +70,9 @@ if __name__ == '__main__':
             mask  = batch['mask'].to(device)
 
             pred      = model(image)
-            pred_mask = (pred[0, 1] > 0.5).cpu().numpy()
+            # Arg-max über die 2 Kanäle (Hintergrund/Käfig) statt festem Threshold
+            # auf nur einem Kanal (äquivalent zu argmax auf Logits/Softmax, s. Algorithm 1).
+            pred_mask = pred[0].argmax(dim=0).cpu().numpy()
             gt_mask   = mask[0].cpu().numpy()
 
             img_np = image[0].cpu().numpy().transpose(1, 2, 0)

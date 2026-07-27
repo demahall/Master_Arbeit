@@ -167,7 +167,6 @@ def evaluate_model(
     test_loader: DataLoader,
     device:      torch.device,
     pixel_to_mm: float = None,
-    threshold:   float = 0.5,
     crop_config: Optional[dict] = None,
     orig_w:      int = 1024,
     orig_h:      int = 1024,
@@ -186,7 +185,6 @@ def evaluate_model(
     test_loader  : DataLoader (keine Augmentation)
     device       : torch.device
     pixel_to_mm  : Kalibrierungsfaktor. None → Deviation nur in Pixel
-    threshold    : Binärisierungsschwelle (Standard 0.5)
 
     Rückgabe
     --------
@@ -199,16 +197,16 @@ def evaluate_model(
 
     print(f"\n{'─'*55}")
     print(f"  Evaluation auf Test-Set ({len(test_loader)} Batches)")
-    print(f"  Schwellwert: {threshold}")
     print(f"{'─'*55}")
 
     for batch in test_loader:
         images = batch['image'].to(device)     # [B, 3, 512, 512]
         masks  = batch['mask'].to(device)      # [B, 512, 512]
 
-        pred = model(images)                   # [B, 2, 512, 512] Sigmoid
-        cage_prob   = pred[:, 1, :, :]         # [B, 512, 512]
-        pred_binary = (cage_prob > threshold).long()
+        pred = model(images)                   # [B, 2, 512, 512] Sigmoid je Kanal
+        # Arg-max über die 2 Kanäle (Hintergrund/Käfig) statt festem Threshold
+        # auf nur einem Kanal (äquivalent zu argmax auf Logits/Softmax, s. Algorithm 1).
+        pred_binary = pred.argmax(dim=1).long()   # [B, 512, 512]
 
         bm = compute_batch_metrics(pred_binary, masks)
         all_metrics.append(bm)
@@ -394,7 +392,6 @@ def evaluate_recording_cross_domain(
     mask_root:       Path,
     eval_frame_set:  Optional[set]  = None,
     crop_config:     Optional[dict] = None,
-    threshold:       float          = 0.5,
     device:          Optional[torch.device] = None,
     image_size:      int            = 512,
     batch_size:      int            = 8,
@@ -576,9 +573,10 @@ def evaluate_recording_cross_domain(
         if device.type == 'cuda':
             torch.cuda.synchronize()
         t0       = time.perf_counter()
-        pred     = model(images)
-        cage_p   = pred[:, 1, :, :]
-        pred_bin = (cage_p > threshold).long()
+        pred     = model(images)                # [B, 2, 512, 512] Sigmoid je Kanal
+        # Arg-max über die 2 Kanäle (Hintergrund/Käfig) statt festem Threshold
+        # auf nur einem Kanal (äquivalent zu argmax auf Logits/Softmax, s. Algorithm 1).
+        pred_bin = pred.argmax(dim=1).long()    # [B, 512, 512]
         if device.type == 'cuda':
             torch.cuda.synchronize()
         infer_ms_per_image = (time.perf_counter() - t0) * 1000.0 / images.shape[0]
