@@ -346,22 +346,16 @@ def _get_test_split_frames(recording_dir: Path, output_dir: Path,
                            train_count: int = 900,
                            test_fraction: float = 0.10) -> set:
     """
-    Berechnet die frame_nrs des Testsets via split_dataset(seed=split_seed).
+    Berechnet die frame_nrs des Source-Testsets via split_dataset(seed=split_seed).
 
-    Generisch für zwei Aufrufer (DD#3):
-    - K1 Source (Default: train_count=900, test_fraction=0.10): Testset = Rest
-      nach 900 Train + 15% Val.
-    - K3 Target APMT (train_count=1000, test_fraction=0.0): Testset = kompletter
-      Rest nach 1000 Train, kein Val — identisch zum Split, den
-      training_apmt.py:APMTTrainer.train() zur Laufzeit für die unlabeled
-      Trainingsmenge verwendet (gleicher split_seed → reproduzierbar ohne
-      Training erneut anzustoßen).
+    Nur für K1 Source (DD#3, Default: train_count=900, test_fraction=0.10):
+    Testset = Rest nach 900 Train + 15% Val — identisch zum Legacy-DD#3-Split,
+    den get_dataloaders()/build_source_train_loader() (n_source_frames=None-Fall,
+    T3) weiterhin verwendet.
 
-    Wird von --eval_frame_set @test_split (Source) bzw. @target_test_split
-    (Target, nur für APMT-Checkpoints relevant) aufgerufen. Für Supervised-
-    Baseline-Cross-Domain-Eval (K3 in run_yang_eval.py) ist dieser Split NICHT
-    einschlägig, da der supervised Checkpoint nie Target-Daten sieht — dort
-    bleibt eval_frame_set=None (alle validen Frames) korrekt.
+    Wird von --eval_frame_set @test_split (Source) aufgerufen. Für K3 Target
+    APMT siehe _get_target_test_split_frames() (T9-Fix, separater Split-
+    Algorithmus seit T5).
     """
     import csv as _csv
     from Yang_Algorithmus.pipeline.dataset import CageBearingDataset, split_dataset
@@ -389,6 +383,67 @@ def _get_test_split_frames(recording_dir: Path, output_dir: Path,
 
     test_fnrs = set()
     for i in test_sub.indices:
+        image_id = ds.samples[i]["image_id"]
+        fnr = fnr_by_id.get(image_id)
+        if fnr is not None:
+            test_fnrs.add(fnr)
+
+    return test_fnrs
+
+
+def _get_target_test_split_frames(recording_dir: Path, output_dir: Path,
+                                  frame_selection_seed: int = 42,
+                                  train_count: int = 1000,
+                                  val_count: int = 30) -> set:
+    """
+    Berechnet die frame_nrs des Target-Testsets via select_target_split()
+    (T5, training_apmt.py) — nur für K3 Target APMT relevant.
+
+    Bugfix (T9-Nachzug, Archive-Audit): vormals rief @target_test_split
+    _get_test_split_frames()/split_dataset(seed=split_seed) auf. Seit T1/T2/T5
+    berechnet training_apmt.py::build_target_val_loader() den Target-Split
+    aber über select_target_split(seed=frame_selection_seed) — ein anderer
+    RNG-Algorithmus (rng.choice(N,N,replace=False) statt rng.permutation(N)),
+    der bei identischem Seed-Wert NICHT dieselbe Permutation liefert
+    (empirisch verifiziert, siehe diagnose_teacher.py::load_target_train_dataset()-
+    Docstring). Die alte Implementierung hätte ein anderes Testset berechnet
+    als das beim Training tatsächlich zurückgehaltene → Leckage-Risiko bei
+    der K3-APMT-Auswertung (DD#38). Zusätzlich fehlte die 30-Frame-Val-Menge
+    (T1/T2) im alten Split komplett (train_count=1000 + test_fraction=0.0 ließ
+    keinen Val-Anteil zu).
+
+    frame_selection_seed/n_target_val_frames sind hier als Parameter mit den
+    TrainConfig-Defaults (T5: 42, T4: 30) hinterlegt statt aus einem Run-
+    config.json geladen — identisches Muster zu _get_test_split_frames()s
+    hartkodiertem split_seed=42 (DD#3). Bei abweichenden Werten (CLI-Override
+    in run.py) muss der Aufrufer sie explizit übergeben.
+    """
+    import csv as _csv
+    from Yang_Algorithmus.pipeline.dataset import CageBearingDataset
+    from Yang_Algorithmus.pipeline.training_apmt import select_target_split
+    from Yang_Algorithmus.tools.crop_selector import load_crop_for_recording
+
+    meta_csv = output_dir / "metadata.csv"
+    if not meta_csv.exists():
+        raise FileNotFoundError(f"metadata.csv nicht gefunden: {meta_csv}")
+
+    fnr_by_id: dict[str, int] = {}
+    with open(meta_csv, newline="", encoding="utf-8") as f:
+        for row in _csv.DictReader(f):
+            fnr_by_id[row["filename"].strip()] = int(row["frame_nr"])
+
+    crop_config, _ = load_crop_for_recording(recording_dir, output_dir)
+
+    ds = CageBearingDataset(
+        tif_dir=recording_dir, image_size=512,
+        augment=False, crop_config=crop_config,
+    )
+    _, _, test_idx = select_target_split(
+        len(ds), train_count=train_count, val_count=val_count, seed=frame_selection_seed,
+    )
+
+    test_fnrs = set()
+    for i in test_idx:
         image_id = ds.samples[i]["image_id"]
         fnr = fnr_by_id.get(image_id)
         if fnr is not None:
@@ -426,9 +481,9 @@ def main(args_list=None) -> None:
         '--eval_frame_set', type=str, default=None,
         help='Komma-getrennte frame_nrs (z.B. "-1500,-1499,1") oder "@test_split" '
              '(K1 Source: Rest nach train_count=900 + 15%% Val, split_seed=42, DD#3) '
-             'oder "@target_test_split" (K3 Target APMT: Rest nach train_count=1000, '
-             'kein Val — nur fuer APMT-Checkpoints relevant, die diese Frames NICHT '
-             'im Training gesehen haben)',
+             'oder "@target_test_split" (K3 Target APMT: Rest nach train_count=1000 + '
+             '30 Val, frame_selection_seed=42, T5/T9 — nur fuer APMT-Checkpoints '
+             'relevant, die diese Frames NICHT im Training gesehen haben)',
     )
     parser.add_argument(
         '--method', type=str, required=True, choices=['sup', 'apmt'],
@@ -504,11 +559,9 @@ def main(args_list=None) -> None:
             print(f"  eval_frame_set: {len(eval_frame_set)} Testframes")
         elif raw == "@target_test_split":
             print("  eval_frame_set: @target_test_split → Target-Testset "
-                  "(train_count=1000, split_seed=42, DD#3) berechnen...")
-            eval_frame_set = _get_test_split_frames(
-                recording_dir, out_dir, split_seed=42,
-                train_count=1000, test_fraction=0.0,
-            )
+                  "(select_target_split, frame_selection_seed=42, train_count=1000, "
+                  "val_count=30, T5/T9) berechnen...")
+            eval_frame_set = _get_target_test_split_frames(recording_dir, out_dir)
             print(f"  eval_frame_set: {len(eval_frame_set)} Testframes (Target)")
         else:
             eval_frame_set = {int(x.strip()) for x in raw.split(",") if x.strip()}

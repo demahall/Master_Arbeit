@@ -11,11 +11,22 @@ DIAG-1) einzugrenzen:
 
 Implementierungsstand (siehe CLAUDE.md "DIAG-1: diagnose_teacher.py"):
     DIAG-1a  Checkpoint-Loading + tau_c-Rekonstruktion aus threshold_state (Gl. 7)  [ERLEDIGT]
-    DIAG-1b  Target-Train-Frames laden via CageBearingDataset (split_seed)          [ERLEDIGT]
+    DIAG-1b  Target-Train-Frames laden via CageBearingDataset (frame_selection_seed) [ERLEDIGT]
     DIAG-1c  Teacher-Inferenz pro Checkpoint, Pseudo-Labels + mask_valid            [ERLEDIGT]
     DIAG-1d  Per-Klasse Precision/Recall (ungefiltert + gefiltert)                  [ERLEDIGT]
     DIAG-1e  tau_c + valid_ratio pro Klasse loggen                                  [ERLEDIGT]
     DIAG-1f  CSV-Output schreiben                                                   [ERLEDIGT]
+
+T9 (Yang-Reproduktion, siehe CLAUDE.md T7-T9): Kompatibilität mit den seit
+T1-T8 geänderten training_apmt.py-Interna verifiziert/nachgezogen:
+    - DIAG-1b nutzt jetzt select_target_split()/frame_selection_seed (T5)
+      statt split_dataset()/split_seed (identisches Ergebnis nur bei Läufen
+      NACH T5 – siehe load_target_train_dataset()-Docstring).
+    - --epochs-Default an checkpoint_every=10 über 600 Epochen angepasst
+      (10 40 80 -> 10 100 300 600, T7).
+    - Checkpoint-Dateiformat (teacher_state_dict/threshold_state/epoch) ist
+      durch T1-T8 unverändert geblieben – kein Anpassungsbedarf in
+      load_teacher_checkpoint().
 
 Nicht anfassen: model.py, training_apmt.py, dataset.py – nur Imports nutzen.
 
@@ -29,11 +40,32 @@ Aufruf aus Projektwurzel (almahalli_thesis/):
         --target_tif_dir "D:/Masterthesis/Ausgewertete_Bilder/GMNS_mit ZhouWerten/GMNL_127N_6-5k_noAir_001_OK"
 
     Optionale Flags:
-        --epochs 10 40 80    Checkpoint-Epochen (Default: 10 40 80)
-        --output_csv <pfad>  Ziel-CSV (Default: <run_dir>/diagnose_teacher.csv)
+        --epochs 10 100 300 600   Checkpoint-Epochen (Default: 10 100 300 600,
+                                   T9 – an checkpoint_every=10/600 Epochen des
+                                   Yang-Repro-Umfangs angepasst, vormals 10 40 80
+                                   fuer den alten 80-Epochen-Umfang)
+        --output_csv <pfad>       Ziel-CSV (Default: <run_dir>/diagnose_teacher.csv)
 
     --target_tif_dir muss auf BASE_TIF_DIR/<target_recording> zeigen (siehe
     'target_recording' in <run_dir>/config.json) – sonst Split-Mismatch-Warnung.
+
+
+
+    DEFINITION:
+
+    valid_ratio_alle = alle Pixel in Training Target Domain auf ein Vektor sortiert.
+    Vergleicht die Konfidenz mit dem tau_c_klasse. Jede Pixel weißt schon mit welchem Threshold verglichen werden
+    Ist die Konfidenz über den ents. Thresholds, dann ist True , sonst falsch. Prozentual wird berechnet zwischen valide Pixels durch alle Pixels
+    Drawback: Keine kräftige Aussage über die Güte der Segmentierung auf Käfig. Wenn der Threshold das Problem wäre, dann ist es ein Mull
+
+    cage_pred_ratio = alle Pixel in Training Target Domain auf ein Vektor sortiert. 
+    Über die Konfidenz wird durch argmax die maximalen Wert von beider Klassen genommen und sagen welche Käfigmaske sind.
+    Prozentuell rechnet sich der Anteil der Pixels, die zum Käfig gehört durch alle Pixels. Durch Klassen Imbalance sind diese Auswertung ein Mull
+    
+    valid_ratio_klasse(bg auch cage) = alle Pixels in Training Target Domain auf ein Vektor sortiert. 
+    Durch Konfidenz und argmax wird die Klasse zugeordnet. Vergleich mit Threshold ents.Klasse wird der Anteil der Pixels über den Threshold reingefiltert
+    Anteil der gefilterte Pixels durch die Konfidenz pronzetual über alle Klasse-Pixels berechnet.
+
 """
 
 from __future__ import annotations
@@ -48,9 +80,9 @@ from types import SimpleNamespace
 import torch
 from torch.utils.data import DataLoader, Subset
 
-from Yang_Algorithmus.pipeline.dataset import CageBearingDataset, split_dataset
+from Yang_Algorithmus.pipeline.dataset import CageBearingDataset
 from Yang_Algorithmus.pipeline.model import SAMUNet
-from Yang_Algorithmus.pipeline.training_apmt import APMTTrainer
+from Yang_Algorithmus.pipeline.training_apmt import APMTTrainer, select_target_split
 from Yang_Algorithmus.tools.crop_selector import load_crop_for_recording
 from paths import BASE_TIF_DIR, get_output_dir
 
@@ -166,11 +198,25 @@ def load_target_train_dataset(
     """
     Rekonstruiert exakt die Target-Train-Teilmenge (1000 Frames), die
     APMTTrainer.train() als unlabeled Pseudo-Label-Input verwendet hat
-    (DD#37, training_apmt.py::train()):
+    (build_target_val_loader(), T1/T2/T5, training_apmt.py::train()):
 
         target_ds = CageBearingDataset(target_tif_dir, augment=False, crop_config=...)
-        target_train_sub, _, target_test_sub = split_dataset(
-            target_ds, seed=cfg.split_seed, train_count=1000, test_fraction=0.0)
+        train_idx, val_idx, test_idx = select_target_split(
+            len(target_ds), train_count=1000, val_count=n_target_val_frames,
+            seed=frame_selection_seed)
+
+    T9 (Kompatibilität mit T1–T7): vor T5 wurde hierfür split_dataset()
+    (seed=split_seed) verwendet – select_target_split() zieht per
+    rng.choice(N, size=N, replace=False) eine ANDERE Permutation als
+    split_dataset()s rng.permutation(N), selbst bei identischem Seed-Wert
+    (empirisch verifiziert: keine Übereinstimmung). Für Checkpoints aus
+    Läufen VOR T5 (config.json ohne 'frame_selection_seed') fällt dieser
+    Code auf split_seed als Selection-Seed zurück, rekonstruiert dann aber
+    NICHT mehr exakt dieselbe historische Trainingsmenge – akzeptabel, da
+    diagnose_teacher.py reine Diagnostik ist (kein Unit-Test, siehe Modul-
+    Docstring) und der alte Split-Codepfad nicht dauerhaft parallel gepflegt
+    werden soll. Für Checkpoints aus T10-Läufen (nach T5) ist die
+    Rekonstruktion exakt.
 
     Im Gegensatz zu training_apmt.py (das fuer den unlabeled Input das
     maskenlose UnlabeledCageDataset nutzt) liefert CageBearingDataset hier
@@ -186,8 +232,9 @@ def load_target_train_dataset(
 
     Parameter
     ---------
-    run_config      : dict aus load_run_config() – liefert split_seed und
-                       source_recording (fuer die Crop-Auflösung)
+    run_config      : dict aus load_run_config() – liefert frame_selection_seed
+                       (Fallback: split_seed), n_target_val_frames (Fallback: 30)
+                       und source_recording (fuer die Crop-Auflösung)
     target_tif_dir  : Pfad zur Target-Aufnahme (TIF-Ordner)
 
     Rueckgabe
@@ -195,10 +242,11 @@ def load_target_train_dataset(
     (target_ds, train_indices) – target_ds liefert je Sample
     {'image': [3,512,512], 'mask': [512,512], 'meta': {...}} im 512-Crop-Raum;
     train_indices sind die target_ds-Indices der 1000 Trainings-Frames
-    (identisch zur Teacher-Trainingsmenge, sofern split_seed + Datenlage
-    unveraendert sind).
+    (identisch zur Teacher-Trainingsmenge, sofern frame_selection_seed +
+    Datenlage unveraendert sind).
     """
-    split_seed = int(run_config['split_seed'])
+    frame_selection_seed = int(run_config.get('frame_selection_seed', run_config['split_seed']))
+    n_target_val_frames = int(run_config.get('n_target_val_frames', 30))
     source_recording = run_config.get('source_recording')
     target_recording = run_config.get('target_recording')
 
@@ -207,6 +255,13 @@ def load_target_train_dataset(
             f"  [WARN] --target_tif_dir ({target_tif_dir.name!r}) weicht von "
             f"run_config['target_recording'] ({target_recording!r}) ab. "
             "Der rekonstruierte Split entspricht dann NICHT der Trainingsmenge."
+        )
+    if 'frame_selection_seed' not in run_config:
+        print(
+            "  [WARN] 'frame_selection_seed' fehlt in config.json (Lauf vor T5) - "
+            f"Fallback auf split_seed={frame_selection_seed}. Die rekonstruierte "
+            "Trainingsmenge entspricht dann NICHT exakt dem historischen Split "
+            "(select_target_split() != split_dataset(), siehe Docstring)."
         )
 
     crop_config = None
@@ -230,16 +285,17 @@ def load_target_train_dataset(
         tif_dir=target_tif_dir, image_size=512,
         augment=False, crop_config=crop_config,
     )
-    target_train_sub, _, target_test_sub = split_dataset(
-        target_ds, seed=split_seed, train_count=1000, test_fraction=0.0,
+    train_idx, val_idx, test_idx = select_target_split(
+        len(target_ds), train_count=1000, val_count=n_target_val_frames,
+        seed=frame_selection_seed,
     )
     print(
         f"  Target-Dataset: {len(target_ds)} valide Frames gesamt, "
-        f"{len(target_train_sub.indices)} Train / {len(target_test_sub.indices)} Test "
-        f"(split_seed={split_seed})"
+        f"{len(train_idx)} Train / {len(val_idx)} Val / {len(test_idx)} Test "
+        f"(frame_selection_seed={frame_selection_seed})"
     )
 
-    return target_ds, target_train_sub.indices
+    return target_ds, train_idx
 
 
 # ===========================================================================
@@ -523,8 +579,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument('--run_dir', type=Path, required=True,
                    help="Pfad zum APMT-Run-Ordner (enthaelt checkpoints/ + config.json), "
                         "z.B. Yang_Algorithmus/experiments/sam_unet_apmt/B_nach_A/run1_seed1")
-    p.add_argument('--epochs', type=int, nargs='+', default=[10, 40, 80],
-                   help="Checkpoint-Epochen, die geladen werden (default: 10 40 80)")
+    p.add_argument('--epochs', type=int, nargs='+', default=[10, 100, 300, 600],
+                   help="Checkpoint-Epochen, die geladen werden (default: 10 100 300 600, "
+                        "T9 – angepasst an checkpoint_every=10 ueber 600 Epochen)")
     p.add_argument('--target_tif_dir', type=Path, required=True,
                    help="Pfad zur Target-Aufnahme (TIF-Ordner), fuer DIAG-1b (Dataset-Loading)")
     p.add_argument('--output_csv', type=Path, default=None,

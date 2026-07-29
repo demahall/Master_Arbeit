@@ -26,12 +26,29 @@ def test_default_config_supervised():
     assert cfg.source_recording is None
     assert cfg.use_adaptive_threshold is True
     assert cfg.use_kl_rectification is True
+    assert cfg.n_source_frames is None, "n_source_frames Default muss None sein (T3)"
+    assert cfg.n_target_val_frames == 30, "n_target_val_frames Default muss 30 sein (T4, Yang-Vorgabe)"
 
     print(f"  mode:                  {cfg.mode}")
     print(f"  use_sam:               {cfg.use_sam}")
     print(f"  target_recording:      {cfg.target_recording}")
     print(f"  use_adaptive_threshold:{cfg.use_adaptive_threshold}")
     print(f"  use_kl_rectification:  {cfg.use_kl_rectification}")
+    print(f"  n_source_frames:       {cfg.n_source_frames}")
+    print(f"  n_target_val_frames:   {cfg.n_target_val_frames}")
+    print("  -> PASS\n")
+
+
+def test_n_target_val_frames_overridable():
+    """T-APMT-04 Test (T4): n_target_val_frames laesst sich ueberschreiben."""
+    print("=" * 60)
+    print("  T4 Test: n_target_val_frames überschreibbar")
+    print("=" * 60)
+
+    cfg = TrainConfig(mode="apmt", target_recording="x", n_target_val_frames=45)
+    assert cfg.n_target_val_frames == 45
+
+    print(f"  n_target_val_frames: {cfg.n_target_val_frames}")
     print("  -> PASS\n")
 
 
@@ -171,6 +188,7 @@ if __name__ == '__main__':
     print("=" * 60)
 
     test_default_config_supervised()
+    test_n_target_val_frames_overridable()
     test_apmt_without_target_recording_raises()
     test_wsmt_without_target_recording_raises()
     test_wsmt_config_flags()

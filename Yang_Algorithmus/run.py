@@ -36,6 +36,17 @@ import argparse
 import sys
 from pathlib import Path
 
+# Non-interaktive/umgeleitete Läufe (z.B. `> log.txt` in einer Batch-Kette,
+# T10) erben unter Windows sonst oft cp1252 als stdout/stderr-Encoding statt
+# UTF-8 – die vielen Box-Drawing-Trennzeichen ('─'*60) und Umlaute in den
+# print()-Aufrufen dieses Moduls und von training_apmt.py lösen dann einen
+# UnicodeEncodeError aus, der den Lauf sofort abbricht (gefunden beim
+# Archive-Audit 28.07.2026, DD#60). reconfigure() ist ein No-Op, wenn der
+# Stream bereits UTF-8-fähig ist (z.B. interaktives Terminal mit UTF-8-Codepage).
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+
 import torch
 from paths import (BASE_TIF_DIR, MASK_DIR, RECORDINGS,
                    get_output_dir, find_mat_file)
@@ -136,6 +147,25 @@ def build_parser() -> argparse.ArgumentParser:
                         help='Pseudo-Label Softmax-Temperatur')
     parser.add_argument('--alpha_ema',   type=float, default=0.999,
                         help='EMA-Decay Teacher (Algorithm 1 Line 26)')
+    parser.add_argument('--patience',    type=int,   default=None,
+                        help='Early Stopping (apmt/wsmt): Epochen ohne Verbesserung > min_delta '
+                             'im Target-Val Teacher-IoU, bevor abgebrochen wird. '
+                             'Default: None -> TrainConfig-eigener Default 500 (faktisch deaktiviert).')
+    parser.add_argument('--min_delta',   type=float, default=None,
+                        help='Early Stopping (apmt/wsmt): minimale IoU-Verbesserung, die als '
+                             '"Fortschritt" zaehlt. Default: None -> TrainConfig-eigener Default 1e-4.')
+    parser.add_argument('--n_source_frames', type=int, default=None,
+                        help='Feste Anzahl Source-Trainingsframes (T3, Yang-Vorgabe: 60). '
+                             'Default: None -> alle verfügbaren Frames (DD#3-Split, train_count=900). '
+                             'Gesetzt -> kein Val/Test-Split auf Source-Seite (Validation läuft auf Target).')
+    parser.add_argument('--n_target_val_frames', type=int, default=None,
+                        help='Anzahl gelabelter Target-Frames für die Best-Model-Selection '
+                             '(T4, Yang-Vorgabe: 30). Default: None -> TrainConfig-eigener Default 30.')
+    parser.add_argument('--experiment_tag', type=str, default=None,
+                        help='Optionales Suffix für experiment_name (nur apmt/wsmt), z.B. '
+                             '"yang_repro": experiments/<arch>_<mode>_<tag>/<source>_nach_<target>/'
+                             'run<k>_seed<s>/ statt .../<arch>_<mode>/.... Verhindert Pfadkollision '
+                             'mit bestehenden Runs desselben source/target-Paars und run_index (T10).')
 
     # ── Sonstige ─────────────────────────────────────────────────────────────
     parser.add_argument(
@@ -341,7 +371,12 @@ def run_apmt(args, device, crop_config):
     # T4: experiment_name traegt Source/Target-Buchstaben, damit mehrere
     # Transfer-Tasks (unterschiedliche Targets) sich nicht gegenseitig
     # ueberschreiben: experiments/<arch>_<mode>/<source>_nach_<target>/run<k>_seed<s>/
-    experiment_name = f"{arch}_{args.mode}/{args.source}_nach_{args.target}"
+    # T10: optionales --experiment_tag haengt ein Suffix an <mode> an, damit
+    # eine neue Run-Familie (z.B. Yang-Repro, 600 Epochen) nicht denselben
+    # run<k>_seed<s>-Ordner wie eine bestehende Run-Familie desselben
+    # source/target-Paars trifft und deren Checkpoints ueberschreibt.
+    mode_segment = f"{args.mode}_{args.experiment_tag}" if args.experiment_tag else args.mode
+    experiment_name = f"{arch}_{mode_segment}/{args.source}_nach_{args.target}"
 
     cfg_kwargs = dict(
         mode                = args.mode,
@@ -363,6 +398,14 @@ def run_apmt(args, device, crop_config):
         cfg_kwargs['epochs'] = args.epochs
     if args.n_iter is not None:
         cfg_kwargs['n_iter'] = args.n_iter
+    if args.n_source_frames is not None:
+        cfg_kwargs['n_source_frames'] = args.n_source_frames
+    if args.n_target_val_frames is not None:
+        cfg_kwargs['n_target_val_frames'] = args.n_target_val_frames
+    if args.patience is not None:
+        cfg_kwargs['patience'] = args.patience
+    if args.min_delta is not None:
+        cfg_kwargs['min_delta'] = args.min_delta
     cfg = TrainConfig(**cfg_kwargs)
 
     # T-APMT-12: Voraussetzungen pruefen VOR GPU-Allokation

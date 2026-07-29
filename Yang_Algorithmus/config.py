@@ -35,10 +35,14 @@ class TrainConfig:
     patience:           int   = 500              # Epochen ohne Verbesserung
     min_delta:          float = 1e-4            # Minimale Verbesserung
 
-    # ── Checkpoints ──────────────────────────
+    # ── Checkpoints (T7, revidiert DD#40) ─────
     checkpoint_dir:     Optional[Path] = field(default=None)
     log_dir:            Optional[Path] = field(default=None)
-    save_every_n:       int   = 5               # Alle N Epochen speichern (fein gestuft bei 80 Epochs gesamt)
+    # Alle N Epochen einen periodischen Checkpoint speichern ("checkpoint_every",
+    # T7). Default war 5 (DD#40, begründet mit den alten 80-Epochen-APMT-Läufen);
+    # revidiert auf 10, da der Yang-Reproduktions-Umfang (T10) mit 600 Epochen
+    # der jetzt relevante Referenzfall ist (60 statt 16 Snapshots bei 600 Ep.).
+    save_every_n:       int   = 10
 
     # ── Reproduzierbarkeit (DD#3) ────────────
     split_seed:         int   = 42              # Dataset-Split – FIX über alle Läufe
@@ -66,6 +70,28 @@ class TrainConfig:
     source_recording:   Optional[str] = None    # labeled Source-Domain (für wsmt/apmt)
     target_recording:   Optional[str] = None    # unlabeled Target-Domain (Pflicht für wsmt/apmt)
     target_eval_mat:    Optional[str] = None    # Pfad zur target .mat (None → nur qualitativ)
+
+    # ── Yang-Reproduktion (T3) ────────────────
+    # None (Default) → alle verfügbaren Source-Frames (bisheriges DD#3-Verhalten,
+    # train_count=900). Gesetzt (z.B. 60 = Yang-Vorgabe) → exakt N Frames werden
+    # nach Frame-Listing per Selection-Seed gezogen, kein Val/Test-Split auf
+    # Source-Seite (Validation läuft ausschließlich auf Target, T1/T2).
+    n_source_frames:    Optional[int] = None
+
+    # ── Yang-Reproduktion (T4) ────────────────
+    # Anzahl gelabelter Target-Frames, die für die Best-Model-Selection in
+    # _run_loop() abgezweigt werden (build_target_val_loader, T1/T2).
+    # Default 30 = Yang-Vorgabe.
+    n_target_val_frames: int = 30
+
+    # ── Yang-Reproduktion (T5) ────────────────
+    # Eigener Seed für die Frame-Auswahl (select_frames/select_target_split,
+    # training_apmt.py) – bewusst getrennt von split_seed (DD#3-Legacy-Split)
+    # und init_seed (Gewichts-Init/Shuffle), damit die 60 Source- bzw.
+    # 1000+30 Target-Frames reproduzierbar und unabhängig vom Training-Seed
+    # ausgewählt werden. Default 42 (identisch zu split_seed, aber eigenes
+    # Feld – ändert man split_seed künftig, bleibt die Frame-Auswahl stabil).
+    frame_selection_seed: int = 42
 
     # ── APMT-Hyperparameter ──────────────────
     # Werden bei mode="supervised" ignoriert.

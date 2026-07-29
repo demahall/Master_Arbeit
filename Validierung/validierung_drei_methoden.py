@@ -12,11 +12,12 @@ Vergleich der Mittelpunkt-Genauigkeit auf denselben Testframes:
 Kanonischer Test-Split (DD#3, get_canonical_test_fnrs()):
     Die Aufnahme wird aus dem .mat-Pfad abgeleitet (<recording_dir>/Evaluation/Data/*.mat,
     DD#22) und anhand von paths.py als Source oder Target erkannt. Für diese Aufnahme
-    wird der kanonische Test-Split (Source: train_count=900/test_fraction=0.10;
-    Target: train_count=1000/test_fraction=0.0) via mittelpunkt_csv._get_test_split_frames()
-    berechnet und VOR dem Frame-Matching auf Ouellet- und Yang-CSV angewendet – unabhängig
-    davon, ob die übergebenen CSVs bereits vorgefiltert sind. So vergleichen alle drei
-    Methoden garantiert dieselben Testdateien. Ist die Aufnahme unbekannt oder fehlt
+    wird der kanonische Test-Split (Source: train_count=900/test_fraction=0.10 via
+    mittelpunkt_csv._get_test_split_frames(); Target: train_count=1000/val_count=30
+    via mittelpunkt_csv._get_target_test_split_frames(), T5/T9) berechnet und VOR dem
+    Frame-Matching auf Ouellet- und Yang-CSV angewendet – unabhängig davon, ob die
+    übergebenen CSVs bereits vorgefiltert sind. So vergleichen alle drei Methoden
+    garantiert dieselben Testdateien. Ist die Aufnahme unbekannt oder fehlt
     metadata.csv, wird NICHT gefiltert (Fallback: CSVs wie übergeben).
 
 Frame-Matching-Logik:
@@ -64,14 +65,21 @@ def get_canonical_test_fnrs(mat_path) -> "set[int] | None":
     Plotten auf DIESELBEN Testdateien gefiltert werden koennen – unabhaengig
     davon, ob die uebergebenen CSVs bereits vorgefiltert sind.
 
-    Source (train_count=900, test_fraction=0.10): Rest nach 900 Train + 15% Val.
-    Target (train_count=1000, test_fraction=0.0): Rest nach 1000 Train, kein Val.
+    Source (train_count=900, test_fraction=0.10): Rest nach 900 Train + 15% Val,
+    via split_dataset()/split_seed (DD#3-Legacy, unveraendert).
+    Target (train_count=1000, val_count=30): Rest nach 1000 Train + 30 Val,
+    via select_target_split()/frame_selection_seed (T5/T9-Bugfix — vormals
+    split_dataset()/split_seed, was seit T1/T2/T5 NICHT mehr denselben Split
+    wie training_apmt.py::build_target_val_loader() liefert, siehe
+    mittelpunkt_csv._get_target_test_split_frames()-Docstring).
 
     Gibt None zurueck (mit Warnung), wenn die Aufnahme nicht in paths.py
     (RECORDINGS) bekannt ist oder metadata.csv fehlt – in dem Fall wird
     NICHT gefiltert (Fallback: alle Frames der CSVs).
     """
-    from Yang_Algorithmus.tools.mittelpunkt_csv import _get_test_split_frames
+    from Yang_Algorithmus.tools.mittelpunkt_csv import (
+        _get_test_split_frames, _get_target_test_split_frames,
+    )
 
     recording_dir = Path(mat_path).resolve().parent.parent.parent
     name = recording_dir.name
@@ -81,16 +89,17 @@ def get_canonical_test_fnrs(mat_path) -> "set[int] | None":
         print(f"  [WARN] Aufnahme '{name}' nicht in RECORDINGS (paths.py) "
               f"– kein kanonischer Test-Split, es wird NICHT gefiltert.")
         return None
-    if info["role"] == "source":
-        train_count, test_fraction = 900, 0.10
-    else:
-        train_count, test_fraction = 1000, 0.0
 
     out_dir = get_output_dir('yang', recording_dir)
     try:
-        return _get_test_split_frames(
-            recording_dir, out_dir, split_seed=42,
-            train_count=train_count, test_fraction=test_fraction,
+        if info["role"] == "source":
+            return _get_test_split_frames(
+                recording_dir, out_dir, split_seed=42,
+                train_count=900, test_fraction=0.10,
+            )
+        return _get_target_test_split_frames(
+            recording_dir, out_dir, frame_selection_seed=42,
+            train_count=1000, val_count=30,
         )
     except FileNotFoundError as e:
         print(f"  [WARN] Kanonischer Test-Split nicht berechenbar ({e}) – "

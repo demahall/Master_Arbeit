@@ -111,17 +111,19 @@ def _get_test_split(recording_dir: Path, out_dir: Path) -> set:
 
 def _get_target_test_split(recording_dir: Path, out_dir: Path) -> set:
     """
-    K3 Target-Testset-frame_nrs fuer APMT (Rest nach train_count=1000, split_seed=42, DD#3/#37).
+    K3 Target-Testset-frame_nrs fuer APMT (Rest nach train_count=1000 + 30 Val,
+    frame_selection_seed=42, T5/T9).
 
-    Identisch zum Split, den training_apmt.py beim Training zurueckhaelt
-    (self.target_test_image_ids) – notwendig, um Leckage bei der APMT-Auswertung
-    zu vermeiden (DD#38): der APMT-Teacher hat die restlichen ~ Frames bereits
-    als unlabeled Input trainiert, nicht aber diese Testmenge.
+    Identisch zum Split, den training_apmt.py::build_target_val_loader() beim
+    Training zurueckhaelt (self.target_test_image_ids) – notwendig, um Leckage
+    bei der APMT-Auswertung zu vermeiden (DD#38): der APMT-Teacher hat die
+    restlichen ~ Frames bereits als unlabeled Input trainiert, nicht aber
+    diese Testmenge. Nutzt select_target_split() (T5) statt des vormaligen
+    split_dataset()/split_seed-Ansatzes (Bugfix T9-Nachzug, siehe
+    mittelpunkt_csv._get_target_test_split_frames()-Docstring).
     """
-    from Yang_Algorithmus.tools.mittelpunkt_csv import _get_test_split_frames
-    return _get_test_split_frames(
-        recording_dir, out_dir, split_seed=42, train_count=1000, test_fraction=0.0,
-    )
+    from Yang_Algorithmus.tools.mittelpunkt_csv import _get_target_test_split_frames
+    return _get_target_test_split_frames(recording_dir, out_dir)
 
 
 # ===========================================================================
@@ -142,8 +144,8 @@ def eval_recording(
         "K1_source" → eval_frame_set = Testsplit (Rest nach train_count=900 + 15% Val, DD#3, split_seed=42)
         "K3_target" → method='sup':  eval_frame_set = None (alle validen Holland-Frames;
                                       Supervised-Checkpoint sieht Target nie, keine Leckage, DD#38)
-                      method='apmt': eval_frame_set = Target-Testset (Rest nach train_count=1000,
-                                      DD#3/#37/#38 — vermeidet Leckage, da der APMT-Teacher die
+                      method='apmt': eval_frame_set = Target-Testset (Rest nach train_count=1000 +
+                                      30 Val, T5/T9 — vermeidet Leckage, da der APMT-Teacher die
                                       restlichen Frames bereits als unlabeled Input trainiert hat)
     """
     out_dir = get_output_dir('yang', recording_dir)
@@ -156,7 +158,7 @@ def eval_recording(
         print(f"  [K1] Testset: {len(eval_frame_set)} Frames")
     elif eval_split == "K3_target" and method == "apmt":
         print(f"  [K3] method=apmt → eval_frame_set: @target_test_split "
-              f"(train_count=1000, split_seed=42) berechnen, um Leckage zu vermeiden...")
+              f"(train_count=1000, frame_selection_seed=42) berechnen, um Leckage zu vermeiden...")
         eval_frame_set = _get_target_test_split(recording_dir, out_dir)
         print(f"  [K3] Target-Testset: {len(eval_frame_set)} Frames")
 

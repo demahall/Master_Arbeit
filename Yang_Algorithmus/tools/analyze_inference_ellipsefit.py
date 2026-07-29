@@ -5,7 +5,7 @@ Wählt Checkpoint + Aufnahme per Dialog, ermittelt automatisch die Rolle der
 Aufnahme (Source/Target, via paths.RECORDINGS_BY_NAME) und wertet zwei
 zufällige Frames aus dem passenden Test-Split aus:
     Source  -> @test_split         (DD#3: Rest nach train_count=900 + 15% Val)
-    Target  -> @target_test_split  (DD#3/#38: Rest nach train_count=1000, kein Val)
+    Target  -> @target_test_split  (T5/T9: Rest nach train_count=1000 + 30 Val)
 Ist die Aufnahme nicht in RECORDINGS (paths.py) hinterlegt, wird auf den
 Source-Split zurückgefallen (mit Warnung). Ohne metadata.csv: alle TIFs.
 
@@ -47,6 +47,7 @@ from tkinter import Tk, filedialog
 from Yang_Algorithmus.tools.mittelpunkt_csv import (
     _load_model_from_checkpoint,
     _get_test_split_frames,
+    _get_target_test_split_frames,
 )
 from Yang_Algorithmus.pipeline.centroid import extract_ring_contour
 from paths import BASE_TIF_DIR, MASK_DIR, RECORDINGS_BY_NAME
@@ -348,18 +349,18 @@ def main() -> None:
     print("Crop:       keiner – direktes Resize auf 512×512")
 
     # ── 3. Rolle (Source/Target) bestimmen → passenden Test-Split wählen ────
-    # DD#38: Source = @test_split (900/10%), Target = @target_test_split (1000/0%).
+    # DD#38: Source = @test_split (900/10%, split_seed).
+    # Target = @target_test_split (1000 Train + 30 Val, frame_selection_seed, T5/T9 —
+    # vormals train_count=1000/test_fraction=0.0 via split_dataset()/split_seed, das
+    # seit T1/T2/T5 NICHT mehr denselben Split wie das Training liefert, siehe
+    # mittelpunkt_csv._get_target_test_split_frames()-Docstring).
     info = RECORDINGS_BY_NAME.get(recording_dir.name)
     role = info['role'] if info is not None else None
-    if role == 'target':
-        split_kwargs = dict(train_count=1000, test_fraction=0.0)
-        split_label  = '@target_test_split'
-    else:
-        split_kwargs = dict()   # Source-Default: train_count=900, test_fraction=0.10
-        split_label  = '@test_split'
-        if role is None:
-            print(f"[WARN] '{recording_dir.name}' nicht in RECORDINGS (paths.py) – "
-                  f"verwende Source-Default-Split.")
+    is_target = (role == 'target')
+    split_label = '@target_test_split' if is_target else '@test_split'
+    if role is None:
+        print(f"[WARN] '{recording_dir.name}' nicht in RECORDINGS (paths.py) – "
+              f"verwende Source-Default-Split.")
     print(f"Rolle:      {role or 'unbekannt (Source-Default)'}")
 
     # ── 4. Frame-Pool bestimmen ───────────────────────────────────────────────
@@ -367,7 +368,10 @@ def main() -> None:
     frame_nrs = None
     if meta_csv.exists():
         try:
-            frame_nrs = _get_test_split_frames(recording_dir, out_dir, split_seed=42, **split_kwargs)
+            if is_target:
+                frame_nrs = _get_target_test_split_frames(recording_dir, out_dir)
+            else:
+                frame_nrs = _get_test_split_frames(recording_dir, out_dir, split_seed=42)
             print(f"Frame-Pool: {split_label}  {len(frame_nrs)} Frames (seed=42)")
         except Exception as e:
             print(f"Test-Split nicht berechnet ({e}) – alle TIFs")

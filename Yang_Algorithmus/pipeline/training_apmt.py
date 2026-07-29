@@ -23,12 +23,13 @@ Abhängigkeiten:
 import dataclasses
 import itertools
 import time
+import numpy as np
 import torch
 import torch.nn.functional as F
 import torch.optim as optim
 from pathlib import Path
 from typing import List, Tuple
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, Subset
 
 
 # ===========================================================================
@@ -129,6 +130,232 @@ def inverse_transform(prediction: torch.Tensor, k_list: List[int]) -> torch.Tens
         for i in range(B)
     ])
     return restored
+
+
+# ===========================================================================
+# T5: FRAME-SELECTION-LOGIK (eigener Selection-Seed, unabhängig vom split_seed)
+# ===========================================================================
+
+def select_frames(n_total: int, n_select: int, seed: int) -> list[int]:
+    """
+    Reproduzierbare Frame-Auswahl per Selection-Seed (T5).
+
+    np.random.default_rng(seed).choice(n_total, size=n_select, replace=False),
+    aufsteigend sortiert (deterministische, gut vergleichbare Frame-Listen –
+    Sortierung erfolgt NACH der zufälligen Auswahl, beeinflusst also nicht
+    welche Frames gezogen werden, nur ihre Reihenfolge in der Rückgabe).
+
+    Gleicher seed -> identische Frame-Liste, unabhängig vom Training-Seed
+    (init_seed) oder split_seed (DD#3-Split).
+
+    Rückgabe
+    --------
+    Liste von n_select Indizes ∈ [0, n_total), aufsteigend sortiert.
+    """
+    rng = np.random.default_rng(seed)
+    idx = rng.choice(n_total, size=n_select, replace=False)
+    return sorted(int(i) for i in idx)
+
+
+def select_target_split(
+    n_total: int, train_count: int, val_count: int, seed: int,
+) -> tuple[list[int], list[int], list[int]]:
+    """
+    Target-Split (Train/Val/Test) per Selection-Seed, disjunkt (T5).
+
+    Aus allen verfügbaren Target-Frames wird zunächst eine zufällige
+    Permutation gezogen (np.random.default_rng(seed).choice(n_total,
+    size=n_total, replace=False) – äquivalent zu rng.permutation, aber
+    explizit über choice() wie in Selection-Seed-Vorgabe beschrieben),
+    dann in `train_count` Train + `val_count` Val + Rest Test geschnitten.
+    Jede Gruppe wird für sich aufsteigend sortiert zurückgegeben.
+
+    Da alle drei Gruppen aus derselben Permutation disjunkter Positionen
+    stammen, sind sie garantiert überlappungsfrei (Vorgriff T6).
+
+    Rückgabe
+    --------
+    (train_idx, val_idx, test_idx) – je eine aufsteigend sortierte Liste.
+    """
+    rng = np.random.default_rng(seed)
+    perm = rng.choice(n_total, size=n_total, replace=False)
+    train_idx = sorted(int(i) for i in perm[:train_count])
+    val_idx   = sorted(int(i) for i in perm[train_count:train_count + val_count])
+    test_idx  = sorted(int(i) for i in perm[train_count + val_count:])
+    return train_idx, val_idx, test_idx
+
+
+# ===========================================================================
+# T6: DISJOINTNESS-GUARD (Data-Leakage-Schutz Target-Train/Val)
+# ===========================================================================
+
+def assert_disjoint_train_val(train_idx, val_idx) -> None:
+    """
+    Data-Leakage-Guard (T6): set(target_train_frames) ∩ set(target_val_frames) == ∅.
+
+    select_target_split() (T5) garantiert Disjunktheit bereits strukturell
+    (beide Gruppen entstammen disjunkten Positionen derselben Permutation) –
+    diese Assertion ist ein expliziter Schutz gegen zukünftige Refactorings,
+    die diese Invariante versehentlich brechen könnten (Best-Model-Selection
+    dürfte sonst auf teilweise bereits trainierten Frames laufen).
+
+    Wirft AssertionError mit den überlappenden Indizes, falls vorhanden.
+    """
+    overlap = set(train_idx) & set(val_idx)
+    assert not overlap, (
+        f"Data Leakage: Target-Train und Target-Val überlappen in "
+        f"{len(overlap)} Frame(s): {sorted(overlap)[:10]}"
+        f"{'...' if len(overlap) > 10 else ''}"
+    )
+
+
+# ===========================================================================
+# T2: TARGET-VAL-LOADER (Yang-Reproduktion)
+# ===========================================================================
+
+def build_target_val_loader(
+    target_ds,
+    crop_config: dict | None,
+    device: torch.device,
+    batch_size: int,
+    num_workers: int,
+    frame_selection_seed: int,
+    train_count: int = 1000,
+    val_count: int = 30,
+):
+    """
+    Separater Target-Val-DataLoader (gelabelt, CageBearingDataset, T2).
+
+    UnlabeledCageDataset liefert keine Masken – für die Teacher/Student-
+    Evaluation auf Target-Domain (T1) braucht es die Holland-GT-Masken aus
+    CageBearingDataset. Train/Val/Test-Frames werden über select_target_split()
+    (T5) aus einer einzigen Permutation von target_ds geschnitten und sind
+    dadurch strukturell garantiert disjunkt; assert_disjoint_train_val() (T6)
+    prüft dies zusätzlich explizit als Data-Leakage-Guard.
+
+    crop_config wird explizit gegen target_ds.crop_config geprüft, damit der
+    Val-Loader nie mit einem anderen Crop als die übrigen Loader (Source-
+    Train, Target-Train/Unlabeled) gebaut werden kann – sonst wäre die
+    räumliche Zuordnung Bild↔Maske falsch kalibriert.
+
+    Parameter
+    ---------
+    target_ds   : CageBearingDataset auf der Target-Aufnahme (augment=False,
+                  dieselbe Instanz wie für den Target-Train-Split, DD#4)
+    crop_config : Crop-Dict, muss identisch zu target_ds.crop_config sein
+    device      : für pin_memory-Entscheidung
+    frame_selection_seed : Selection-Seed (T5) für select_target_split(),
+                  unabhängig vom split_seed/init_seed. TrainConfig-Default 42.
+    train_count : Größe des Target-Train-Splits (Default 1000, DD#3)
+    val_count   : Anzahl Target-Val-Frames (Default 30, Yang-Vorgabe; via
+                  TrainConfig.n_target_val_frames konfigurierbar, T4)
+
+    Rückgabe
+    --------
+    (val_loader, train_sub, val_sub, test_sub) – val_loader für _run_loop(),
+    train_sub/test_sub für Stem-/Frame-Auflösung in train() (Unlabeled-
+    Filterung bzw. self.target_test_image_ids).
+    """
+    assert target_ds.crop_config == crop_config, (
+        "build_target_val_loader: target_ds.crop_config weicht vom "
+        "übergebenen crop_config ab – crop_config muss identisch zu allen "
+        "anderen Loadern sein (T2)."
+    )
+
+    train_idx, val_idx, test_idx = select_target_split(
+        len(target_ds), train_count, val_count, frame_selection_seed,
+    )
+    assert_disjoint_train_val(train_idx, val_idx)   # T6: Data-Leakage-Guard
+
+    train_sub = Subset(target_ds, train_idx)
+    val_sub   = Subset(target_ds, val_idx)
+    test_sub  = Subset(target_ds, test_idx)
+
+    val_loader = DataLoader(
+        val_sub,
+        batch_size  = batch_size,
+        shuffle     = False,
+        num_workers = num_workers,
+        pin_memory  = (device.type == 'cuda'),
+    )
+    return val_loader, train_sub, val_sub, test_sub
+
+
+# ===========================================================================
+# T3: SOURCE-TRAIN-LOADER (Yang-Reproduktion – n_source_frames)
+# ===========================================================================
+
+def build_source_train_loader(
+    source_tif_dir,
+    crop_config: dict | None,
+    aug_config: dict | None,
+    device: torch.device,
+    batch_size: int,
+    num_workers: int,
+    split_seed: int,
+    n_source_frames: int | None = None,
+    frame_selection_seed: int = 42,
+):
+    """
+    Source-Train-DataLoader (T3).
+
+    n_source_frames=None (Default): bisheriges Verhalten – DD#3-Split
+    (train_count=900, val_fraction=0.15, test_fraction=0.10) über
+    get_dataloaders(); nur der Train-Loader wird zurückgegeben. Der
+    Source-Val/Test-Split wird seit T1 nicht mehr fürs Training benötigt
+    (Validation läuft auf Target, siehe build_target_val_loader). Nutzt
+    split_seed (DD#3-Konvention, FIX über alle Läufe).
+
+    n_source_frames=N (Yang-Setup, z.B. 60): exakt N Frames werden nach
+    Frame-Listing mit select_frames() (T5) über frame_selection_seed
+    gezogen – unabhängig von split_seed. Kein Val/Test-Split auf
+    Source-Seite – Validation läuft ausschließlich auf Target (T1/T2).
+
+    Parameter
+    ---------
+    split_seed : Seed für den legacy DD#3-Split (nur n_source_frames=None).
+    frame_selection_seed : Selection-Seed (T5) für select_frames(), nur
+                  bei gesetztem n_source_frames verwendet. TrainConfig-Default 42.
+
+    Rückgabe
+    --------
+    train_loader : DataLoader auf den (augmentierten) Source-Train-Frames
+    """
+    from .dataset import get_dataloaders, CageBearingDataset
+
+    if n_source_frames is None:
+        train_loader, _, _ = get_dataloaders(
+            tif_dir     = source_tif_dir,
+            image_size  = 512,
+            batch_size  = batch_size,
+            num_workers = num_workers,
+            seed        = split_seed,
+            crop_config = crop_config,
+            aug_config  = aug_config,
+        )
+        return train_loader
+
+    base_ds = CageBearingDataset(
+        tif_dir=source_tif_dir, image_size=512,
+        augment=False, crop_config=crop_config,
+    )
+    train_idx = select_frames(len(base_ds), n_source_frames, frame_selection_seed)
+
+    train_ds_aug = CageBearingDataset(
+        tif_dir=source_tif_dir, image_size=512,
+        augment=True, aug_config=aug_config, crop_config=crop_config,
+    )
+    train_sub_aug = Subset(train_ds_aug, train_idx)
+
+    train_loader = DataLoader(
+        train_sub_aug,
+        batch_size  = batch_size,
+        shuffle     = True,
+        num_workers = num_workers,
+        drop_last   = True,
+        pin_memory  = (device.type == 'cuda'),
+    )
+    return train_loader
 
 
 # ===========================================================================
@@ -317,7 +544,8 @@ class APMTTrainer:
                            Batches: {'image': (B,3,H,W), 'mask': (B,H,W)}
         train_dl_u       : DataLoader auf ungelabelten Target-Daten
                            Batches: Tensor (B,3,H,W)
-        val_dl           : DataLoader für Validierung
+        val_dl           : DataLoader für Validierung – seit T1 auf Target-Domain
+                           (30 gelabelte Target-Val-Frames, disjunkt zu Train)
                            Batches: {'image': ..., 'mask': ...}
         start_epoch      : Startepoche (0 oder Resume-Wert)
         start_iteration  : Globaler Iterations-Counter (für EMA-Warmup)
@@ -329,6 +557,7 @@ class APMTTrainer:
         cfg       = self.config
         device    = self.device
         iteration = start_iteration
+        patience_ctr = 0   # Epochen seit letzter Verbesserung > cfg.min_delta (Early Stopping)
 
         labeled_iter = itertools.cycle(train_dl_l)   # Zyklischer Iterator
 
@@ -444,7 +673,12 @@ class APMTTrainer:
 
             self.scheduler.step()
 
-            # ── Best model (Teacher IoU) ──────────────────────────────────────
+            # ── Best model (Teacher IoU, T8) ──────────────────────────────────
+            # Wird JEDE Epoche geprueft/gespeichert (nicht nur an save_every_n-
+            # Vielfachen) – unabhaengig von der periodischen Checkpoint-Frequenz
+            # (T7), damit ein Verbesserungs-Peak zwischen zwei regulaeren
+            # Checkpoints nicht verloren geht.
+            prev_best_iou = best_teacher_iou
             if t_m['iou'] > best_teacher_iou:
                 best_teacher_iou = t_m['iou']
                 save_checkpoint(
@@ -460,7 +694,30 @@ class APMTTrainer:
                 )
                 print(f"    Best Teacher saved (IoU={best_teacher_iou:.4f})")
 
-            # ── Periodischer Checkpoint ───────────────────────────────────────
+            # ── Early Stopping (Target-Val Teacher-IoU, cfg.patience/min_delta) ──
+            # Bisher nur in training.py (supervised) verdrahtet, obwohl
+            # TrainConfig.patience/min_delta (Default 500/1e-4) auch fuer
+            # APMT/WSMT existierten (gefunden 28.07.2026, T10-Praxisanpassung).
+            # "Verbesserung" = t_m['iou'] schlaegt den VORHERIGEN besten Wert um
+            # mehr als min_delta (nicht dieselbe Schwelle wie die Best-Model-
+            # Speicherung oben, die jede noch so kleine Verbesserung sichert).
+            if t_m['iou'] > prev_best_iou + cfg.min_delta:
+                patience_ctr = 0
+            else:
+                patience_ctr += 1
+                if patience_ctr >= cfg.patience:
+                    print(
+                        f"    Early Stopping: keine Verbesserung > {cfg.min_delta} "
+                        f"seit {cfg.patience} Epochen (Ep {epoch+1}/{cfg.epochs}, "
+                        f"bester Teacher-IoU={best_teacher_iou:.4f}) – Training abgebrochen."
+                    )
+                    break
+
+            # ── Periodischer Checkpoint (T7: "checkpoint_every" = cfg.save_every_n) ──
+            # Kein separates Feld eingeführt – save_every_n existierte bereits
+            # (DD#40) und steuert exakt die hier geforderte Checkpoint-Frequenz.
+            # Default revidiert 5 -> 10 (T7), da der Yang-Repro-Umfang (T10,
+            # 600 Epochen) jetzt der relevante Referenzfall ist.
             if (epoch + 1) % cfg.save_every_n == 0:
                 save_checkpoint(
                     cfg.checkpoint_dir / f'checkpoint_epoch_{epoch+1:04d}.pt',
@@ -497,34 +754,43 @@ class APMTTrainer:
         """
         from .model import SAMUNet, MeanTeacherWrapper
         from .training_utils import load_checkpoint, make_writer
-        from .dataset import get_dataloaders, CageBearingDataset, split_dataset, UnlabeledCageDataset
+        from .dataset import CageBearingDataset, UnlabeledCageDataset
 
         cfg    = self.config
         device = self.device
 
         torch.manual_seed(cfg.init_seed)
 
-        # ── Source-DataLoaders (DD#3: 900 Train / 15% Eval / Rest Test) ────────
+        # ── Source-DataLoader (nur Train, T3) ───────────────────────────────────
         # split_seed bleibt FIX (DD#3) – init_seed variiert nur Gewichts-Init/Shuffle.
-        train_dl_l, val_dl, _ = get_dataloaders(
-            tif_dir     = source_tif_dir,
-            image_size  = 512,
-            batch_size  = cfg.batch_size,
-            num_workers = cfg.num_workers,
-            seed        = cfg.split_seed,
-            crop_config = crop_config,
+        # Val kommt seit T1 aus der Target-Domain (Yang validiert Teacher/Student
+        # auf Target, nicht auf Source) – der Source-Val/Test-Split wird hier nicht
+        # mehr verwendet (Source-Test bleibt für K1-Auswertung @test_split reserviert,
+        # DD#38, unabhaengig von diesem Trainingslauf berechnet).
+        # cfg.n_source_frames=None -> bisheriges DD#3-Verhalten (train_count=900);
+        # gesetzt (z.B. 60, Yang-Vorgabe) -> exakt N Frames per frame_selection_seed
+        # (T5, unabhängig von split_seed), kein Val/Test auf Source.
+        train_dl_l = build_source_train_loader(
+            source_tif_dir, crop_config=crop_config, aug_config=None,
+            device=device, batch_size=cfg.batch_size, num_workers=cfg.num_workers,
+            split_seed=cfg.split_seed, n_source_frames=cfg.n_source_frames,
+            frame_selection_seed=cfg.frame_selection_seed,
         )
 
-        # ── Target-Split (DD#3: 1000 Train / Rest Test, kein Val) ──────────────
-        # Alle Target-Frames haben GT-Masken (Holland), werden hier aber nur zur
-        # Bestimmung der Split-Zugehoerigkeit genutzt – UnlabeledCageDataset laedt
-        # fuer das Pseudo-Label-Training weiterhin nur die rohen TIFs, keine Masken.
+        # ── Target-Split (T1: 1000 Train / 30 Val / Rest Test) ─────────────────
+        # Alle Target-Frames haben GT-Masken (Holland). Train/Val/Test werden per
+        # frame_selection_seed (T5) aus einer Permutation geschnitten und sind
+        # dadurch disjunkt. Val dient der Best-Model-Selection in _run_loop()
+        # (Teacher-IoU auf Target-Domain, analog Yang et al. statt bisher Source).
         target_ds = CageBearingDataset(
             tif_dir=target_tif_dir, image_size=512,
             augment=False, crop_config=crop_config,
         )
-        target_train_sub, _, target_test_sub = split_dataset(
-            target_ds, seed=cfg.split_seed, train_count=1000, test_fraction=0.0,
+        val_dl, target_train_sub, target_val_sub, target_test_sub = build_target_val_loader(
+            target_ds, crop_config=crop_config, device=device,
+            batch_size=cfg.batch_size, num_workers=cfg.num_workers,
+            frame_selection_seed=cfg.frame_selection_seed,
+            train_count=1000, val_count=cfg.n_target_val_frames,
         )
         target_train_stems = {target_ds.samples[i]['image_id'] for i in target_train_sub.indices}
         # image_ids (Dateinamen-Stems) des Target-Testsets – fuer spaetere quantitative
@@ -604,6 +870,8 @@ class APMTTrainer:
         print(f"  {cfg.epochs} Ep | Batch={cfg.batch_size} | lr={cfg.learning_rate}")
         print(f"  Source: {source_tif_dir}")
         print(f"  Target: {target_tif_dir}")
+        print(f"  n_source_frames={cfg.n_source_frames} | n_target_val_frames={cfg.n_target_val_frames} "
+              f"| frame_selection_seed={cfg.frame_selection_seed} (T5)")
         print(f"{'─'*60}\n")
 
         self._run_loop(

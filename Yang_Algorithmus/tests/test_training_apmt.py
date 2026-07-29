@@ -4,14 +4,20 @@ T-APMT-06/07/08/09: Unit- und Integrationstests fuer training_apmt.py
 """
 
 import tempfile
+import pytest
 import torch
 import torch.nn as nn
 from pathlib import Path
 from torch.utils.data import DataLoader, TensorDataset
 
+import Yang_Algorithmus.pipeline.training_apmt as training_apmt_mod
 from Yang_Algorithmus.pipeline.training_apmt import (
     strong_augment, weak_augment, inverse_transform, APMTTrainer,
+    build_target_val_loader, build_source_train_loader,
+    select_frames, select_target_split, assert_disjoint_train_val,
 )
+from Yang_Algorithmus.pipeline.dataset import CageBearingDataset
+from Yang_Algorithmus.tests.test_dataset import synthetic_recording, IMG_SIZE
 
 
 # ===========================================================================
@@ -611,6 +617,8 @@ class _SmokeConfig:
     epochs                 = 5
     n_iter                 = 3       # wenige Iterationen pro Epoche
     save_every_n           = 10      # kein Periodic-Checkpoint im Smoke-Test
+    patience               = 10**9   # Early Stopping effektiv deaktiviert (eigener Test unten)
+    min_delta              = 1e-4
     seed                   = 42
     sigma_noise            = 0.05
     temperature            = 1.0
@@ -1084,6 +1092,592 @@ def test_checkpoint_includes_config_key():
     print("  -> PASS\n")
 
 
+# ===========================================================================
+# T2 Tests: build_target_val_loader
+# ===========================================================================
+
+def test_build_target_val_loader_returns_labeled_batches():
+    """T2 Test 1: Val-Loader liefert {'image','mask'}-Batches aus der Target-Aufnahme, Masken nicht leer."""
+    print("=" * 60)
+    print("  T2 Test 1: build_target_val_loader – image/mask Batches")
+    print("=" * 60)
+
+    with synthetic_recording(n_frames=120) as tif_dir:
+        target_ds = CageBearingDataset(tif_dir, image_size=IMG_SIZE, augment=False)
+
+        val_loader, train_sub, val_sub, test_sub = build_target_val_loader(
+            target_ds, crop_config=None, device=torch.device('cpu'),
+            batch_size=4, num_workers=0, frame_selection_seed=42,
+            train_count=80, val_count=10,
+        )
+
+        assert len(val_sub) == 10, f"Erwartet 10 Val-Frames, bekommen {len(val_sub)}"
+
+        n_batches = 0
+        for batch in val_loader:
+            assert 'image' in batch and 'mask' in batch, f"Unerwartete Batch-Keys: {batch.keys()}"
+            assert batch['image'].shape[0] == batch['mask'].shape[0]
+            assert batch['mask'].sum().item() > 0, "Maske ist leer (nur Hintergrund)"
+            n_batches += 1
+        assert n_batches > 0, "Val-Loader hat keine Batches geliefert"
+
+        print(f"  Val-Frames: {len(val_sub)}  Val-Batches: {n_batches}")
+    print("  -> PASS\n")
+
+
+def test_build_target_val_loader_disjoint_from_train_and_test():
+    """T2 Test 2: Val-Frames sind disjunkt zu Train und Test (Vorgriff T6)."""
+    print("=" * 60)
+    print("  T2 Test 2: Val disjunkt zu Train/Test")
+    print("=" * 60)
+
+    with synthetic_recording(n_frames=120) as tif_dir:
+        target_ds = CageBearingDataset(tif_dir, image_size=IMG_SIZE, augment=False)
+
+        _, train_sub, val_sub, test_sub = build_target_val_loader(
+            target_ds, crop_config=None, device=torch.device('cpu'),
+            batch_size=4, num_workers=0, frame_selection_seed=42,
+            train_count=80, val_count=10,
+        )
+
+        train_idx, val_idx, test_idx = set(train_sub.indices), set(val_sub.indices), set(test_sub.indices)
+
+        assert train_idx.isdisjoint(val_idx), "Train/Val überlappen"
+        assert train_idx.isdisjoint(test_idx), "Train/Test überlappen"
+        assert val_idx.isdisjoint(test_idx), "Val/Test überlappen"
+        assert len(train_idx) + len(val_idx) + len(test_idx) == len(target_ds)
+
+        print(f"  Train={len(train_idx)}  Val={len(val_idx)}  Test={len(test_idx)}  (n={len(target_ds)})")
+    print("  -> PASS\n")
+
+
+def test_build_target_val_loader_crop_config_mismatch_raises():
+    """T2 Test 3: Abweichender crop_config löst AssertionError aus."""
+    print("=" * 60)
+    print("  T2 Test 3: crop_config-Assertion greift bei Mismatch")
+    print("=" * 60)
+
+    with synthetic_recording(n_frames=60) as tif_dir:
+        real_crop = {'crop_center_x': 32, 'crop_center_y': 32, 'crop_width': 40, 'crop_height': 40}
+        target_ds = CageBearingDataset(tif_dir, image_size=IMG_SIZE, augment=False, crop_config=real_crop)
+
+        wrong_crop = {'crop_center_x': 10, 'crop_center_y': 10, 'crop_width': 20, 'crop_height': 20}
+
+        with pytest.raises(AssertionError, match="crop_config"):
+            build_target_val_loader(
+                target_ds, crop_config=wrong_crop, device=torch.device('cpu'),
+                batch_size=4, num_workers=0, frame_selection_seed=42,
+                train_count=40, val_count=5,
+            )
+
+        # Identischer crop_config darf die Assertion nicht ausloesen
+        build_target_val_loader(
+            target_ds, crop_config=real_crop, device=torch.device('cpu'),
+            batch_size=4, num_workers=0, frame_selection_seed=42,
+            train_count=40, val_count=5,
+        )
+    print("  -> PASS\n")
+
+
+# ===========================================================================
+# T3 Tests: build_source_train_loader
+# ===========================================================================
+
+def test_build_source_train_loader_exact_n_source_frames():
+    """T3 Test 1: n_source_frames=60 -> genau 60 Frames im train_dl_l, kein Val/Test."""
+    print("=" * 60)
+    print("  T3 Test 1: build_source_train_loader – n_source_frames=60")
+    print("=" * 60)
+
+    with synthetic_recording(n_frames=150) as tif_dir:
+        train_loader = build_source_train_loader(
+            tif_dir, crop_config=None, aug_config=None, device=torch.device('cpu'),
+            batch_size=4, num_workers=0, split_seed=42, n_source_frames=60,
+            frame_selection_seed=42,
+        )
+
+        assert len(train_loader.dataset) == 60, (
+            f"Erwartet 60 Frames, bekommen {len(train_loader.dataset)}"
+        )
+
+        n_batches = 0
+        for batch in train_loader:
+            assert 'image' in batch and 'mask' in batch
+            n_batches += 1
+        assert n_batches > 0, "Train-Loader hat keine Batches geliefert"
+
+        print(f"  Train-Frames: {len(train_loader.dataset)}  Batches: {n_batches}")
+    print("  -> PASS\n")
+
+
+def test_build_source_train_loader_none_uses_previous_behavior():
+    """T3 Test 2: n_source_frames=None -> bisheriges DD#3-Verhalten (train_count=900)."""
+    print("=" * 60)
+    print("  T3 Test 2: build_source_train_loader – n_source_frames=None")
+    print("=" * 60)
+
+    # Genug Frames fuer den DD#3-Default (train_count=900, val_fraction=0.15,
+    # test_fraction=0.10) -> n >= 900/(1-0.15) noetig, damit n_test >= 0.
+    with synthetic_recording(n_frames=1100) as tif_dir:
+        train_loader = build_source_train_loader(
+            tif_dir, crop_config=None, aug_config=None, device=torch.device('cpu'),
+            batch_size=4, num_workers=0, split_seed=42, n_source_frames=None,
+        )
+
+        assert len(train_loader.dataset) == 900, (
+            f"Erwartet 900 Frames (DD#3-Default), bekommen {len(train_loader.dataset)}"
+        )
+
+        print(f"  Train-Frames: {len(train_loader.dataset)} (DD#3-Default train_count=900)")
+    print("  -> PASS\n")
+
+
+def test_build_source_train_loader_selection_seed_reproducible():
+    """T3 Test 3: identischer Selection-Seed -> identische Frame-Auswahl (Reproduzierbarkeit)."""
+    print("=" * 60)
+    print("  T3 Test 3: build_source_train_loader – Selection-Seed reproduzierbar")
+    print("=" * 60)
+
+    with synthetic_recording(n_frames=150) as tif_dir:
+        loader_a = build_source_train_loader(
+            tif_dir, crop_config=None, aug_config=None, device=torch.device('cpu'),
+            batch_size=4, num_workers=0, split_seed=42, n_source_frames=60,
+            frame_selection_seed=42,
+        )
+        loader_b = build_source_train_loader(
+            tif_dir, crop_config=None, aug_config=None, device=torch.device('cpu'),
+            batch_size=4, num_workers=0, split_seed=42, n_source_frames=60,
+            frame_selection_seed=42,
+        )
+
+        idx_a = sorted(loader_a.dataset.indices)
+        idx_b = sorted(loader_b.dataset.indices)
+        assert idx_a == idx_b, "Gleicher Seed lieferte unterschiedliche Frame-Auswahl"
+
+        print(f"  Beide Läufe: {len(idx_a)} identische Frame-Indices (frame_selection_seed=42)")
+    print("  -> PASS\n")
+
+
+# ===========================================================================
+# T4 Test: TrainConfig.n_target_val_frames -> build_target_val_loader
+# ===========================================================================
+
+def test_n_target_val_frames_config_default_yields_30_val_frames():
+    """T4 Test: TrainConfig.n_target_val_frames (Default 30) -> genau 30 Frames im val_dl."""
+    print("=" * 60)
+    print("  T4 Test: n_target_val_frames=30 -> genau 30 Frames im val_dl")
+    print("=" * 60)
+
+    from Yang_Algorithmus.config import TrainConfig
+
+    cfg = TrainConfig(mode="apmt", target_recording="x")
+    assert cfg.n_target_val_frames == 30, "TrainConfig-Default muss 30 sein (T4)"
+
+    with synthetic_recording(n_frames=120) as tif_dir:
+        target_ds = CageBearingDataset(tif_dir, image_size=IMG_SIZE, augment=False)
+
+        val_loader, _, val_sub, _ = build_target_val_loader(
+            target_ds, crop_config=None, device=torch.device('cpu'),
+            batch_size=4, num_workers=0, frame_selection_seed=cfg.frame_selection_seed,
+            train_count=80, val_count=cfg.n_target_val_frames,
+        )
+
+        assert len(val_sub) == 30, f"Erwartet 30 Val-Frames, bekommen {len(val_sub)}"
+
+        n_frames_seen = sum(batch['image'].shape[0] for batch in val_loader)
+        assert n_frames_seen == 30, f"Val-Loader lieferte {n_frames_seen} statt 30 Frames"
+
+        print(f"  Val-Frames: {len(val_sub)} (aus cfg.n_target_val_frames={cfg.n_target_val_frames})")
+    print("  -> PASS\n")
+
+
+# ===========================================================================
+# T5 Tests: select_frames / select_target_split (Selection-Seed)
+# ===========================================================================
+
+def test_select_frames_reproducible_and_exact_count():
+    """T5 Test 1: Zweimal mit gleichem Selection-Seed -> identische Frame-Liste."""
+    print("=" * 60)
+    print("  T5 Test 1: select_frames – Reproduzierbarkeit + exakte Anzahl")
+    print("=" * 60)
+
+    idx_a = select_frames(n_total=150, n_select=60, seed=42)
+    idx_b = select_frames(n_total=150, n_select=60, seed=42)
+
+    assert idx_a == idx_b, "Gleicher Selection-Seed lieferte unterschiedliche Frame-Listen"
+    assert len(idx_a) == 60, f"Erwartet 60 Indizes, bekommen {len(idx_a)}"
+    assert idx_a == sorted(idx_a), "Rückgabe muss aufsteigend sortiert sein"
+    assert len(set(idx_a)) == 60, "Indizes dürfen sich nicht wiederholen (replace=False)"
+    assert all(0 <= i < 150 for i in idx_a), "Index außerhalb von [0, n_total)"
+
+    idx_c = select_frames(n_total=150, n_select=60, seed=1)
+    assert idx_c != idx_a, "Unterschiedlicher Selection-Seed sollte (fast sicher) andere Auswahl liefern"
+
+    print(f"  seed=42 zweimal: identisch, {len(idx_a)} Indizes")
+    print(f"  seed=1: unterschiedlich -> {idx_a[:5]}... vs {idx_c[:5]}...")
+    print("  -> PASS\n")
+
+
+def test_select_target_split_reproducible_and_disjoint():
+    """T5 Test 2: select_target_split – reproduzierbar, disjunkt, korrekte Größen."""
+    print("=" * 60)
+    print("  T5 Test 2: select_target_split – Reproduzierbarkeit + Disjunktheit")
+    print("=" * 60)
+
+    train_a, val_a, test_a = select_target_split(n_total=1257, train_count=1000, val_count=30, seed=42)
+    train_b, val_b, test_b = select_target_split(n_total=1257, train_count=1000, val_count=30, seed=42)
+
+    assert (train_a, val_a, test_a) == (train_b, val_b, test_b), (
+        "Gleicher Selection-Seed lieferte unterschiedlichen Target-Split"
+    )
+    assert len(train_a) == 1000 and len(val_a) == 30 and len(test_a) == 1257 - 1030
+
+    train_set, val_set, test_set = set(train_a), set(val_a), set(test_a)
+    assert train_set.isdisjoint(val_set), "Train/Val überlappen"
+    assert train_set.isdisjoint(test_set), "Train/Test überlappen"
+    assert val_set.isdisjoint(test_set), "Val/Test überlappen"
+    assert train_set | val_set | test_set == set(range(1257)), "Nicht alle Frames zugeordnet"
+
+    print(f"  Train={len(train_a)}  Val={len(val_a)}  Test={len(test_a)}  – reproduzierbar & disjunkt")
+    print("  -> PASS\n")
+
+
+def test_frame_selection_seed_independent_of_split_seed():
+    """T5 Test 3: frame_selection_seed steuert die Source-Auswahl unabhängig von split_seed."""
+    print("=" * 60)
+    print("  T5 Test 3: frame_selection_seed unabhängig vom split_seed")
+    print("=" * 60)
+
+    with synthetic_recording(n_frames=150) as tif_dir:
+        loader_a = build_source_train_loader(
+            tif_dir, crop_config=None, aug_config=None, device=torch.device('cpu'),
+            batch_size=4, num_workers=0, split_seed=1, n_source_frames=60,
+            frame_selection_seed=42,
+        )
+        loader_b = build_source_train_loader(
+            tif_dir, crop_config=None, aug_config=None, device=torch.device('cpu'),
+            batch_size=4, num_workers=0, split_seed=999, n_source_frames=60,
+            frame_selection_seed=42,
+        )
+
+        idx_a = sorted(loader_a.dataset.indices)
+        idx_b = sorted(loader_b.dataset.indices)
+        assert idx_a == idx_b, (
+            "Unterschiedlicher split_seed hat die Frame-Auswahl beeinflusst – "
+            "frame_selection_seed muss davon unabhängig sein (T5)"
+        )
+
+        print(f"  split_seed=1 vs. split_seed=999 (frame_selection_seed=42 fix): identische Auswahl")
+    print("  -> PASS\n")
+
+
+# ===========================================================================
+# T6 Tests: assert_disjoint_train_val (Data-Leakage-Guard)
+# ===========================================================================
+
+def test_assert_disjoint_train_val_raises_on_overlap():
+    """T6 Test 1: assert_disjoint_train_val wirft AssertionError bei künstlichem Overlap."""
+    print("=" * 60)
+    print("  T6 Test 1: assert_disjoint_train_val – AssertionError bei Overlap")
+    print("=" * 60)
+
+    with pytest.raises(AssertionError, match="Data Leakage"):
+        assert_disjoint_train_val([1, 2, 3], [3, 4, 5])   # 3 ist in beiden
+
+    # Disjunkte Listen duerfen keine Assertion ausloesen
+    assert_disjoint_train_val([1, 2, 3], [4, 5, 6])
+
+    print("  Overlap {3}: AssertionError korrekt ausgelöst; disjunkte Listen: kein Fehler")
+    print("  -> PASS\n")
+
+
+def test_build_target_val_loader_disjointness_assertion_fires_on_artificial_overlap():
+    """T6 Test 2: Assertion feuert bei künstlich erzeugtem Overlap in build_target_val_loader."""
+    print("=" * 60)
+    print("  T6 Test 2: Disjointness-Assertion feuert bei künstlichem Overlap (Integration)")
+    print("=" * 60)
+
+    with synthetic_recording(n_frames=120) as tif_dir:
+        target_ds = CageBearingDataset(tif_dir, image_size=IMG_SIZE, augment=False)
+
+        original_select_target_split = training_apmt_mod.select_target_split
+
+        def _overlapping_split(n_total, train_count, val_count, seed):
+            # Kuenstlicher Data-Leakage-Fall: erster Val-Frame wird auch als
+            # Train-Frame zurueckgegeben.
+            train_idx, val_idx, test_idx = original_select_target_split(
+                n_total, train_count, val_count, seed
+            )
+            val_idx = list(val_idx)
+            val_idx[0] = train_idx[0]
+            return train_idx, val_idx, test_idx
+
+        training_apmt_mod.select_target_split = _overlapping_split
+        try:
+            with pytest.raises(AssertionError, match="Data Leakage"):
+                build_target_val_loader(
+                    target_ds, crop_config=None, device=torch.device('cpu'),
+                    batch_size=4, num_workers=0, frame_selection_seed=42,
+                    train_count=80, val_count=10,
+                )
+        finally:
+            training_apmt_mod.select_target_split = original_select_target_split
+
+        # Regressionsschutz: ohne Manipulation darf keine Assertion feuern.
+        build_target_val_loader(
+            target_ds, crop_config=None, device=torch.device('cpu'),
+            batch_size=4, num_workers=0, frame_selection_seed=42,
+            train_count=80, val_count=10,
+        )
+
+        print("  Künstlicher Overlap: AssertionError korrekt ausgelöst; normaler Split: kein Fehler")
+    print("  -> PASS\n")
+
+
+# ===========================================================================
+# T7 Test: cfg.save_every_n ("checkpoint_every") – periodische Checkpoints
+# ===========================================================================
+
+class _CheckpointFreqConfig(_SmokeConfig):
+    """Minimale Config fuer T7: 600 Epochen, n_iter=1 (nur Frequenz relevant)."""
+    epochs       = 600
+    n_iter       = 1
+    save_every_n = 10
+
+
+def test_checkpoint_every_600_epochs_yields_60_checkpoints():
+    """T7 Test: 600 Epochen mit checkpoint_every=10 (save_every_n) -> 60 Checkpoints auf Disk."""
+    print("=" * 60)
+    print("  T7 Test: 600 Epochen, save_every_n=10 -> 60 periodische Checkpoints")
+    print("=" * 60)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        cfg = _CheckpointFreqConfig()
+        cfg.checkpoint_dir = Path(tmpdir) / 'checkpoints'
+        cfg.checkpoint_dir.mkdir()
+
+        device  = torch.device('cpu')
+        trainer = APMTTrainer(cfg, device)
+        trainer._setup_training()
+
+        train_dl_l = _make_labeled_loader(n_batches=2, B=2, H=16)
+        train_dl_u = _make_unlabeled_loader(n_batches=2, B=2, H=16)
+        val_dl     = _make_labeled_loader(n_batches=2, B=2, H=16)
+
+        trainer._run_loop(
+            train_dl_l, train_dl_u, val_dl,
+            start_epoch=0, start_iteration=0, best_teacher_iou=-1.0,
+        )
+
+        periodic_ckpts = sorted(cfg.checkpoint_dir.glob('checkpoint_epoch_*.pt'))
+        assert len(periodic_ckpts) == 60, (
+            f"Erwartet 60 periodische Checkpoints (600/10), gefunden {len(periodic_ckpts)}"
+        )
+        # Erster und letzter Checkpoint an den erwarteten Epochen
+        assert periodic_ckpts[0].name == 'checkpoint_epoch_0010.pt'
+        assert periodic_ckpts[-1].name == 'checkpoint_epoch_0600.pt'
+
+        print(f"  Periodische Checkpoints: {len(periodic_ckpts)} "
+              f"({periodic_ckpts[0].name} .. {periodic_ckpts[-1].name})")
+    print("  -> PASS\n")
+
+
+# ===========================================================================
+# T8 Test: Best-Model wird unabhängig von checkpoint_every gespeichert
+# ===========================================================================
+
+class _BestModelConfig(_SmokeConfig):
+    """Minimale Config fuer T8: periodische Checkpoints bei Ep 10/20, Peak dazwischen."""
+    epochs       = 25
+    n_iter       = 1
+    save_every_n = 10
+
+
+def test_best_model_saved_between_periodic_checkpoints():
+    """T8 Test: Best-Model-Epoche kann zwischen zwei regulären Checkpoints liegen."""
+    print("=" * 60)
+    print("  T8 Test: Best-Model wird unabhängig von checkpoint_every aktualisiert")
+    print("=" * 60)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        cfg = _BestModelConfig()
+        cfg.checkpoint_dir = Path(tmpdir) / 'checkpoints'
+        cfg.checkpoint_dir.mkdir()
+
+        device  = torch.device('cpu')
+        trainer = APMTTrainer(cfg, device)
+        trainer._setup_training()
+
+        train_dl_l = _make_labeled_loader(n_batches=2, B=2, H=16)
+        train_dl_u = _make_unlabeled_loader(n_batches=2, B=2, H=16)
+        val_dl     = _make_labeled_loader(n_batches=2, B=2, H=16)
+
+        # Teacher-IoU wird gescriptet: einziger Verbesserungs-Peak bei Epoche 13
+        # (1-indiziert) – strikt zwischen den periodischen Checkpoints bei
+        # Epoche 10 und 20 (save_every_n=10). Student-IoU ist fuer die
+        # Best-Model-Logik irrelevant und bleibt konstant.
+        PEAK_EPOCH = 13
+
+        def _scripted_validate(model, loader):
+            if model is trainer.mt.teacher:
+                current_epoch = trainer._epoch_under_test + 1
+                iou = 0.9 if current_epoch == PEAK_EPOCH else 0.1
+            else:
+                iou = 0.5
+            return {'loss': 0.0, 'iou': iou}
+
+        # _run_loop() ruft pro Epoche genau 2x _validate_model auf (erst
+        # Student, dann Teacher, in dieser Reihenfolge) – ein Aufrufzaehler
+        # liefert daraus die aktuelle 0-indizierte Epoche (call_index // 2),
+        # da die Epoche selbst von aussen nicht direkt zugaenglich ist.
+        call_counter = {'n': 0}
+        original_scripted = _scripted_validate
+
+        def _counting_validate(model, loader):
+            trainer._epoch_under_test = call_counter['n'] // 2
+            result = original_scripted(model, loader)
+            call_counter['n'] += 1
+            return result
+
+        trainer._validate_model = _counting_validate
+
+        trainer._run_loop(
+            train_dl_l, train_dl_u, val_dl,
+            start_epoch=0, start_iteration=0, best_teacher_iou=0.0,
+        )
+
+        periodic_ckpts = sorted(cfg.checkpoint_dir.glob('checkpoint_epoch_*.pt'))
+        assert [p.name for p in periodic_ckpts] == [
+            'checkpoint_epoch_0010.pt', 'checkpoint_epoch_0020.pt',
+        ], f"Unerwartete periodische Checkpoints: {[p.name for p in periodic_ckpts]}"
+
+        best_path = cfg.checkpoint_dir / 'best_model.pt'
+        assert best_path.exists(), "best_model.pt wurde nicht gespeichert"
+
+        best_ckpt = load_checkpoint(best_path)
+        assert best_ckpt['epoch'] == PEAK_EPOCH, (
+            f"Erwartet Best-Model-Epoche {PEAK_EPOCH}, bekommen {best_ckpt['epoch']}"
+        )
+        assert 10 < best_ckpt['epoch'] < 20, (
+            "Best-Model-Epoche liegt nicht strikt zwischen den periodischen "
+            "Checkpoints bei Epoche 10 und 20"
+        )
+
+        print(f"  Periodische Checkpoints: {[p.name for p in periodic_ckpts]}")
+        print(f"  Best-Model-Epoche: {best_ckpt['epoch']} (strikt zwischen 10 und 20)")
+    print("  -> PASS\n")
+
+
+# ===========================================================================
+# Early-Stopping-Test: cfg.patience/min_delta (T10-Praxisanpassung, 28.07.2026)
+# ===========================================================================
+
+class _EarlyStoppingConfig(_SmokeConfig):
+    """Minimale Config: epochs=100 als Obergrenze, Early Stopping soll vorher greifen."""
+    epochs       = 100
+    n_iter       = 1
+    save_every_n = 1000   # kein periodischer Checkpoint im Weg
+    patience     = 5
+    min_delta    = 0.01
+
+
+def test_early_stopping_breaks_after_patience_epochs_without_improvement():
+    """Early Stopping: Training bricht ab, wenn Teacher-IoU patience Epochen lang nicht > min_delta steigt."""
+    print("=" * 60)
+    print("  Early-Stopping-Test: patience=5, min_delta=0.01")
+    print("=" * 60)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        cfg = _EarlyStoppingConfig()
+        cfg.checkpoint_dir = Path(tmpdir) / 'checkpoints'
+        cfg.checkpoint_dir.mkdir()
+
+        device  = torch.device('cpu')
+        trainer = APMTTrainer(cfg, device)
+        trainer._setup_training()
+
+        train_dl_l = _make_labeled_loader(n_batches=2, B=2, H=16)
+        train_dl_u = _make_unlabeled_loader(n_batches=2, B=2, H=16)
+        val_dl     = _make_labeled_loader(n_batches=2, B=2, H=16)
+
+        # Teacher-IoU steigt in Ep1-4 (0.3/0.4/0.5/0.6, je >min_delta), dann flach bei
+        # 0.6 fuer immer -> patience=5 sollte bei Ep9 (4 + 5) greifen.
+        call_counter = {'n': 0}
+
+        def _scripted_validate(model, loader):
+            epoch_idx = call_counter['n'] // 2
+            iou = 0.3 + 0.1 * min(epoch_idx, 3) if model is trainer.mt.teacher else 0.5
+            call_counter['n'] += 1
+            return {'loss': 0.0, 'iou': iou}
+
+        trainer._validate_model = _scripted_validate
+
+        trainer._run_loop(
+            train_dl_l, train_dl_u, val_dl,
+            start_epoch=0, start_iteration=0, best_teacher_iou=0.0,
+        )
+
+        epochs_run = call_counter['n'] // 2
+        assert epochs_run == 9, (
+            f"Erwartet Abbruch nach 9 Epochen (4 Verbesserungs-Ep. + patience=5), "
+            f"tatsaechlich {epochs_run} Epochen gelaufen"
+        )
+        assert epochs_run < cfg.epochs, "Early Stopping griff nicht – lief bis epochs-Limit durch"
+
+        best_ckpt = load_checkpoint(cfg.checkpoint_dir / 'best_model.pt')
+        assert best_ckpt['epoch'] == 4, f"Erwartet Best-Model-Epoche 4, bekommen {best_ckpt['epoch']}"
+        assert abs(best_ckpt['best_teacher_iou'] - 0.6) < 1e-9, (
+            f"Erwartet best_teacher_iou=0.6, bekommen {best_ckpt['best_teacher_iou']}"
+        )
+
+        print(f"  Abbruch nach {epochs_run} Epochen (erwartet: 9)")
+        print(f"  Best-Model: Epoche {best_ckpt['epoch']}, IoU={best_ckpt['best_teacher_iou']:.4f}")
+    print("  -> PASS\n")
+
+
+def test_early_stopping_disabled_by_default_smoke_config():
+    """Regressionsschutz: _SmokeConfig (patience=10**9) lässt 5-Epoch-Smoke-Tests unangetastet."""
+    print("=" * 60)
+    print("  Early-Stopping-Test: Default-Patience (10**9) bricht 5-Epochen-Lauf nicht ab")
+    print("=" * 60)
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        cfg = _SmokeConfig()
+        cfg.checkpoint_dir = Path(tmpdir) / 'checkpoints'
+        cfg.checkpoint_dir.mkdir()
+
+        device  = torch.device('cpu')
+        trainer = APMTTrainer(cfg, device)
+        trainer._setup_training()
+
+        train_dl_l = _make_labeled_loader(n_batches=2, B=2, H=16)
+        train_dl_u = _make_unlabeled_loader(n_batches=2, B=2, H=16)
+        val_dl     = _make_labeled_loader(n_batches=2, B=2, H=16)
+
+        call_counter = {'n': 0}
+        original_validate = trainer._validate_model
+
+        def _counting_validate(model, loader):
+            call_counter['n'] += 1
+            return original_validate(model, loader)
+
+        trainer._validate_model = _counting_validate
+
+        trainer._run_loop(
+            train_dl_l, train_dl_u, val_dl,
+            start_epoch=0, start_iteration=0, best_teacher_iou=-1.0,
+        )
+
+        epochs_run = call_counter['n'] // 2
+        assert epochs_run == cfg.epochs, (
+            f"Erwartet alle {cfg.epochs} Epochen (kein Early Stopping), "
+            f"tatsaechlich {epochs_run} gelaufen"
+        )
+
+        print(f"  {epochs_run}/{cfg.epochs} Epochen gelaufen – kein vorzeitiger Abbruch")
+    print("  -> PASS\n")
+
+
 if __name__ == '__main__':
     print("\n" + "=" * 60)
     print("  T-APMT-10: Extended Checkpointing Tests")
@@ -1097,4 +1691,91 @@ if __name__ == '__main__':
 
     print("=" * 60)
     print("  Alle T-APMT-10 Tests bestanden.")
+
+    print("\n" + "=" * 60)
+    print("  T2: Target-Val-Loader Tests")
+    print("=" * 60)
+
+    test_build_target_val_loader_returns_labeled_batches()
+    test_build_target_val_loader_disjoint_from_train_and_test()
+    test_build_target_val_loader_crop_config_mismatch_raises()
+
+    print("=" * 60)
+    print("  Alle T2 Tests bestanden.")
+    print("=" * 60)
+
+    print("\n" + "=" * 60)
+    print("  T3: Source-Train-Loader Tests")
+    print("=" * 60)
+
+    test_build_source_train_loader_exact_n_source_frames()
+    test_build_source_train_loader_none_uses_previous_behavior()
+    test_build_source_train_loader_selection_seed_reproducible()
+
+    print("=" * 60)
+    print("  Alle T3 Tests bestanden.")
+    print("=" * 60)
+
+    print("\n" + "=" * 60)
+    print("  T4: n_target_val_frames Config-Test")
+    print("=" * 60)
+
+    test_n_target_val_frames_config_default_yields_30_val_frames()
+
+    print("=" * 60)
+    print("  Alle T4 Tests bestanden.")
+    print("=" * 60)
+
+    print("\n" + "=" * 60)
+    print("  T5: Frame-Selection-Logik Tests")
+    print("=" * 60)
+
+    test_select_frames_reproducible_and_exact_count()
+    test_select_target_split_reproducible_and_disjoint()
+    test_frame_selection_seed_independent_of_split_seed()
+
+    print("=" * 60)
+    print("  Alle T5 Tests bestanden.")
+    print("=" * 60)
+
+    print("\n" + "=" * 60)
+    print("  T6: Disjointness-Guard Tests")
+    print("=" * 60)
+
+    test_assert_disjoint_train_val_raises_on_overlap()
+    test_build_target_val_loader_disjointness_assertion_fires_on_artificial_overlap()
+
+    print("=" * 60)
+    print("  Alle T6 Tests bestanden.")
+    print("=" * 60)
+
+    print("\n" + "=" * 60)
+    print("  T7: Checkpoint-Frequenz Test")
+    print("=" * 60)
+
+    test_checkpoint_every_600_epochs_yields_60_checkpoints()
+
+    print("=" * 60)
+    print("  Alle T7 Tests bestanden.")
+    print("=" * 60)
+
+    print("\n" + "=" * 60)
+    print("  T8: Best-Model-Speicherung Test")
+    print("=" * 60)
+
+    test_best_model_saved_between_periodic_checkpoints()
+
+    print("=" * 60)
+    print("  Alle T8 Tests bestanden.")
+    print("=" * 60)
+
+    print("\n" + "=" * 60)
+    print("  Early Stopping Tests (T10-Praxisanpassung)")
+    print("=" * 60)
+
+    test_early_stopping_breaks_after_patience_epochs_without_improvement()
+    test_early_stopping_disabled_by_default_smoke_config()
+
+    print("=" * 60)
+    print("  Alle Early-Stopping-Tests bestanden.")
     print("=" * 60)
