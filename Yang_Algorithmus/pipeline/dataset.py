@@ -300,6 +300,70 @@ class CageBearingDataset(Dataset):
 
 
 # ===========================================================================
+# MATERIALISIERTER SPLIT (T15, Mixed-Ansatz)
+# ===========================================================================
+
+class MaterializedSplitDataset(CageBearingDataset):
+    """
+    CageBearingDataset-Variante fuer einen materialisierten Split-Unterordner
+    (datensplit.py::materialize(), T14/T15): source/ oder val/ enthaelt
+    Frame + Maske flach im selben Ordner
+    ({kurz_id}_frame_{nr}.tif + {kurz_id}_frame_{nr}_mask.png) - keine
+    metadata.csv/MASK_DIR-Kopplung wie bei CageBearingDataset.
+
+    Keine zweite Selektionsstufe: ALLE .tif-Dateien im Ordner werden
+    verwendet - die Split-Entscheidung (welche Frames ueberhaupt hier
+    liegen) wurde bereits in datensplit.py getroffen.
+
+    __getitem__/_apply_augmentation unveraendert von CageBearingDataset
+    geerbt - nur die Sample-Discovery (_load_samples) unterscheidet sich.
+    """
+
+    def __init__(
+        self,
+        split_role_dir: str | Path,
+        image_size: int = 512,
+        augment: bool = False,
+        aug_config: Optional[dict] = None,
+        crop_config: Optional[dict] = None,
+    ):
+        self.tif_dir     = Path(split_role_dir)
+        self.image_size  = image_size
+        self.augment     = augment
+        self.crop_config = crop_config
+        self.aug_config  = aug_config or {
+            'hflip':      True,
+            'vflip':      True,
+            'rotate90':   True,
+            'noise_std':  0.02, #??
+            'brightness': 0.10, #??
+        }
+
+        self.samples = self._load_samples()
+        if len(self.samples) == 0:
+            print(f"[WARN] Keine Samples in Split-Ordner: {self.tif_dir}")
+
+    def _load_samples(self) -> list[dict]:
+        """Listet *.tif direkt im Ordner, koppelt mit co-lokalisierter {stem}_mask.png."""
+        tif_paths = sorted(
+            (p for p in self.tif_dir.iterdir() if p.is_file() and p.suffix.lower() == '.tif'),
+            key=lambda p: p.name,
+        )
+        samples = []
+        for tif_path in tif_paths:
+            mask_path = tif_path.with_name(tif_path.stem + '_mask.png')
+            if not mask_path.exists():
+                print(f"[WARN] Keine Maske fuer {tif_path.name} gefunden - uebersprungen.")
+                continue
+            samples.append({
+                'image_id':  tif_path.stem,
+                'tif_path':  tif_path,
+                'mask_path': mask_path,
+            })
+        return samples
+
+
+# ===========================================================================
 # UNLABELED DATASET (T-APMT-03)
 # ===========================================================================
 
@@ -401,6 +465,14 @@ def split_dataset(
     train_count:    Optional[int] = 900,
 ) -> tuple[Subset, Subset, Subset]:
     """
+    DEPRECATED fuer neue Splits (T14, DD#54): rng.permutation()-basiert -
+    liefert bei identischem Seed eine ANDERE Permutation als das choice()-
+    basierte select_frames()/select_target_split() (Yang-Reproduktion,
+    Mixed-Ansatz). Fuer neuen Split-Code ausschliesslich
+    datensplit.py/select_frames()/select_target_split() verwenden. Bleibt
+    hier unveraendert fuer den bestehenden Source-Supervised-Legacy-Pfad
+    (get_dataloaders(), DD#3) erhalten - keine Verhaltensaenderung.
+
     Teilt das Dataset zufällig in Train / Val / Test auf Bildebene.
 
     DD#3 (revidiert): fixe Trainingsanzahl statt Prozentsplit, damit die

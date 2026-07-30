@@ -68,10 +68,9 @@ def get_canonical_test_fnrs(mat_path) -> "set[int] | None":
     Source (train_count=900, test_fraction=0.10): Rest nach 900 Train + 15% Val,
     via split_dataset()/split_seed (DD#3-Legacy, unveraendert).
     Target (train_count=1000, val_count=30): Rest nach 1000 Train + 30 Val,
-    via select_target_split()/frame_selection_seed (T5/T9-Bugfix — vormals
-    split_dataset()/split_seed, was seit T1/T2/T5 NICHT mehr denselben Split
-    wie training_apmt.py::build_target_val_loader() liefert, siehe
-    mittelpunkt_csv._get_target_test_split_frames()-Docstring).
+    liest seit T15 aus target_test_manifest.csv (DD#58-strukturelle Migration,
+    siehe mittelpunkt_csv._get_target_test_split_frames()-Docstring) statt
+    den Split live neu zu berechnen.
 
     Gibt None zurueck (mit Warnung), wenn die Aufnahme nicht in paths.py
     (RECORDINGS) bekannt ist oder metadata.csv fehlt – in dem Fall wird

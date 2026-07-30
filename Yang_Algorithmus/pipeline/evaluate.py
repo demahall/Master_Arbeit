@@ -39,6 +39,66 @@ from typing import Optional
 from .centroid import extract_centroid_from_mask
 
 # ===========================================================================
+# T16: MASKE -> MITTELPUNKT (einzige Austauschstelle fuer Postprocessing)
+# ===========================================================================
+
+def mask_to_center(pred_mask: np.ndarray) -> tuple[Optional[float], Optional[float]]:
+    """
+    Zentrale Schnittstelle Maske -> Mittelpunkt (T16).
+
+    Nimmt eine bereits binarisierte Maske entgegen (DD#50: Arg-Max ueber die
+    2 Ausgabekanaele, nicht fester Threshold) und liefert (x, y) im
+    Netzwerk-Koordinatenraum der uebergebenen Maske. Duenner Wrapper um
+    centroid.extract_centroid_from_mask() (bestehende Methode, DD#6: aeussere
+    Kontur/Convex Hull -> cv2.fitEllipseDirect) - bewusst die EINZIGE
+    Austauschstelle fuer spaetere Postprocessing-Iterationen (z.B. andere
+    Kontur-/Fit-Strategie): wer sie aendert, aendert Val-Monitoring
+    (training.py/training_apmt.py) und Test-Auswertung gleichzeitig.
+
+    Rueckgabe
+    --------
+    (cx, cy) oder (None, None) wenn kein Fit moeglich (z.B. leere Maske).
+    """
+    cx, cy, _, _, _ = extract_centroid_from_mask(pred_mask)
+    return cx, cy
+
+
+def batch_centroid_deviation(pred_argmax: np.ndarray, gt_mask: np.ndarray) -> list[float]:
+    """
+    Mittelpunktabweichung [px, Netzwerkaufloesung] pro Sample eines Batches
+    (T16, Val-Monitoring in training.py/training_apmt.py).
+
+    Wendet mask_to_center() auf BEIDE Masken an (Vorhersage UND GT-Ringmaske) -
+    dieselbe Methode fuer beide Seiten, damit die Abweichung nicht durch zwei
+    unterschiedliche Zentrums-Definitionen verzerrt wird. Die so gewonnene
+    "GT"-Zentrierung ist ein aus der Holland-Ellipsen-Ringmaske refittetes
+    Zentrum, NICHT das in der .mat gespeicherte cage_outer.cx/cy selbst
+    (das verwendet ausschliesslich evaluate_recording_cross_domain() fuer die
+    eigentliche Test-Auswertung, DD#34) - fuer ein Trainings-Monitoring-Signal
+    ist diese Naeherung ausreichend und vermeidet eine zweite, Masken-
+    unabhaengige Datenquelle (metadata.csv/.mat) im Val-Loop.
+
+    Eingang
+    -------
+    pred_argmax : [B, H, W] uint8/int - Vorhersage-Maske (argmax-binarisiert, DD#50)
+    gt_mask     : [B, H, W] uint8/int - Ground-Truth-Ringmaske
+
+    Rueckgabe
+    --------
+    list[float] - eine Abweichung pro Sample; Samples ohne moeglichen Fit
+    (z.B. leere Maske) werden uebersprungen, nicht als NaN aufgenommen.
+    """
+    devs = []
+    for i in range(pred_argmax.shape[0]):
+        px, py = mask_to_center(pred_argmax[i])
+        gx, gy = mask_to_center(gt_mask[i])
+        if px is None or gx is None:
+            continue
+        devs.append(float(np.hypot(px - gx, py - gy)))
+    return devs
+
+
+# ===========================================================================
 # METRIK-BERECHNUNG (Yang et al. Table 3)
 # ===========================================================================
 
@@ -64,6 +124,91 @@ def compute_batch_metrics(
         fn=((1 - pred) * tgt).sum().item(),
         tn=((1 - pred) * (1 - tgt)).sum().item(),
     )
+
+
+def fill_outer_contour(mask: np.ndarray) -> tuple[Optional[np.ndarray], int]:
+    """
+    Wandelt eine Segmentierungsmaske in eine gefüllte Scheibe ihrer größten
+    Außenkontur um (Vorverarbeitung für boundary_iou()).
+
+    Nutzt dieselbe Konturauswahl wie centroid.extract_ring_contour() (DD#6:
+    größte RETR_EXTERNAL-Kontur, kein ConvexHull) - hier als gefüllte Fläche
+    statt Punktwolke, damit Region- und Boundary-IoU auf derselben
+    "bereinigten" Kontur (ohne isolierte False-Positive-Blobs) operieren.
+
+    Eingang
+    -------
+    mask : [H, W] uint8 {0, 1} oder {0, 255}
+
+    Rückgabe
+    --------
+    (filled_disc, n_contours) - filled_disc: [H, W] uint8 {0, 1}, gefüllte
+    Scheibe der größten Kontur, oder None bei leerer Maske/keiner Kontur.
+    n_contours: Anzahl der von cv2.findContours gefundenen RETR_EXTERNAL-
+    Konturen (0 im degenerate Fall).
+    """
+    mask_255 = (mask * 255).astype(np.uint8) if mask.max() <= 1 else mask.astype(np.uint8)
+    contours, _ = cv2.findContours(mask_255, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+
+    if not contours:
+        return None, 0
+
+    largest = max(contours, key=cv2.contourArea)
+    filled = np.zeros_like(mask_255)
+    cv2.drawContours(filled, [largest], -1, color=255, thickness=cv2.FILLED)
+    return (filled > 0).astype(np.uint8), len(contours)
+
+
+def boundary_iou(pred_mask: np.ndarray, gt_mask: np.ndarray, d: int = 1) -> tuple[float, bool]:
+    """
+    Boundary IoU (Außenkontur-Streifen der Breite d) zwischen Vorhersage- und
+    GT-Maske (Postprocessing-Diagnostik, ergänzt die Region-IoU aus
+    aggregate_metrics()). Region-IoU kann Kontur-Wackeln verdecken, das über
+    den Ellipsenfit die Zentroid-Präzision beeinflusst - Boundary IoU
+    diagnostiziert gezielt die Außenkontur-Qualität.
+
+    Beide Masken werden zuerst via fill_outer_contour() zur gefüllten Scheibe
+    ihrer größten Außenkontur konvertiert (GT-Symmetrie: Holland-Ringmaske
+    und Vorhersage werden identisch behandelt). Der Boundary-Streifen jeder
+    Scheibe entsteht durch morphologische Erosion (disk d) und XOR mit der
+    Scheibe selbst; IoU wird nur zwischen diesen beiden Streifen berechnet
+    (Boundary-IoU-Definition nach Cheng et al. 2021).
+
+    Eingang
+    -------
+    pred_mask : [H, W] - binarisierte Vorhersage-Maske (DD#50, Arg-Max)
+    gt_mask   : [H, W] - binäre GT-Ringmaske
+    d         : Breite des Boundary-Streifens in Pixel (Default 1)
+
+    Rückgabe
+    --------
+    (boundary_iou, single_contour) - single_contour: True wenn die
+    Vorhersage-Maske genau eine RETR_EXTERNAL-Kontur hat, False bei > 1
+    (z.B. fragmentierte Segmentierung). Degenerate Fälle (eine oder beide
+    Masken ohne Kontur): (NaN, False).
+    """
+    pred_filled, n_contours_pred = fill_outer_contour(pred_mask)
+    gt_filled, _ = fill_outer_contour(gt_mask)
+
+    if pred_filled is None or gt_filled is None:
+        return float('nan'), False
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * d + 1, 2 * d + 1))
+
+    def _boundary_band(filled: np.ndarray) -> np.ndarray:
+        eroded = cv2.erode(filled, kernel)
+        return (filled ^ eroded).astype(bool)
+
+    pred_band = _boundary_band(pred_filled)
+    gt_band   = _boundary_band(gt_filled)
+
+    union = pred_band | gt_band
+    if not union.any():
+        return float('nan'), n_contours_pred == 1
+
+    intersection = pred_band & gt_band
+    iou = float(intersection.sum()) / float(union.sum())
+    return iou, n_contours_pred == 1
 
 
 def aggregate_metrics(metrics_list: list[BatchMetrics]) -> dict:
@@ -594,15 +739,22 @@ def evaluate_recording_cross_domain(
             total_ms = infer_ms_per_image + fit_ms
             infer_ms_list.append(total_ms)
 
+            # Boundary IoU (Postprocessing-Diagnostik): AUSSERHALB des DD#36-
+            # Zeitmessblocks (t0..t_fit) - beeinflusst inference_ms nicht.
+            gt_mask_np = masks_gt[i].cpu().numpy().astype(np.uint8)
+            b_iou, single_contour = boundary_iou(mask_np, gt_mask_np, d=1)
+
             # per-Frame-CSV (V3): frame_nr, x_center, y_center, a, b, angle_deg (1024-Space), inference_ms
             row = {
-                "frame_nr":     int(frame_nrs[i]),
-                "x_center":     "",
-                "y_center":     "",
-                "a":            "",
-                "b":            "",
-                "angle_deg":    "",
-                "inference_ms": f"{total_ms:.4f}",
+                "frame_nr":       int(frame_nrs[i]),
+                "x_center":       "",
+                "y_center":       "",
+                "a":              "",
+                "b":              "",
+                "angle_deg":      "",
+                "inference_ms":   f"{total_ms:.4f}",
+                "boundary_iou":   f"{b_iou:.4f}" if not np.isnan(b_iou) else "",
+                "single_contour": str(single_contour),
             }
 
             if cx_512 is not None:
@@ -634,7 +786,8 @@ def evaluate_recording_cross_domain(
     if out_csv is not None:
         out_csv = Path(out_csv)
         out_csv.parent.mkdir(parents=True, exist_ok=True)
-        _cols = ["frame_nr", "x_center", "y_center", "a", "b", "angle_deg", "inference_ms"]
+        _cols = ["frame_nr", "x_center", "y_center", "a", "b", "angle_deg",
+                 "inference_ms", "boundary_iou", "single_contour"]
         with open(out_csv, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
             w.writerow(_cols)

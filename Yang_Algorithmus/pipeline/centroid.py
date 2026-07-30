@@ -61,6 +61,12 @@ def extract_ring_contour(mask: np.ndarray) -> np.ndarray:
     """
     Extrahiert die Außenkontur des Käfig-Rings aus der Segmentierungsmaske.
 
+    Verwendet die groesste RETR_EXTERNAL-Kontur direkt (ohne ConvexHull,
+    DD#6 revidiert 30.07.2026): die konvexe Huelle erzeugte einen
+    systematischen Auswaerts-Bias (False Positives wurden voll mitgenommen,
+    Einbuchtungen ueberbrueckt), der bei guter Segmentierung (IoU >95%) die
+    dominante Fehlerquelle war statt Schutzmassnahme.
+
     Eingang
     -------
     mask : [H, W] uint8 {0, 1} oder {0, 255}
@@ -82,22 +88,11 @@ def extract_ring_contour(mask: np.ndarray) -> np.ndarray:
 
     if not contours:
         return np.empty((0, 2))
-    
-    # Packe alle Konturpunkte aus allen Fragmenten in ein einziges Array
-    all_points = np.vstack(contours)
-
-    #  Berechne die konvexe Hülle über alle Punkte hinweg
-    # Das liefert NUR die Pixel, die ganz außen liegen
-    hull_points = cv2.convexHull(all_points)
-
-    # Bringen in das Format [N, 2] float64
-    points = hull_points.reshape(-1, 2).astype(np.float64)
-    return points
 
     # Größte Kontur = Außenrand des Käfigs
-    #largest = max(contours, key=cv2.contourArea)
-    #points = largest.reshape(-1, 2).astype(np.float64)
-    #return points
+    largest = max(contours, key=cv2.contourArea)
+    points = largest.reshape(-1, 2).astype(np.float64)
+    return points
 
 
 # ===========================================================================
@@ -166,76 +161,3 @@ def compute_centroid_deviation(
     return result
 
 
-# ===========================================================================
-# VISUALISIERUNG (für Debug / Thesis-Abbildungen)
-# ===========================================================================
-
-def visualize_centroid(
-    image:   np.ndarray,
-    mask:    np.ndarray,
-    pred_cx: float, pred_cy: float,
-    gt_cx:   float = None, gt_cy: float = None,
-    save_path: Path = None,
-) -> np.ndarray:
-    """
-    Erzeugt Overlay-Visualisierung für Debug und Thesis-Abbildungen.
-
-    Zeigt:
-        Rohbild + Segmentierungsmaske (grün) +
-        Vorhergesagter Mittelpunkt (blau +) +
-        Holland-Mittelpunkt (rot +, falls angegeben)
-
-    Rückgabe: BGR-Bild [H, W, 3]
-    """
-    import matplotlib
-    matplotlib.use('Agg')
-    import matplotlib.pyplot as plt
-
-    if image.ndim == 2:
-        display = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
-    elif image.shape[2] == 3:
-        display = image.copy()
-    else:
-        display = image[..., :3].copy()
-
-    fig, axes = plt.subplots(1, 3, figsize=(15, 5))
-
-    # Rohbild + Mittelpunkte
-    axes[0].imshow(display)
-    axes[0].plot(pred_cx, pred_cy, 'b+', ms=15, mew=2, label='Modell')
-    if gt_cx is not None:
-        axes[0].plot(gt_cx, gt_cy, 'r+', ms=15, mew=2, label='Holland GT')
-        dev = np.sqrt((pred_cx-gt_cx)**2+(pred_cy-gt_cy)**2)
-        axes[0].set_title(f'Mittelpunkte | Dev={dev:.2f}px')
-    else:
-        axes[0].set_title('Rohbild + Mittelpunkt')
-    axes[0].legend(fontsize=8)
-    axes[0].axis('off')
-
-    # Maske
-    axes[1].imshow(mask, cmap='gray')
-    axes[1].plot(pred_cx, pred_cy, 'b+', ms=15, mew=2)
-    axes[1].set_title('Segmentierungsmaske')
-    axes[1].axis('off')
-
-    # Overlay
-    if mask.max() <= 1:
-        mask_255 = (mask * 255).astype(np.uint8)
-    else:
-        mask_255 = mask.astype(np.uint8)
-    green = np.zeros_like(display)
-    green[mask_255 > 0] = [0, 180, 0]
-    overlay = cv2.addWeighted(display, 0.65, green, 0.35, 0)
-    axes[2].imshow(overlay)
-    axes[2].plot(pred_cx, pred_cy, 'b+', ms=15, mew=2, label='Modell')
-    if gt_cx is not None:
-        axes[2].plot(gt_cx, gt_cy, 'r+', ms=15, mew=2, label='Holland')
-    axes[2].set_title('Overlay')
-    axes[2].legend(fontsize=8)
-    axes[2].axis('off')
-
-    plt.tight_layout()
-    if save_path:
-        plt.savefig(save_path, dpi=120, bbox_inches='tight')
-    plt.close()
-    return overlay

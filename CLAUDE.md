@@ -20,219 +20,194 @@ This thesis develops faster alternatives that match or exceed Holland's accuracy
 
 ## Current Phase
 
-Validate both methods as-is on real bearing images. Do not modify algorithms before confirming they work.
+Baseline (Holland ground truth vs. Ouellet vs. Yang, as-is) ist validiert und mit Christiane abgestimmt (30.07.2026). Phase 7 (APMT-Domänenadaption) ist freigegeben und bereits umgesetzt — siehe Yang-Reproduktion (T1–T10) und Mixed-Ansatz Stabilitätsexperiment (T11–T18). Aktueller Fokus: reale Mixed-Ansatz-Trainingsläufe (siehe Open TODOs).
 
 **Open TODOs (priority order):**
 - [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline). ✅ D-1 Fehlerkarte erledigt (01.07.2026) – `diagnostics/error_map.py`.
-- [ ] **DEFERRED (bis Christiane)** – APMT-Code + APMT-Decisions NICHT vor validiertem Baseline (CLAUDE.md „Do NOT: Phase 7")
+- [x] **DEFERRED (bis Christiane)** ✅ Erledigt (30.07.2026) – APMT-Code ist implementiert (Yang-Reproduktion T1–T10, Mixed-Ansatz T11–T18) und die Baseline ist mit Christiane abgestimmt. Der zugehörige Do-NOT-Block „Phase 7 vor Baseline-Validierung" wurde aufgehoben (siehe Do NOT-Sektion) und die „Current Phase"-Beschreibung aktualisiert.
  - [ ] V6 - **Kontaktstellenanalyse (DEFERRED)** – Winkelabhängige Fehleranalyse Ouellet vs. Holland aus Ellipsenparametern; nach Zwischenkolloquium
+- [x] **BASE_TIF_DIR zeigt auf nicht mehr existierenden Pfad** ✅ Erledigt (30.07.2026) – `paths.py:BASE_TIF_DIR` zeigte auf `Ausgewertete_Bilder/GMNS_mit ZhouWerten`, das seit der T11-Vorbereitung nicht mehr existiert (Aufnahme-Ordner liegen flach direkt unter `Ausgewertete_Bilder/`). Fix: `BASE_TIF_DIR = BASE_DIR / "Ausgewertete_Bilder"` (identisch zu `AUFNAHMEN_DIR`, das jetzt als Alias auf `BASE_TIF_DIR` definiert ist statt einen zweiten Literal-Pfad zu pflegen). Verifiziert: alle 7 `RECORDINGS[x]['path']`/`mat_path` lösen wieder korrekt auf (`Evaluation/Data`-Struktur pro A–G-Ordner war unverändert vorhanden, kein weiterer Code-Fix nötig), volle Test-Suite (106 Tests) grün. Auch stale Doku-Referenzen auf den alten Pfad bereinigt (`Key Configuration`-Tabelle, `diagnose_teacher.py`-Docstring/-Usage-Beispiel).
+- [x] **CLAUDE.md Directory Structure/Data Flow veraltet** ✅ Erledigt (30.07.2026) – Directory Structure um `build_registry.py`, `validate_mat.py`, `datensplit.py`, `run_apmt_eval.py`, `run_mixed_apmt.py`, `Validierung/validierung.py`, `Yang_Algorithmus/tools/build_target_test_manifests.py`, `MaterializedSplitDataset` (dataset.py) und `mask_to_center()`/`batch_centroid_deviation()` (evaluate.py) ergänzt; neue Data-Flow-Sektion „Mixed-Ansatz Split-Kontrakt (T11–T18)" hinzugefügt.
+- [ ] **Mixed-Ansatz: reale Trainingsläufe stehen noch aus** (29./30.07.2026) – T11-T18 haben die komplette Infrastruktur gebaut (Registry → Validierung → Split-Strategien → Training auf Split-Kontrakt → Monitoring → Auswertung), aber noch keinen echten Checkpoint erzeugt. `run_mixed_apmt.py materialize` + `train --init_seed 1/2 --patience 30` sind vorbereitet und sollen als nächstes laufen (Split: 10 Source/120 Target/5 Val pro Ordner, 9 valide Ordner).
 
- **ToDos Mixed Ansatz**
-
-**MIXED-ANSATZ: Stabilitäts-Kontrollexperiment über alle Aufnahmen**
---------------------------------------------------------------
-- [ ] **T11: Aufnahmen-Registry** – `aufnahmen_registry.csv` für alle 16 Aufnahmen; erweitert RECORDINGS in paths.py, dokumentiert Original-mat-Zuordnung.
-- [ ] **T12: mat-Validierungs-Gate** – Zhou-Parameter- + Plausibilitätscheck (tif-Anzahl vs. mat-Einträge) via EvalParams.from_mat(); schreibt valide-Flag in Registry. Pflicht vor jedem Split.
-- [ ] **T13: paths.py Konvention** – get_aufnahme(kurz_id): tif nur aus Aufnahme-Ordner, mat nur aus mat/{name}.mat; Registry-basiert.
-- [ ] **T14: datensplit.py** – Strategy-Pattern (split_transfer, split_mixed) als Wrapper um select_frames()/select_target_split() (DD#54); materialisiert Splits + split_manifest.csv.
-- [ ] **T15: Training auf materialisierten Split umstellen** – training_apmt.py konsumiert Split-Ordner statt Laufzeit-Selektion; Regressionscheck gegen T10-Dateilisten; DD#58-Sync aller Downstream-Konsumenten auf Manifest.
-- [ ] **T16: Val-Monitoring + zentrale Zentrums-Funktion** – Mittelpunktabweichung pro Epoche als zweite TensorBoard-Kurve; Checkpoint-Kriterium bleibt Val-IoU; eine mask_to_center()-Implementierung für Val/Test/Supervised/APMT.
-- [ ] **T17: Supervised SAM-UNet auf Split-Kontrakt** – konsumiert denselben materialisierten Split, identische Checkpoint-Selektion und Monitoring wie APMT (Ablation-Fairness).
-- [ ] **T18: Test-Auswertung per Aufnahme + APMT-Eval-Runner** – Mittelpunktabweichung vs. Holland auf Test-Rest, per Kurz-ID aufgeschlüsselt; führt den bestehenden offenen TODO „APMT-Eval-Runner fehlt" mit aus.
-
-- [ ] **APMT-Eval-Runner fehlt** – `run.py:run_apmt()` ruft nach dem Training (anders als `run_supervised()`) keine CSV-Export/Auswertung auf. Es gibt noch kein Pendant zu `run_yang_eval.py` für APMT-Checkpoints, das systematisch `mittelpunkt_csv.py --method apmt --eval_frame_set @target_test_split` für alle Target-Aufnahmen aufruft. Bis dahin ist `self.target_test_image_ids` (aus `training_apmt.py`) nur manuell nutzbar. DEFERRED analog zu APMT allgemein (bis Christiane).
-
-
-**YANG-REPRODUKTION: APMT auf Yangs Originalsetup umstellen**
---------------------------------------------------------------
-- [ ] **T10: 4 Runs konfigurieren und starten** – Konfiguriert + gestartet (`--experiment_tag yang_repro`, DD#57): A→B seed1 läuft (Epoche ~414/600 zum Zeitpunkt der Archivierung 28.07.2026), A→B seed2 / B→A seed1 / B→A seed2 folgen sequentiell danach (verkettet, brechen bei Fehler ab statt weiterzulaufen). Noch nicht abgeschlossen — Status in `Yang_Algorithmus/experiments/sam_unet_apmt_yang_repro/logs/_chain.log`.
-
-
----
-### T11: Aufnahmen-Registry
-Problem: 16 Aufnahme-Ordner mit uneinheitlicher Historie; mat-Dateien wurden
-      manuell nach mat/{aufnahme_name}.mat kopiert+umbenannt. Zuordnung
-      Original ↔ Kurz-ID existiert nur implizit. paths.py hat bereits ein
-      RECORDINGS-Mapping (DD#49) – Registry muss es erweitern, nicht duplizieren.
-Task: aufnahmen_registry.csv unter /Ausgewertete_Bilder/ mit Spalten:
-      kurz_id, original_ordner, original_mat_filename, mat_pfad,
-      n_frames_tif, valide (leer, befüllt T12), kommentar.
-      Für Ordner mit noch vorhandenem /Evaluation/Data/: Original-mat-Namen
-      per Skript rekonstruieren (Abgleich Dateigröße/Hash gegen mat/-Kopie);
-      Rest manuell nachtragen (User). RECORDINGS aus der Registry ableiten
-      oder konsistent halten – eine Wahrheitsquelle, kein Parallelbestand.
-Affected files: neu: aufnahmen_registry.csv, build_registry.py; paths.py (RECORDINGS)
-Test: 16 Zeilen; jede mat_pfad-Datei existiert; keine kurz_id doppelt;
-      RECORDINGS und Registry widerspruchsfrei.
+**ToDOs - Post Processing**
+- [x] **ConvexHull durch Raw Contour ersetzen (Postprocessing)** ✅ Erledigt (30.07.2026) – `centroid.extract_ring_contour()` nutzt jetzt `max(contours, key=cv2.contourArea)` direkt statt `cv2.convexHull()`; DD#6 aktualisiert; `Yang_Algorithmus/tests/test_centroid.py` neu (5 Tests). **Alle bestehenden K1-Ergebnisse sind invalidiert und müssen neu evaluiert werden.**
+- [x] **Boundary IoU in Test-Eval integrieren** ✅ Erledigt (30.07.2026) – `fill_outer_contour()`/`boundary_iou()` in evaluate.py, in `evaluate_recording_cross_domain()` eingehängt (neue Spalten `boundary_iou`/`single_contour` in der per-Frame-CSV, `inference_ms` unverändert), DD#70. `Yang_Algorithmus/tests/test_evaluate_boundary_iou.py` neu (7 Tests).
+- [x] **centroid_dev_std in Aggregation** ✅ Erledigt (30.07.2026) – centroid_dev_std existierte in beiden Skripten bereits (unter leicht anderem Namen, siehe DD#71); tatsächlich neu ergänzt: `boundary_iou_avg` in `aggregate_yang.py` (aus per-Frame-CSV, DD#70) und `aggregate_ouellet.py` (Schema-Konsistenz, aktuell leer mangels Quelldaten). Tests: `Validierung/tests/test_aggregate_yang.py`, `Validierung/tests/test_aggregate_ouellet.py`.
+- [x] **Full-Recording Eval-Modus** ✅ Erledigt (30.07.2026) – neues Skript `Yang_Algorithmus/tools/eval_full_recording.py` (DD#72), wiederverwendet `mittelpunkt_csv.py`s Inferenz-Infrastruktur, Dateiname endet auf `_full.csv`. Test: `Yang_Algorithmus/tests/test_eval_full_recording.py` (4 Tests).
+- [ ] aggregate_yang.py Kontaminationsschutz — Glob-Pattern so anpassen, dass _full-CSVs nicht in die K1-Aggregation einfließen.
+- [ ] Orbit-Plot-Skript erstellen — Eigenständiges Skript: eine Aufnahme pro Aufruf, Farbverlauf über frame_nr, Holland neutral in Grau.
 
 ---
 
-### T12: mat-Validierungs-Gate
-Problem: mat-Dateien wurden manuell umbenannt – eine Vertauschung crasht
-      nicht, sondern erzeugt still falsche Labels, die als „instabile
-      Betriebsbedingung" fehlinterpretiert würden. Zhou-Parameter-Vorhandensein
-      über alle 16 Ordner ungeprüft.
-Task: validate_mat.py, pro Registry-Eintrag: (a) mat ladbar via
-      EvalParams.from_mat() (NIE mat_loader.py direkt – Do-NOT-Regel),
-      (b) Zhou-Parameter vorhanden, (c) Plausibilität: Anzahl tif-Frames
-      vs. Anzahl mat-Einträge (Toleranzregel explizit definieren und
-      dokumentieren). Ergebnis → Spalte valide. datensplit.py konsumiert
-      ausschließlich valide==True; n dynamisch abgeleitet.
-      Harter Gate: Split-Erzeugung verweigert Lauf bei fehlendem/veraltetem
-      Validierungsergebnis.
-Affected files: neu: validate_mat.py; schreibt aufnahmen_registry.csv
-Test: Läuft über alle 16 Ordner ohne Crash; Testfall mit bewusst
-      vertauschter mat-Datei wird als invalide erkannt.
+### ConvexHull durch Raw Contour ersetzen (Postprocessing) — ERLEDIGT 30.07.2026
+Problem: centroid.extract_centroid_from_mask() verwendet cv2.convexHull()
+    auf der RETR_EXTERNAL-Kontur vor dem Ellipsenfit. Die konvexe
+    Hülle erzeugt einen systematischen Auswärts-Bias (False Positives
+    werden voll mitgenommen, Einbuchtungen überbrückt). Bei guter
+    Segmentierung (IoU >95%) ist dieser Bias die dominante
+    Fehlerquelle statt Schutzmaßnahme.
+Task:
+1. In centroid.extract_centroid_from_mask():
+    - cv2.convexHull()-Aufruf entfernen
+    - Größte Kontur aus cv2.findContours(RETR_EXTERNAL,
+    CHAIN_APPROX_NONE) direkt an cv2.fitEllipseDirect übergeben
+    - Konturauswahl: max(contours, key=cv2.contourArea)
+    (bereits vorhanden, nur Hull-Schritt entfällt)
+    - Mindestpunktzahl für fitEllipseDirect (>=5) als Guard
+    beibehalten
+2. Degenerate Fälle: Verhalten unverändert — leere Maske /
+    keine Kontur → (None, None), konsistent zu mask_to_center()
+3. DD#6 in CLAUDE.md aktualisieren: "äußere Kontur direkt
+    (ohne ConvexHull)" statt "ConvexHull → fitEllipseDirect"
+4. WICHTIG: Alle bestehenden K1-Ergebnisse werden durch diese
+    Änderung invalidiert. Nach Implementierung müssen alle
+    Evaluationen (Supervised + APMT, alle Aufnahmen) neu
+    durchlaufen werden.
+Affected files: Yang_Algorithmus/centroid.py,
+    CLAUDE.md (DD#6 Formulierung)
+Test: Synthetischer Test — perfekte Ringmaske: Ergebnis identisch
+    zu ConvexHull-Variante (konvexe Kontur, Hull ist No-Op).
+    Ringmaske mit 1px-Einbuchtung: Raw Contour liefert leicht
+    anderen Zentroid als ConvexHull (Bias-Differenz messbar).
+    Ringmaske mit 1px-Vorsprung: Raw Contour Zentroid näher
+    am wahren Zentrum als ConvexHull-Variante.
+    
+---
+
+### Boundary IoU in Test-Eval integrieren — ERLEDIGT 30.07.2026
+Problem: Region-IoU kann Kontur-Wackeln verdecken, das über den
+      Ellipsenfit die Zentroid-Präzision beeinflusst. Boundary IoU
+      (d=1px) diagnostiziert gezielt die Außenkontur-Qualität.
+Task:
+  1. Neue Hilfsfunktion in evaluate.py:
+     fill_outer_contour(mask) -> filled_disc
+       - cv2.findContours(mask, RETR_EXTERNAL, CHAIN_APPROX_NONE)
+       - Größte Kontur auswählen (nach cv2.contourArea)
+       - cv2.drawContours(..., thickness=cv2.FILLED) -> gefüllte Scheibe
+       - Rückgabe: (filled_disc, n_contours)
+       - Degenerate Fälle (leere Maske / keine Kontur): return (None, 0)
+  2. Neue Funktion boundary_iou(pred_mask, gt_mask, d=1) -> (float, bool):
+       - Beide Masken via fill_outer_contour() zur Scheibe konvertieren
+       - Boundary-Streifen: morphologische Erosion (disk d=1px),
+         XOR mit Original -> 1px-Rand
+       - IoU nur auf den Boundary-Pixeln berechnen
+       - Rückgabe: (boundary_iou_value, single_contour_flag)
+       - single_contour: True wenn n_contours der Pred-Maske == 1,
+         False wenn > 1
+       - Degenerate (eine oder beide Masken None): return (NaN, False)
+  3. In evaluate_recording_cross_domain() einhängen:
+       - Pro Frame boundary_iou() aufrufen (nach argmax, vor/nach
+         Ellipsenfit — Reihenfolge egal, ist unabhängig)
+       - Neue Spalten in per-Frame B5-CSV: boundary_iou, single_contour
+       - DD#36-Zeitmessung (inference_ms) NICHT beeinflussen —
+         boundary_iou-Berechnung läuft außerhalb des gemessenen Blocks
+  4. Auflösung: 512×512 (Netzwerk-Output, konsistent zum Ellipsenfit)
+  5. GT-Symmetrie: Holland-Ringmaske wird identisch via
+     fill_outer_contour() behandelt — beide Seiten gleich
+Affected files: Yang_Algorithmus/evaluate.py
+Test: Synthetischer Test: perfekte Ringmaske vs. um 1px verschobene
+      Ringmaske -> boundary_iou < 1.0, single_contour=True.
+      Leere Maske -> (NaN, False). Fragmentierte Maske (2 Konturen)
+      -> single_contour=False, boundary_iou berechnet auf größter.
+      Bestehende inference_ms-Werte unverändert (Diff-Check).
 
 ---
 
-### T13: paths.py auf flache Konvention umstellen
-Problem: Bisherige Pfadlogik erwartet teils Aufnahme_Ordner/Evaluation/Data/;
-      Struktur existiert nicht überall. Neue Struktur: tif direkt im
-      Aufnahme-Ordner, mat unter mat/{aufnahme_name}.mat.
-Task: get_aufnahme(kurz_id) → (frames_dir, mat_path), Registry-basiert.
-      Frames-Listing filtert strikt auf *.tif, ignoriert Unterordner/
-      Fremddateien ohne Fehler. Alte Evaluation/Data-Pfadlogik deprecaten.
-      Keine hartkodierten Pfade außerhalb paths.py (Do-NOT-Regel).
-Affected files: paths.py
-Test: Jede valide kurz_id liefert existierende Pfade; Ordner mit
-      Rest-Unterordnern liefern korrekte tif-Liste.
+### centroid_dev_std in Aggregation — ERLEDIGT 30.07.2026
+Problem: Aggregierte CSVs enthalten avg/min/max der Mittelpunkt-
+      abweichung, aber keine Streuung — die Präzision (nicht nur
+      Genauigkeit) ist für die Käfigorbit-Frage entscheidend.
+Task:
+  1. aggregate_yang.py: neue Spalte centroid_dev_std (np.std der
+     per-Frame centroid_dev_mm-Werte über alle Frames einer Aufnahme,
+     pro Run). Im 36-Spalten-Schema: centroid_dev_mm_std einfügen
+     (analog zu bestehenden _avg/_min/_max-Spalten).
+  2. aggregate_ouellet.py: analog centroid_dev_mm_std einfügen
+     (14-Spalten-Schema erweitern).
+  3. Neue Spalte boundary_iou_avg in beide Aggregations-Skripte
+     aufnehmen (Mittelwert der per-Frame boundary_iou-Werte,
+     NaN-Frames ignoriert).
+Affected files: Validierung/aggregate_yang.py,
+      Validierung/aggregate_ouellet.py
+Test: Aggregierte CSV enthält neue Spalten; Werte plausibel
+      (std > 0, boundary_iou_avg im Bereich [0, 1]).
 
 ---
 
-### T14: datensplit.py mit Strategy-Pattern
-Problem: Zwei Experimente (Transfer, Mixed) mit identischem Trainingssetup,
-      unterschiedlicher Dateiselektion. Selektion darf nicht im Training
-      leben; Ablation braucht beweisbar identische Daten. DD#54 verbietet
-      einen dritten RNG-Mechanismus.
-Task: datensplit.py:
-      - EINHEITLICHER Mechanismus: ausschließlich select_frames()/
-        select_target_split() (DD#54, choice-basiert). split_dataset()
-        für neue Splits deprecated (Kommentar im Code + DD-Eintrag bei
-        Archivierung).
-      - split_transfer(source_id, target_id, seed): ruft bestehende
-        Funktionen mit identischen Parametern wie training_apmt.py auf
-        → bit-identisch zu T10-Läufen.
-      - split_mixed(seed): pro validem Ordner dieselben Primitiven;
-        Quoten als absolute Zahlen pro Ordner (n=16: 4 Source / 63 Target /
-        2 Val, Rest → Test → 64/1008/32 gesamt). Disjunktheit strukturell
-        (eine Ordnung pro Ordner, Rollen als disjunkte Slices) +
-        assert_disjoint-Prüfung analog DD#55 über alle vier Rollen.
-      - Bad-Frame-Filterung (bestehende Funktion) VOR Selektion.
-      - Masken-Generierung (bestehende generische Funktion) für Source+Val.
-      - materialize(): Kopie mit Herkunfts-Prefix ({kurz_id}_frame_{nr}.tif),
-        Output-Kontrakt: out_dir/source/ (Frames+Masken), target/ (Frames),
-        val/ (Frames+Masken), test/ als Manifest-Referenzen (kein
-        Massenkopieren); split_manifest.csv: original_pfad, kurz_id, rolle,
-        neuer_name, seed, strategie.
-      - frame_selection_seed=42 fest je Experiment; Trainings-Seed separat.
-Affected files: neu: datensplit.py; nutzt paths.py, Registry,
-      Filter-/Maskenfunktionen, select_frames()/select_target_split()
-Test: Zwei Läufe gleicher Seed → identisches Manifest (Diff leer);
-      kein Frame in zwei Rollen; Mixed liefert exakt 64/1008/32 bei n=16;
-      split_transfer-Manifest == Dateilisten eines T10-Laufs bei
-      gleichem Seed.
+### Full-Recording Eval-Modus (Orbit-Daten) — ERLEDIGT 30.07.2026
+Problem: Bestehende Test-Eval-CSVs decken nur den Test-Split ab
+      (~250 Frames). Für qualitative Käfigorbit-Visualisierungen
+      (stabil/Rasseln/Tickling) werden alle validen Frames benötigt.
+Task:
+  1. Neues Skript oder Erweiterung des APMT-Eval-Runners (T18):
+     --full-recording Flag (oder eigenständiges Skript, z.B.
+     eval_full_recording.py)
+  2. CLI-Argumente:
+     - --checkpoint: voller Pfad zum best_model.pt (Teacher)
+     - --recording: Aufnahme-Buchstabe (A–G, via RECORDING_LETTERS)
+     - --output-dir: Zielverzeichnis für CSV
+  3. Ablauf:
+     - Alle validen Frames der Aufnahme laden (metadata.csv,
+       flag='OK', KEIN Split — alle Frames)
+     - Teacher-Modell laden, Inferenz auf 512×512
+     - argmax → fill_outer_contour() → cv2.fitEllipseDirect → Zentroid
+     - CSV-Output: frame_nr, x_center, y_center, inference_ms
+     - Dateiname: {Aufnahme}_{method}_run_{run_index}_full.csv
+       (Suffix _full ist Pflicht)
+  4. Kein K1-Vergleich, kein Holland-Join — reine Vorhersagedaten
+Affected files: neues Skript (z.B. Yang_Algorithmus/eval_full_recording.py
+      oder Validierung/eval_full_recording.py), Yang_Algorithmus/evaluate.py
+      (Import fill_outer_contour, mask_to_center)
+Test: CSV enthält alle flag='OK'-Frames der Aufnahme (nicht nur
+      Test-Split); Dateiname endet auf _full.csv; Frameanzahl
+      stimmt mit metadata.csv flag='OK'-Count überein.
 
 ---
 
-### T15: training_apmt.py auf materialisierten Split + DD#58-Sync
-Problem: training_apmt.py selektiert Frames zur Laufzeit
-      (build_source_train_loader/build_target_val_loader, DD#51/52).
-      Mind. 5 Downstream-Konsumenten berechnen den Split unabhängig nach
-      (DD#58) – bekannte Leckage-Fehlerklasse. Materialisierter Split
-      löst das strukturell: eine Wahrheitsquelle auf Platte.
-Task: - training_apmt.py erhält Split-Ordner-Pfad; source/, target/, val/
-        werden direkt gelesen, keine zweite Selektionsstufe
-        (n_source_frames-Pfad wird obsolet, crop_config-Assert nach
-        DD#29/51 beibehalten).
-      - DD#58-Merksatz ausführen: grep -rn "train_count=1000\|
-        target_test_split\|split_dataset" --include="*.py" . – ALLE
-        Treffer (mittelpunkt_csv.py, run_yang_eval.py,
-        validierung_drei_methoden.py, diagnose_teacher.py,
-        analyze_inference_ellipsefit.py) auf Manifest-Lesen umstellen.
-      - Regressionscheck: split_transfer-Dateilisten vs. tatsächliche
-        T10-Lauf-Frame-IDs (aus Logs/Config) diffen; Ergebnis in
-        claude_log.md. Refactor erst nach bestandenem Check freigegeben.
-Affected files: training_apmt.py, datensplit.py, mittelpunkt_csv.py,
-      Validierung/run_yang_eval.py, Validierung/validierung_drei_methoden.py,
-      diagnose_teacher.py, tools/analyze_inference_ellipsefit.py, claude_log.md
-Test: Diff leer; Kurzlauf (wenige Epochen) startet fehlerfrei auf
-      materialisiertem Split; grep zeigt keine verbliebene
-      Laufzeit-Split-Berechnung in Konsumenten.
+### aggregate_yang.py Kontaminationsschutz
+Problem: _full-CSVs dürfen nicht in die K1-Aggregation einfließen,
+      da sie alle Frames enthalten (inkl. Train/Val).
+Task:
+  1. Glob-Pattern in aggregate_yang.py prüfen und sicherstellen,
+     dass *_full.csv explizit ausgeschlossen wird.
+  2. Konkret: nach dem Glob ein Filter
+     [f for f in files if not f.stem.endswith('_full')]
+     oder äquivalent.
+  3. Kommentar im Code: warum _full ausgeschlossen wird.
+Affected files: Validierung/aggregate_yang.py
+Test: _full.csv in Ergebnis-Ordner legen, aggregate_yang.py
+      laufen lassen → CSV wird ignoriert, Aggregation unverändert.
 
 ---
 
-### T16: Val-Monitoring Mittelpunkt + zentrale mask_to_center()
-Problem: Val-IoU zeigt nicht, ob die Zielmetrik (Käfigmittelpunkt, K1)
-      sich verbessert. Getrennte Zentrums-Implementierungen würden
-      Vergleichbarkeit zerstören (ConvexHull-Bias-Frage offen).
-Task: Eine Funktion mask_to_center(pred_mask) → (x, y) an zentraler
-      Stelle (evaluate.py oder neu postprocessing.py); bestehende Methode
-      beibehalten (argmax-Maske gemäß DD#50 als Input), bewusst einzige
-      Austauschstelle für spätere Postprocessing-Iterationen.
-      Val-Loop: pro Epoche mittlere Mittelpunktabweichung vs. Holland
-      auf Val-Frames als zweite TensorBoard-Kurve.
-      Checkpoint-Kriterium bleibt Val-IoU (DD#51-Mechanik unverändert).
-      Divergenz beider Kurven = Befund, kein Bug.
-Affected files: training_apmt.py (Val-Loop), evaluate.py bzw. neu
-      postprocessing.py, training.py (Supervised-Val analog)
-Test: TensorBoard zeigt beide Kurven; Val- und Test-Pfad importieren
-      dieselbe Funktion (ein Importpfad, grep-verifiziert).
-
----
-
-### T17: Supervised SAM-UNet auf Split-Kontrakt
-Problem: Ablation Supervised vs. APMT nur fair bei identischen Daten,
-      identischer Checkpoint-Selektion, identischem Monitoring.
-      Bestehendes Supervised-Skript (training.py) nutzt altes Setup
-      (get_dataloaders, Source-Val).
-Task: Supervised-Training konsumiert denselben materialisierten Split:
-      source/ als Training, val/ zur Checkpoint-Selektion via Val-IoU,
-      loggt IoU + Mittelpunktabweichung via mask_to_center() (T16).
-      Läuft mit denselben Trainings-Seeds wie APMT (inkl. seed2 –
-      bekannte Init-Sensitivität mittesten).
-Affected files: training.py bzw. Supervised-Pfad in run.py
-Test: Supervised- und APMT-Lauf auf demselben Split-Ordner referenzieren
-      identische Source-Dateien (Manifest-Abgleich).
-
----
-
-### T18: Test-Auswertung per Aufnahme + APMT-Eval-Runner
-Problem: Kernbefund des Mixed-Experiments ist Stabilität über
-      Betriebsbedingungen – Aggregate verdecken einbrechende Ordner.
-      Holland ist auf Bad Frames selbst fehlzentriert. Zudem existiert
-      der offene TODO „APMT-Eval-Runner fehlt" (kein Pendant zu
-      run_yang_eval.py für APMT-Checkpoints) – wird hier miterledigt.
-Task: Eval-Runner für APMT-Checkpoints (Pendant zu run_yang_eval.py,
-      nutzt SUMMARY_COLS/append_summary_row aus evaluate.py, DD#49):
-      Mittelpunktabweichung Prediction vs. Holland auf Test-Frames aus
-      split_manifest.csv, Bad Frames ausgeschlossen (Anzahl pro Ordner
-      dokumentiert). Ausgabe: pro kurz_id Median/Mittel/Max + Verteilung,
-      Gesamtaggregat, Delta Supervised vs. APMT pro Ordner.
-      Diagnose-Entscheidungsdiagramm im Log referenzieren:
-      Kollaps trotz Mixed → APMT-Mechanik; kein Kollaps + gute Werte →
-      Transfer-Setting war Ursache; kein Kollaps, Supervised gleichauf →
-      Mean-Teacher trägt nichts bei.
-Affected files: evaluate.py, neu: run_apmt_eval.py (o.ä.),
-      Validierung/validierung.py
-Test: Für jeden validen Ordner eine Ergebniszeile; ausgewertete Frames +
-      ausgeschlossene Bad Frames = Test-Gesamtzahl laut Manifest.
-
----
-### T10: 4 Runs konfigurieren und starten
-Problem: Yang-Reproduktionsexperiment braucht 4 Runs.
-Task: Run-Konfigurationen erstellen:
-      - A→B seed1, A→B seed2
-      - B→A seed1, B→A seed2
-      Parameter: n_source_frames=60, n_target_val_frames=30, 
-      epochs=600, batch_size=2, checkpoint_every=10,
-      frame_selection_seed=42
-      --resume NICHT setzen (from-scratch Training).
-Affected files: run-Skripte oder CLI-Aufrufe
-Test: Alle 4 Runs starten fehlerfrei, Logs zeigen korrekte Frame-Counts 
-      (60 Source, 1000 Target-Train, 30 Target-Val).
-
----
+### Orbit-Plot-Skript erstellen
+Problem: Qualitative Visualisierung des Käfigverhaltens je Aufnahme
+      benötigt zeitaufgelöste Orbit-Darstellung (Teacher vs. Holland).
+Task:
+  1. Neues Skript: Validierung/plot_orbit.py (eigenständig,
+     NICHT in plot_results.py integrieren)
+  2. CLI-Argumente:
+     - --recording: Aufnahme-Buchstabe (A–G)
+     - --yang-csv: Pfad zur _full.csv (Teacher-Vorhersage)
+     - --mat-file: Pfad zur evalParam.mat (Holland-Referenz)
+     - --output: Output-Pfad für SVG/PNG
+  3. Plot-Spezifikation:
+     - Scatterplot: x = x_center, y = y_center (px, 512er-Koordinaten)
+     - Teacher-Punkte: Farbverlauf über frame_nr (-1500 → +1500),
+       Colormap z.B. viridis, Colorbar mit Frame-Achse
+     - Holland-Punkte: einheitlich grau, alpha ~0.3, als Referenz
+     - Lagerzentrum: großer schwarzer Marker (aus .mat,
+       x_bearing_center / y_bearing_center)
+     - Legende: "Teacher (Mixed)" / "Referenz (Holland)"
+     - Kein Titel (konsistent mit Plot 1–3)
+     - Keine Verbindungslinien
+  4. Holland-Frames: alle validen Frames aus EvalParams
+     (nicht nur Test-Split — konsistent zu Option B)
+Affected files: neues Skript Validierung/plot_orbit.py
+Test: Output-SVG zeigt Farbverlauf (visuell prüfen);
+      Colorbar vorhanden; Holland in Grau; Lagerzentrum-Marker
+      sichtbar und größer als Scatter-Punkte.
 
 ### V6 – Kontaktstellenanalyse (DEFERRED – nach Zwischenkolloquium)
 
@@ -254,7 +229,12 @@ Test: Alle 4 Runs starten fehlerfrei, Logs zeigen korrekte Frame-Counts
 
 ```
 almahalli_thesis/
-├── paths.py                        # Central path config – ALL modules import this
+├── paths.py                        # Central path config – ALL modules import this; seit T13 zusätzlich AUFNAHMEN_DIR/AUFNAHMEN_MAT_DIR/AUFNAHMEN_REGISTRY_CSV + get_aufnahme()/list_tif_frames()/load_aufnahmen_registry() (flache Registry-Konvention, DD#61/#63)
+├── build_registry.py                # T11: erzeugt aufnahmen_registry.csv (15 Aufnahmen, kurz_id A–O) aus dem Dateisystem, ohne RECORDING_LETTERS zu erweitern (DD#61)
+├── validate_mat.py                  # T12: befüllt Registry-Spalte 'valide' (3 Kriterien: ladbar, Zhou-Ellipse vorhanden, Frame-Anzahl plausibel); Stand 30.07.2026: 9/15 valide (DD#62)
+├── datensplit.py                    # T14/T15: Strategy-Pattern Split-Erzeugung – split_transfer() (bit-identisch zu T10), split_mixed() (4-Wege-Split pro validem Ordner), compute_target_test_manifest(), materialize()/write_manifest() (DD#64/#65)
+├── run_apmt_eval.py                 # T18: Eval-Runner für den materialisierten Split-Kontrakt (Pendant zu Validierung/run_yang_eval.py, aber GT frisch aus .mat statt aus MASK_DIR-Dateien, DD#68)
+├── run_mixed_apmt.py                # T-Mixed: Launcher `materialize`/`train`/`train-supervised` für den Split-Kontrakt, additiv zu Yang_Algorithmus/run.py (DD#69)
 ├── mat_loader/
 │   ├── __init__.py                 # Re-exports EvalParams + frame_alignment public API
 │   ├── mat_loader.py               # HDF5/MATLAB .mat reader (shared)
@@ -270,18 +250,20 @@ almahalli_thesis/
 │   ├── pipeline/
 │   │   ├── __init__.py
 │   │   ├── mask_generator.py       # Phase 0: Holland .mat → binary ring masks + metadata.csv
-│   │   ├── dataset.py              # Phase 1: CageBearingDataset + UnlabeledCageDataset + split_dataset + get_dataloaders (Source-Legacy-Split)
+│   │   ├── dataset.py              # Phase 1: CageBearingDataset + UnlabeledCageDataset + split_dataset + get_dataloaders (Source-Legacy-Split); MaterializedSplitDataset(CageBearingDataset) (T15, DD#65) – liest einen flachen Split-Unterordner (materialize()-Output) statt metadata.csv/MASK_DIR
 │   │   ├── model.py                # Phase 2: SAMUNet (use_sam Flag) + MeanTeacherWrapper (EMA)
-│   │   ├── training.py             # Phase 3 (supervised): SGD + cosine LR + BCE+Dice loss
+│   │   ├── training.py             # Phase 3 (supervised): SGD + cosine LR + BCE+Dice loss; train(split_dir=...) additiv (T17, DD#67) – Checkpoint-Kriterium wechselt im split_dir-Pfad auf Val-IoU statt Val-Loss
 │   │   ├── training_utils.py       # Shared: compute_seg_loss, cosine_lr, Checkpoint-I/O, write_run_config (T-APMT-05, DD#48)
-│   │   ├── training_apmt.py        # Phase 3 (APMT/WSMT): APMTTrainer, Algorithm 1, Augmentation, build_source_train_loader/build_target_val_loader, select_frames/select_target_split, assert_disjoint_train_val (T1–T6, DD#51/#52/#54/#55)
-│   │   ├── evaluate.py             # Phase 4: Acc/Prec/Recall/F1/IoU + centroid deviation
+│   │   ├── training_apmt.py        # Phase 3 (APMT/WSMT): APMTTrainer, Algorithm 1, Augmentation, build_source_train_loader/build_target_val_loader, select_frames/select_target_split, assert_disjoint_train_val (T1–T6, DD#51/#52/#54/#55); train(split_dir=...) additiv (T15, DD#65)
+│   │   ├── evaluate.py             # Phase 4: Acc/Prec/Recall/F1/IoU + centroid deviation; mask_to_center() (dünner Wrapper um centroid.extract_centroid_from_mask()) + batch_centroid_deviation() (T16, DD#66) – einzige Val-Monitoring-Schnittstelle für Mittelpunktabweichung in training.py/training_apmt.py
 │   │   └── centroid.py             # Phase 5: Mask → ring contour (convex hull) → ellipse fit (cv2.fitEllipseDirect) → centroid
 │   ├── tools/
 │   │   ├── __init__.py
 │   │   ├── crop_selector.py        # CropSelector GUI + CropManager + confirm_crop + load_crop_for_recording
 │   │   ├── confirm_crop_all.py     # B1: Batch-Crop-Bestätigung für alle 7 Aufnahmen
+│   │   ├── build_target_test_manifests.py  # T15: erzeugt target_test_manifest.csv (nur Test-Rolle, DD#58-Migration) für alle 7 RECORDINGS via datensplit.compute_target_test_manifest()/write_manifest() (DD#65)
 │   │   ├── mittelpunkt_csv.py      # General inference: any recording → CSV; APMT Teacher + supervised compat; _get_test_split_frames (K1) + _get_target_test_split_frames (K3, DD#58)
+│   │   ├── eval_full_recording.py  # Full-Recording Inferenz (Orbit-Daten, DD#72): alle flag=='OK'-Frames, kein Split, kein Holland-Join, Dateiname endet auf _full.csv
 │   │   ├── visualisierung.py       # Checkpoint → prediction vs GT (APMT + supervised)
 │   │   ├── diagnose_teacher.py     # DIAG-1: APMT-Teacher Pseudo-Label-Diagnostik (tau_c, Precision/Recall, valid_ratio) → CSV je Checkpoint-Epoche
 │   │   ├── analyze_apmt_adaptation.py    # Reine Diagnostik: Teacher-Konfidenz/tau_c/KL-Gewichte auf Target (kein pytest)
@@ -296,7 +278,10 @@ almahalli_thesis/
 │   │   ├── test_training_utils.py  # Unit tests: compute_seg_loss, cosine_lr, Checkpoint-I/O
 │   │   ├── test_training_apmt.py   # Unit tests: APMTTrainer Augmentation + Threshold + Loss + Loader-Builder (T1–T8)
 │   │   ├── test_run.py             # Unit tests: validate_apmt_preconditions eval_mode-Routing
-│   │   └── test_mittelpunkt_csv.py # Unit tests: _load_model_from_checkpoint APMT + supervised
+│   │   ├── test_mittelpunkt_csv.py # Unit tests: _load_model_from_checkpoint APMT + supervised
+│   │   ├── test_centroid.py        # Unit tests: extract_ring_contour ohne ConvexHull (DD#6, 5 Tests)
+│   │   ├── test_evaluate_boundary_iou.py # Unit tests: fill_outer_contour()/boundary_iou() (DD#70, 7 Tests)
+│   │   └── test_eval_full_recording.py   # Unit tests: eval_full_recording.py (DD#72, 4 Tests)
 │   └── verification/
 │       ├── __init__.py
 │       ├── verify_algorithm1.py    # Verifikation Algorithm 1 (16 Checks, synthet. Daten, T-APMT-14)
@@ -326,7 +311,12 @@ almahalli_thesis/
     ├── run_yang_eval.py                # B5: Eval-Runner alle 7 Aufnahmen pro Lauf → yang_eval_summary_run{k}.csv (--method sup/apmt, DD#43)
     ├── aggregate_yang.py                # B5: Aggregation Yang-Läufe → yang_bewertungsmatrix[_apmt].csv
     ├── aggregate_ouellet.py             # Aggregation Ouellet-Ergebnisse → ouellet_bewertungsmatrix.csv (deterministisch, kein Multi-Run)
-    └── plot_results.py                  # Ergebnisvisualisierung Yang vs. Ouellet vs. Holland (liest _apmt-Tag noch nicht, DD#43)
+    ├── plot_results.py                  # Ergebnisvisualisierung Yang vs. Ouellet vs. Holland (liest _apmt-Tag noch nicht, DD#43)
+    ├── validierung.py                   # T18: Delta Supervised vs. APMT pro kurz_id – liest zwei run_apmt_eval.py-Summary-CSVs (--method sup/apmt) desselben Split-Ordners, berechnet delta_iou/delta_centroid_dev_px/mm
+    └── tests/
+        ├── __init__.py
+        ├── test_aggregate_yang.py    # Unit tests: boundary_iou_avg-Aggregation aus per-Frame-CSV (DD#71, 2 Tests)
+        └── test_aggregate_ouellet.py # Unit tests: boundary_iou_avg-Spalte, EvalParams/frame_alignment gemockt (DD#71, 3 Tests)
 ```
 
 ---
@@ -479,6 +469,48 @@ experiments/<arch>_apmt[_<tag>]/<source>_nach_<target>/run<k>_seed<s>/
 eval_summary CSVs (K1 Source + K3 Target)
 ```
 
+### Yang_Algorithmus – Mixed-Ansatz Split-Kontrakt (T11–T18)
+
+```
+Ausgewertete_Bilder/ (flache Konvention, 15 Aufnahmen)
+    ↓  build_registry.py  (T11, DD#61)
+aufnahmen_registry.csv  (kurz_id A–O, original_ordner, mat_pfad, n_frames_tif, valide="", kommentar)
+    ↓  validate_mat.py  (T12, DD#62 – 3 Kriterien: ladbar, Zhou-Ellipse vorhanden, Frame-Anzahl plausibel)
+aufnahmen_registry.csv  (Spalte 'valide' befüllt; Stand 30.07.2026: 9/15 valide)
+
+paths.get_aufnahme(kurz_id)  (T13, DD#63)  →  (frames_dir, mat_path)
+    ↓
+datensplit.py  (T14/T15, DD#64/#65)
+    │  split_transfer(source_id, target_id, seed)   – bit-identisch zu T10 (Yang-Reproduktion)
+    │  split_mixed(seed, n_source/target/val_per_folder)
+    │      → pro validem Ordner: _select_four_way_split() (Source/Target/Val/Test
+    │        aus EINER Permutation, DD#54-Methodik auf 4 Slices verallgemeinert)
+    │  compute_target_test_manifest(target_id)      – nur Test-Rolle, Pair-unabhängig (DD#58-Migration)
+    ↓
+materialize(entries, out_dir)  →  split_dir/{source,target,val}/*.tif(+*_mask.png)  +  split_manifest.csv
+write_manifest(entries, out_path)  →  target_test_manifest.csv  (T15, via tools/build_target_test_manifests.py für alle 7 RECORDINGS)
+
+split_dir/source, split_dir/val  (MaterializedSplitDataset, dataset.py, DD#65)
+    ↓  run_mixed_apmt.py materialize → train | train-supervised  (T-Mixed, DD#69)
+    │     train:            APMTTrainer.train(split_dir=...)          (T15)
+    │     train-supervised:  training.train(split_dir=...)            (T17, DD#67 – Checkpoint-Kriterium = Val-IoU)
+    ↓
+experiments/sam_unet_apmt_mixed[_<tag>]/run<k>_seed<s>/  bzw.
+experiments/sam_unet_supervised_mixed[_<tag>]/run<k>_seed<s>/
+    checkpoints/{best_model.pt, ...}  +  config.json
+
+    ↓  run_apmt_eval.py --method sup|apmt --split_dir ... --run_index k  (T18, DD#68)
+    │     GT frisch aus .mat (datensplit._load_holland_data() + generate_ring_mask()),
+    │     NICHT aus vorhandenen MASK_DIR/masks/-Dateien – funktioniert identisch für
+    │     alte (A–G) und neue (z.B. L, M) Aufnahmen. mask_to_center() (evaluate.py, DD#66)
+    │     für die Vorhersage-Zentren.
+    ↓
+yang_eval_summary_{method}_run{k}.csv  +  {kurz_id}_{method}_run{k}_perframe.csv
+
+    ↓  Validierung/validierung.py --sup_summary ... --apmt_summary ...  (T18)
+delta_sup_vs_apmt_run{k}.csv  (delta_iou, delta_centroid_dev_px/mm pro kurz_id)
+```
+
 ### Ouellet_Algorithmus
 
 ```
@@ -521,12 +553,13 @@ For method-internal import trees: read the source files directly.
 
 | Variable | Value |
 |----------|-------|
-| `BASE_TIF_DIR` | `D:/Masterthesis/Ausgewertete_Bilder/GMNS_mit ZhouWerten` |
+| `BASE_TIF_DIR` | `D:/Masterthesis/Ausgewertete_Bilder` (Fix 30.07.2026 – Aufnahme-Ordner liegen flach direkt darunter, kein `GMNS_mit ZhouWerten`-Zwischenordner mehr) |
 | `RECORDINGS` | Zentrales Dict `{Buchstabe: {name, path, class, mat_path, role}}` (T2), siehe [Recording Letter Mapping](#recording-letter-mapping-t1t7) |
 | `RECORDING_LETTERS` | `{Buchstabe: voller Name}` (T1) – SSOT für die Namen in `RECORDINGS` |
 | `ALL_RECORDINGS` | Namensliste, Source zuerst dann Targets (T3), abgeleitet aus `RECORDINGS` |
 | `MASK_DIR` | `D:/Masterthesis/Output_Data/Yang_Algorithmus` |
 | `CHECK_POINT_PATH` | `Yang_Algorithmus/checkpoints/best_model.pt` |
+| `AUFNAHMEN_DIR` | Alias auf `BASE_TIF_DIR` (T11/T13, seit dem BASE_TIF_DIR-Fix identisch) – SSOT-Basis für `get_aufnahme(kurz_id)`/`aufnahmen_registry.csv` |
 | `OUELLET_DIR` | `D:/Masterthesis/Output_Data/Ouellet_Algorithmus` |
 
 > `SOURCE_RECORDING`/`TARGET_RECORDINGS` existieren seit T3 nicht mehr (ersetzt durch `RECORDINGS`).
@@ -571,7 +604,7 @@ python -m Yang_Algorithmus.run --mode apmt --source B --target A --n_source_fram
 # frame_selection_seed (DD#54) nutzt den TrainConfig-Default 42 – kein CLI-Flag nötig, sofern unveraendert.
 
 # APMT-Teacher-Diagnostik (DIAG-1, kein pytest) – Epochen an checkpoint_every anpassen (DD#40):
-python -m Yang_Algorithmus.tools.diagnose_teacher --run_dir Yang_Algorithmus/experiments/sam_unet_apmt_yang_repro/A_nach_B/run1_seed1 --target_tif_dir "D:/Masterthesis/Ausgewertete_Bilder/GMNS_mit ZhouWerten/GMNS_6_5k_127N_noAir_norattle_001_OK" --epochs 10 100 300 600
+python -m Yang_Algorithmus.tools.diagnose_teacher --run_dir Yang_Algorithmus/experiments/sam_unet_apmt_yang_repro/A_nach_B/run1_seed1 --target_tif_dir "D:/Masterthesis/Ausgewertete_Bilder/GMNS_6_5k_127N_noAir_norattle_001_OK" --epochs 10 100 300 600
 # Output: <run_dir>/diagnose_teacher.csv
 
 # Export centroids CSV (B4: --recording überspringt Dialog; --eval_frame_set filtert frame_nrs)
@@ -652,7 +685,7 @@ python Validierung/validierung_holland_ouellet.py
 ~12%). Der alte Wert 6.25 war reaktiver Workaround für die 1024→512-Resize-
 Imbalance und ist obsolet. Retrain nutzt 1.0.
 
-6. **Centroid extraction: outer contour (convex hull) → ellipse fit via `cv2.fitEllipseDirect` (Fitzgibbon-Pilu-Fisher 1999).** `extract_centroid_from_mask()` gibt `(cx, cy, a, b, angle_deg)` zurück; `mittelpunkt_csv.py` schreibt alle fünf Werte in die CSV. Frühere Design-Entscheidung sah einen algebraischen Kreisfit (SVD) mit späterer Ellipsenfit-Migration vor — die Migration ist bereits umgesetzt, kein offener Punkt mehr.
+6. **Centroid extraction: äußere Kontur direkt (ohne ConvexHull) → ellipse fit via `cv2.fitEllipseDirect` (Fitzgibbon-Pilu-Fisher 1999).** Revidiert 30.07.2026 (Postprocessing-Fix): `centroid.extract_ring_contour()` übergab vorher `cv2.convexHull()` über ALLE `RETR_EXTERNAL`-Konturen (`vstack` über sämtliche Fragmente vor dem Hull) an `fitEllipseDirect` — dieser Auswärts-Bias nahm False-Positive-Blobs voll mit und überbrückte Einbuchtungen und war bei guter Segmentierung (IoU >95%) die dominante Fehlerquelle statt Schutzmaßnahme. Fix: `max(contours, key=cv2.contourArea)` (größte Kontur, bereits vorhanden) wird direkt an `fitEllipseDirect` übergeben, kein Hull-Schritt mehr — verwirft isolierte False-Positive-Blobs vollständig (kleiner als die Hauptkontur) statt sie in die Fläche einzubeziehen. `extract_centroid_from_mask()` gibt weiterhin `(cx, cy, a, b, angle_deg)` zurück; `mittelpunkt_csv.py` schreibt alle fünf Werte in die CSV. Degenerate Fälle (leere Maske/keine Kontur → `(None, None, None, None, None)`) unverändert, konsistent zu `evaluate.mask_to_center()` (DD#66). Test: `Yang_Algorithmus/tests/test_centroid.py` (perfekte Kreismaske: Hull war No-Op, Ergebnis unverändert; konkave Einbuchtung: Raw Contour weicht messbar vom alten Hull-Ergebnis ab; isolierter FP-Blob: neuer Zentroid näher am wahren Mittelpunkt als die alte Hull-Variante). **WICHTIG:** Alle bestehenden K1-Ergebnisse (Supervised + APMT, alle Aufnahmen) sind durch diese Änderung invalidiert und müssen neu evaluiert werden. Frühere Design-Entscheidung sah einen algebraischen Kreisfit (SVD) mit späterer Ellipsenfit-Migration vor — die Migration ist bereits umgesetzt, kein offener Punkt mehr.
 
 7. **`run.py` as entry point** with `if __name__ == '__main__':` guard for Windows multiprocessing compatibility. The `__main__` block always passes `--resume str(CHECK_POINT_PATH)` und ist LAUF-spezifisch, nie global
 --resume darf NUR auf experiments/<exp>/run<k>_seed<s>/checkpoints/ zeigen,
@@ -752,7 +785,7 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 
 48. **`write_run_config()` (`training_utils.py`, T5, 19.07.2026) schreibt eine menschenlesbare `config.json` in jeden Run-Ordner.** Serialisiert die komplette `TrainConfig`-Instanz per `dataclasses.asdict()` (funktioniert für beide `TrainConfig`-Varianten: supervised aus `pipeline/training.py` und APMT/WSMT aus `config.py`; `Path`-Felder werden über `json.dump(..., default=str)` serialisiert). `mode` wird immer explizit gesetzt/überschrieben, da die supervised-`TrainConfig` kein eigenes `mode`-Feld besitzt. `run_supervised()` schreibt direkt nach `cfg`-Erstellung (mit `extra={'source_recording': ...}`, da das dort kein Dataclass-Feld ist); `run_apmt()` schreibt NACH `validate_apmt_preconditions()`, damit der Snapshot den tatsächlich ermittelten `eval_mode` zeigt statt nur den Dataclass-Default. Zielordner: `cfg.checkpoint_dir.parent` (der Run-Ordner selbst, nicht `checkpoints/`).
 
-49. **`get_transfer_output_dir(source_letter, target_letter)` (`paths.py`, T6, 19.07.2026) ist der zentrale Pfad-Helfer für APMT-Transfer-Task-Ergebnisse.** Löst zu `MASK_DIR/Transfer_Aufgaben/<SOURCE>_nach_<TARGET>/` auf (Buchstaben aus `RECORDINGS`, `KeyError` bei unbekanntem Buchstaben). `mittelpunkt_csv.py` erhält `--source`/`--target` (müssen zusammen angegeben werden, sonst `ValueError`) und routet die Per-Frame-CSV dann nach `{transfer_dir}/{Buchstabe}_{method}_run_{run_index}.csv` statt nach `MASK_DIR/<aufnahme>/...` — `out_dir` (für `metadata.csv`/`crop_config.json`) bleibt davon unberührt, nur das Ziel der Ergebnis-CSV wechselt. `evaluate.py` liefert `SUMMARY_COLS` + `append_summary_row()` (Format identisch zu `run_yang_eval.py`s Summary, DD#43) für die wachsende `eval_summary_{source}_nach_{target}.csv`; das automatische Aufrufen dieser Funktion nach einem APMT-Run ist noch **nicht** verdrahtet — das ist Teil des offenen TODOs "APMT-Eval-Runner fehlt" (Pendant zu `run_yang_eval.py` für APMT-Checkpoints).
+49. **`get_transfer_output_dir(source_letter, target_letter)` (`paths.py`, T6, 19.07.2026) ist der zentrale Pfad-Helfer für APMT-Transfer-Task-Ergebnisse.** Löst zu `MASK_DIR/Transfer_Aufgaben/<SOURCE>_nach_<TARGET>/` auf (Buchstaben aus `RECORDINGS`, `KeyError` bei unbekanntem Buchstaben). `mittelpunkt_csv.py` erhält `--source`/`--target` (müssen zusammen angegeben werden, sonst `ValueError`) und routet die Per-Frame-CSV dann nach `{transfer_dir}/{Buchstabe}_{method}_run_{run_index}.csv` statt nach `MASK_DIR/<aufnahme>/...` — `out_dir` (für `metadata.csv`/`crop_config.json`) bleibt davon unberührt, nur das Ziel der Ergebnis-CSV wechselt. `evaluate.py` liefert `SUMMARY_COLS` + `append_summary_row()` (Format identisch zu `run_yang_eval.py`s Summary, DD#43) für die wachsende `eval_summary_{source}_nach_{target}.csv`. **Update (T18, 29.07.2026):** Das automatische Aufrufen nach einem APMT-Run auf den ALTEN Transfer-Task-Pfad (`RECORDINGS`/`get_transfer_output_dir`) ist weiterhin nicht verdrahtet, aber der Eval-Runner selbst existiert jetzt für den neuen Split-Kontrakt — `run_apmt_eval.py` nutzt dieselben `SUMMARY_COLS`/`append_summary_row()`, liest jedoch Test-Frames aus `split_manifest.csv` statt aus `get_transfer_output_dir()`. Siehe DD#68.
 
 50. **Finale Segmentierungsmaske wird per Arg-Max über die 2 Ausgabekanäle bestimmt, nicht per festem 0.5-Threshold auf dem Käfig-Kanal (20.07.2026, Korrektur vorheriger Praxis).** `SAMUNet.forward()` liefert pro Kanal unabhängige Sigmoid-Werte (DD#33) — `(cage_prob > 0.5)` ignorierte dabei den Hintergrund-Kanal vollständig. Korrekt: `pred.argmax(dim=1)` vergleicht beide Kanäle pixelweise; da Sigmoid streng monoton ist, liefert das dasselbe Ergebnis wie Arg-Max auf den rohen Logits oder auf softmax-normierten Werten (Algorithm 1, `training_apmt.py` Gl. 16 `yhat = argmax(q, dim=1)`) — kein separater Softmax-Schritt nötig. Umgesetzt in: `mittelpunkt_csv.py::run_inference()`, `evaluate.py::evaluate_model()` + `evaluate_recording_cross_domain()`, `training.py::validate_one_epoch()`, `training_apmt.py::_validate_model()`, `tools/visualisierung.py`, `tools/analyze_inference_ellipsefit.py`. Der dadurch funktionslos gewordene `threshold`-Parameter (inkl. CLI-Flag `--threshold` in `mittelpunkt_csv.py`) wurde komplett entfernt statt nur ungenutzt belassen. **Unberührt:** `training_utils.py::compute_seg_loss()` (BCE+Dice rechnet weiterhin auf dem kontinuierlichen Sigmoid-Kanal `pred[:, 1, :, :]`, nie auf der binarisierten Maske) und die Pseudo-Label-Generierung in `training_apmt.py` (nutzte bereits vorher `argmax` auf softmax-normierten Werten mit adaptivem `τ^c_t`-Confidence-Gating, DD#33/#7 — ein separater Mechanismus, keine einfache Maskenbinarisierung). Kein Einfluss auf Modellgewichte oder bereits trainierte Checkpoints, da alle betroffenen Stellen unter `@torch.no_grad()`/`model.eval()` liegen — Arg-Max ist zudem nicht differenzierbar und fließt nirgends in `.backward()` ein.
 
@@ -778,6 +811,32 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 
 60. **`run.py` reconfiguriert `sys.stdout`/`sys.stderr` explizit auf UTF-8 beim Modul-Import (gefunden beim T10-Start, 28.07.2026).** Nicht-interaktive/umgeleitete Läufe (`python -m Yang_Algorithmus.run ... > log.txt`, z.B. die verkettete T10-Batch-Ausführung) erben unter Windows sonst `cp1252` als Stream-Encoding statt UTF-8 — die zahlreichen Box-Drawing-Trennzeichen (`'─'*60`) und Umlaute in `run.py`/`training_apmt.py` lösten dann einen sofortigen `UnicodeEncodeError` aus (reproduziert: erster T10-Lauf brach nach 6s ab). Fix: `sys.stdout.reconfigure(encoding='utf-8', errors='replace')` (Python ≥3.7, No-Op falls der Stream bereits UTF-8-fähig ist, z.B. interaktives Terminal mit UTF-8-Codepage) direkt nach den Standard-Imports in `run.py`, vor jedem `print()`.
 
+### Mixed-Ansatz (T11–T18, 29.–30.07.2026)
+
+61. **`aufnahmen_registry.csv` (T11) ist SSOT für die 15 Aufnahmen unter der flachen Konvention; `RECORDING_LETTERS`/`RECORDINGS` bleiben unverändert.** `build_registry.py` erzeugt die Registry unter `Ausgewertete_Bilder/`. `kurz_id` A–G ist identisch zu `RECORDING_LETTERS` (Cross-Check in `_check_consistency()`); H–O werden für die restlichen Aufnahmen alphabetisch nach Ordnername neu vergeben. `RECORDING_LETTERS`/`RECORDINGS`/`ALL_RECORDINGS` in `paths.py` werden bewusst NICHT erweitert — eine Erweiterung würde `ALL_RECORDINGS` sofort von 7 auf 15 Einträge vergrößern und `run_yang_eval.py`/`aggregate_yang.py`/`confirm_crop_all.py`/`plot_results.py` beim nächsten Lauf auf unvorbereitete Aufnahmen (keine Masken/Crop-Config) treffen lassen.
+
+62. **`validate_mat.py` (T12): drei Validitätskriterien + aktueller Status 9/15 valide.** Pro Registry-Eintrag: (a) ladbar via `EvalParams.from_mat()`, (b) Zhou-Ellipsenparameter vorhanden (`cage_outer.a/b/alpha`, nicht nur ein Kreisfit), (c) `|n_frames_tif - n_frames_raw| <= max(5, 1% von n_frames_tif)`. Ergebnis in Spalte `valide` (String `"True"`/`"False"`). **Stand 29.07.2026: nur 9 von 15 Aufnahmen valide** (A,B,C,D,E,F,G,L,M) — H,I,J,K,O speichern nur `radius`/`u` (Kreisfit) statt `a`/`b`/`alpha`; N hat ein komplett inkompatibles `evalParam`-Schema (kein `UmrechenfaktorPx2mm`, stattdessen `cageNewtonInner/Outer`). `split_mixed()` (T14) leitet `n_valid_folders` dynamisch aus dieser Spalte ab — werden die 6 fehlerhaften `.mat`-Dateien später ersetzt, wächst die Anzahl automatisch mit, ohne Codeänderung.
+
+63. **`paths.get_aufnahme(kurz_id)`/`paths.list_tif_frames()` (T13) sind der Registry-basierte Pfad-Resolver für die flache Konvention.** `get_aufnahme(kurz_id) -> (frames_dir, mat_path)` wirft `KeyError` bei unbekanntem kurz_id, `FileNotFoundError` bei fehlenden Pfaden. `list_tif_frames(frames_dir)` filtert strikt auf `*.tif`-Dateien (`is_file()` + Suffix-Check), ignoriert Unterordner (z.B. Rest-`Evaluation/`) ohne Fehler. `find_mat_file()`/`load_mat_from_data_subfolder()` sind für neuen Code DEPRECATED (Docstring-Hinweis), bleiben aber für `RECORDINGS` (A–G) und deren bestehende Konsumenten unverändert erhalten.
+
+64. **`datensplit.py` (T14): Strategy-Pattern; Split-Mixed-Quoten sind absolut PRO ORDNER, nicht global.** `split_transfer(source_id, target_id, seed)` reproduziert bit-identisch die T10-Selektion (`select_frames`/`select_target_split`) — verifiziert per Regressionscheck gegen die echten `build_source_train_loader()`/`build_target_val_loader()`-Funktionen (kein Diff). `split_mixed(seed, n_source_per_folder, n_target_per_folder, n_val_per_folder)`: Quoten (Default 10/120/5, User-Vorgabe 29.07.2026) sind bewusst PRO ORDNER parametrisiert statt als globale Gesamtzahl, damit eine sich ändernde Anzahl valider Ordner (DD#62) keine Teilbarkeits-Neurechnung erfordert. Vier Rollen (Source/Target/Val/Test) entstehen aus EINER Permutation pro Ordner (`_select_four_way_split()`, verallgemeinert `select_target_split()`s choice-basierte Methodik von drei auf vier Slices — keine dritte RNG-Quelle, DD#54-konform). `materialize()` kopiert Source/Val (Frame+Maske, Präfix `{kurz_id}_frame_{nr}`) und Target (nur Frame); Test bleibt reine Manifest-Referenz (`original_pfad`), kein Massenkopieren. `write_manifest()` ist die leichte Variante ohne Bildkopien (T15/DD#65 nutzt sie für `target_test_manifest.csv`).
+
+65. **`APMTTrainer.train()`/`training.train()` erhalten additiv `split_dir` (T15/T17); `target_test_manifest.csv` löst DD#58 strukturell.** `split_dir` ist optional und ADDITIV — `source_tif_dir`/`target_tif_dir` (bzw. `tif_dir`) bleiben Pflicht-Fallback, `run.py`s bestehendes `--mode apmt --source/--target`-CLI (T10) ist dadurch unverändert funktionsfähig; `run.py` selbst wurde NICHT geändert. `MaterializedSplitDataset(CageBearingDataset)` (`dataset.py`) liest einen flachen Split-Unterordner (`{kurz_id}_frame_{nr}.tif` + `..._mask.png`, keine `metadata.csv`) — nur `_load_samples()` überschrieben, `__getitem__`/Augmentation von `CageBearingDataset` unverändert geerbt. **DD#58-Migration:** `target_test_manifest.csv` pro Aufnahme (`Yang_Algorithmus.tools.build_target_test_manifests`, einmalig für alle 7 `RECORDINGS` erzeugt — der Target-Test-Split hängt nur von der Aufnahme selbst ab, nicht vom Source-Pairing) ersetzt die Live-Neuberechnung in `mittelpunkt_csv._get_target_test_split_frames()` (hartes Gate: `FileNotFoundError` mit Erzeugungs-Hinweis statt stiller Neuberechnung). `run_yang_eval.py`/`validierung_drei_methoden.py`/`analyze_inference_ellipsefit.py` delegieren unverändert an diese Funktion (kein Code-Fix nötig, nur Docstrings aktualisiert). `diagnose_teacher.py` bewusst NICHT migriert (rekonstruiert die Train- statt Test-Menge, ist config-abhängig inkl. Fallback für Vor-T5-Checkpoints — Begründung im Modul-Docstring dort).
+
+66. **`evaluate.mask_to_center()`/`batch_centroid_deviation()` (T16) sind die einzige Val-Monitoring-Schnittstelle für Mittelpunktabweichung.** `mask_to_center(pred_mask) -> (x, y)` ist ein dünner Wrapper um `centroid.extract_centroid_from_mask()` (DD#6, unverändert) — bewusst die einzige Austauschstelle für künftige Postprocessing-Iterationen. `batch_centroid_deviation(pred_argmax, gt_mask)` wendet `mask_to_center()` auf BEIDE Masken an (GT = aus der Holland-Ellipse gerenderte Ringmaske, NICHT `cage_outer.cx/cy` selbst — das bleibt `evaluate_recording_cross_domain()`/DD#34 vorbehalten). `training.py::validate_one_epoch()` und `training_apmt.py::_validate_model()` importieren beide `from .evaluate import batch_centroid_deviation` (identischer Pfad, grep-verifiziert) und loggen `CentroidDev_val` als zweite TensorBoard-Kurve neben `IoU_val`. Checkpoint-Kriterium bleibt unverändert (Val-Loss supervised-Legacy-Pfad, Teacher-IoU APMT, DD#51/56) — Divergenz beider Kurven ist ein Befund, kein Bug. `evaluate_recording_cross_domain()` ruft weiterhin direkt `extract_centroid_from_mask()` auf (nicht `mask_to_center()`), um die DD#36-Zeitmessung (`inference_ms`) nicht durch einen zweiten Ellipsenfit zu verfälschen.
+
+67. **`training.train(split_dir=...)` wechselt das Checkpoint-Kriterium auf Val-IoU (T17).** Im `split_dir`-Pfad wechselt das Kriterium von Val-Loss (Legacy-`tif_dir`-Pfad, unverändert) auf Val-IoU (`vl['iou'] > best_val_iou + cfg.min_delta`) — identisch zu `training_apmt.py`s Teacher-IoU-Kriterium (DD#51/56), damit die Supervised-vs-APMT-Ablation nicht durch unterschiedliche Selektionskriterien verzerrt wird. Checkpoints speichern seither zusätzlich `val_iou` neben `val_loss` (beide Pfade).
+
+68. **`run_apmt_eval.py` (T18) generiert GT-Maske und -Zentrum FRISCH aus der Holland-`.mat`; `evaluate.SUMMARY_COLS` bleibt unverändert.** Test-Rollen-Frames kommen aus `split_manifest.csv`. GT wird über `datensplit._load_holland_data()` + `mask_generator.generate_ring_mask()` erzeugt, NICHT aus vorhandenen `MASK_DIR/masks/`-Dateien gelesen — funktioniert dadurch identisch für alte (A–G, haben Masken) und neue (L, M, haben KEINE vorhandenen Masken) Aufnahmen. Bad-Frame-Filterung (`datensplit._filter_bad_frames()`, dieselbe Funktion wie T14) läuft VOR der Auswertung; ausgeschlossene Frames werden pro Ordner geloggt (Konsolenausgabe, keine neue CSV-Spalte). `evaluate.SUMMARY_COLS`/`append_summary_row()` (DD#49) bleiben bewusst UNVERÄNDERT (User-Entscheidung 29.07.2026: keine neuen Kennzahlen wie Median/Max) — die Verteilung lebt stattdessen in einer Per-Frame-CSV pro `kurz_id`. `Validierung/validierung.py` berechnet das Delta Supervised vs. APMT separat aus zwei bereits erzeugten Summary-CSVs (entkoppelt, kein Zwang zu einem gemeinsamen Aufruf).
+
+69. **`run_mixed_apmt.py` (30.07.2026) ist der Launcher für den Split-Kontrakt, additiv zu `run.py`.** Zwei Subkommandos: `materialize` (einmalig, `datensplit.split_mixed()`+`materialize()`) und `train` (`APMTTrainer.train(split_dir=...)`, T15). `run.py` selbst bleibt unverändert. Crop-Config: da Mixed Frames aus 9 Ordnern in einem Batch mischt, wird IMMER der globale Default aus `crop_config.json` verwendet (aufgelöst über eine beliebige valide Aufnahme, z.B. `get_aufnahme('A')` — liefert denselben Default, solange keine Override existiert). `n_iter` wird automatisch aus der tatsächlichen Source-Frame-Anzahl im materialisierten Split abgeleitet (`n_source_frames / batch_size`), NICHT aus `config.py`s Default (der war für 900/60 Source-Frames kalibriert). `--patience`-CLI-Default = 30 (abweichend von `TrainConfig`s eigenem Default 500, der laut DD#40-Kontext faktisch deaktiviert ist) — explizite User-Entscheidung (29./30.07.2026), damit reale Läufe bei Plateau tatsächlich vorzeitig stoppen.
+
+70. **Boundary IoU (`evaluate.py::fill_outer_contour()` + `boundary_iou()`, 30.07.2026) ergänzt die Region-IoU um eine gezielte Außenkontur-Diagnostik.** Region-IoU kann Kontur-Wackeln verdecken, das über den Ellipsenfit die Zentroid-Präzision beeinflusst. `fill_outer_contour(mask) -> (filled_disc, n_contours)` nutzt dieselbe Konturauswahl wie `centroid.extract_ring_contour()` (DD#6: größte `RETR_EXTERNAL`-Kontur, kein ConvexHull), aber als gefüllte Fläche statt Punktwolke; degenerate Fall (leere Maske/keine Kontur) → `(None, 0)`. `boundary_iou(pred_mask, gt_mask, d=1) -> (float, bool)` konvertiert beide Masken via `fill_outer_contour()` zur Scheibe (GT-Symmetrie: Holland-Ringmaske identisch behandelt wie Vorhersage), bildet je Seite den Boundary-Streifen (morphologische Erosion mit disk `d`, XOR mit Original) und berechnet IoU ausschließlich zwischen diesen beiden Streifen (Definition nach Cheng et al. 2021); `single_contour` = `True` wenn die Vorhersage-Maske genau eine Kontur hat (`False` bei Fragmentierung); degenerate Fälle (eine oder beide Masken ohne Kontur) → `(NaN, False)`. In `evaluate_recording_cross_domain()` eingehängt: pro Frame nach dem DD#36-Zeitmessblock (t0..t_fit) aufgerufen — beeinflusst `inference_ms` nicht — und als neue Spalten `boundary_iou`/`single_contour` in die per-Frame-CSV geschrieben (Auflösung 512×512, konsistent zum Ellipsenfit). Test: `Yang_Algorithmus/tests/test_evaluate_boundary_iou.py` (7 Tests: leere Maske, Einzel-/Mehrfachkontur, verschobene vs. identische Ringmaske, fragmentierte Vorhersage — Blob wird bei der Berechnung ignoriert und liefert denselben Wert wie ohne Blob).
+
+71. **`centroid_dev_std`/`boundary_iou_avg` in den Aggregations-Skripten (30.07.2026).** Bestandsaufnahme vor der Änderung: `aggregate_ouellet.py` hatte bereits `centroid_dev_mm_std`/`centroid_dev_px_std` im 14-Spalten-Schema (np.std über alle Frames einer Aufnahme, Ouellet ist deterministisch/kein Multi-Run); `aggregate_yang.py` hatte bereits `centroid_dev_px_std_avg`/`centroid_dev_mm_std_avg` im 36-Spalten-Schema (Mittel über die 3 Läufe der bereits per Lauf berechneten Frame-Std aus der Summary-CSV) — beide erfüllen bereits die im ursprünglichen TODO beschriebene Streuungs-Anforderung, nur unter leicht anderem Spaltennamen als ursprünglich angenommen; kein Duplikat ergänzt. Tatsächlich neu: **`boundary_iou_avg`** (DD#70 liefert `boundary_iou` nur pro Frame in der per-Frame-CSV, nicht in der Summary-CSV). `aggregate_yang.py::_load_perframe_boundary_iou(rec, run_index, method)` liest `yang_eval[_apmt]_run{k}_perframe.csv` direkt (Pfad identisch zu `run_yang_eval.py::eval_recording()`s `perframe_csv`), mittelt je Lauf über die Frames (NaN/leer übersprungen), dann über die Läufe (analog zum bestehenden `avg`-Muster) → neue 37. Spalte `boundary_iou_avg` in `yang_bewertungsmatrix[_apmt].csv`. Ältere Läufe ohne `boundary_iou`-Spalte in der per-Frame-CSV (vor DD#70) liefern `"nan"` statt Fehler. `aggregate_ouellet.py` bekommt dieselbe Spalte (15. Spalte) aus Konsistenzgründen, ist aber im Regelfall leer (`""`) — Ouellet ist ein klassischer Ellipsendetektor ohne Segmentierungsmaske, `{aufnahme}_ergebnisse.csv` hat aktuell keine `boundary_iou`-Quellspalte; der Code liest sie defensiv (`orow.get("boundary_iou", "")`), damit eine künftige Ergänzung der Ouellet-CSV ohne weiteren Code-Fix aggregiert würde. Beide `_OUTPUT_COLS`/`_agg_cols()`-Listen sind reine Namenslisten (per `csv.DictWriter`/`DictReader`) — Anhängen am Ende bricht keine bestehenden Downstream-Leser (`plot_results.py` liest ausschließlich per Spaltenname). Test: `Validierung/tests/test_aggregate_yang.py` (2 Tests) + `Validierung/tests/test_aggregate_ouellet.py` (3 Tests) — Spalte vorhanden, Wertebereich `[0, 1]` bei vorhandenen Quelldaten, `"nan"`/`""` bei fehlenden Quelldaten statt Absturz.
+
+72. **`Yang_Algorithmus/tools/eval_full_recording.py` (30.07.2026) ist ein eigenständiges Skript für Full-Recording-Inferenz (Orbit-Daten), additiv zu `mittelpunkt_csv.py`.** Bestehende Test-Eval-CSVs (`--eval_frame_set @test_split`/`@target_test_split`, `run_yang_eval.py`) decken nur den jeweiligen Test-Split ab (~250 Frames); qualitative Käfigorbit-Visualisierungen (stabil/Rasseln/Tickling, künftiges `Validierung/plot_orbit.py`) brauchen dagegen ALLE validen Frames einer Aufnahme unabhängig vom Split. `_get_all_valid_frames(output_dir)` liest ALLE `flag=='OK'`-Frames aus `metadata.csv` (kein Split, im Gegensatz zu `_get_test_split_frames()`/`_get_target_test_split_frames()` in `mittelpunkt_csv.py`). `--recording` nutzt bewusst die alte `RECORDING_LETTERS`/`RECORDINGS`-Konvention (A–G, nicht `kurz_id`/Mixed-Ansatz-Split-Kontrakt) — passend zum bestehenden Yang-Reproduktions-Checkpoint-Pfad. Wiederverwendet `run_inference()`/`_load_model_from_checkpoint()`/`InferenceDataset` aus `mittelpunkt_csv.py` unverändert (inkl. `centroid.extract_centroid_from_mask()`, DD#6) — NUR die Frame-Auswahl und der Ziel-Dateiname sind neu; `fill_outer_contour()`/`boundary_iou()` (DD#70) werden bewusst NICHT verwendet, da diese eine GT-Maske zum Vergleich brauchen und dieses Skript explizit ohne Holland-Join arbeitet (reine Vorhersagedaten, kein K1-Vergleich). Dateiname: `{recording_dir.name}_{method}_run_{run_index}_full.csv` (DD#35-Konvention + Pflicht-Suffix `_full`, notwendig für die Kontaminationsschutz-Filterung in `aggregate_yang.py`, siehe offenes TODO). Test: `Yang_Algorithmus/tests/test_eval_full_recording.py` (4 Tests) — `_get_all_valid_frames()` liefert exakt die `flag=='OK'`-Frames, Dateiname endet auf `_full.csv`, `InferenceDataset`-Sample-Anzahl stimmt mit dem `flag=='OK'`-Count überein (ohne echte Modell-Inferenz getestet).
+
 ---
 
 ## Do NOT
@@ -786,8 +845,8 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 - **Do not augment val/test data.**
 - **Do not modify Holland ground truth.**
 - **Do not split metadata into multiple CSVs.**
-- **Do not implement Phase 7** (domain adaptation) before baseline validation.
-- **Do not modify Yang/Ouellet algorithms** before as-is validation.
+- ~~Do not implement Phase 7 (domain adaptation) before baseline validation.~~ **Aufgehoben (30.07.2026):** Baseline mit Christiane abgestimmt; Phase 7 (APMT-Domänenadaption) ist implementiert (Yang-Reproduktion T1–T10, Mixed-Ansatz T11–T18).
+- ~~Do not modify Yang/Ouellet algorithms before as-is validation.~~ **Aufgehoben (30.07.2026):** Baseline as-is validiert und mit Christiane abgestimmt. Weiterhin gilt: Kernalgorithmen (SAM-UNet-Architektur, Ouellet-Detektor) nicht ohne triftigen Grund verändern — nur nicht mehr als hartes Gate vor jeder Änderung.
 - **Do not import `mat_loader.py` directly.** Use `EvalParams.from_mat()` from `eval_params.py`.
 
 ---

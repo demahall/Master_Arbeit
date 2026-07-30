@@ -1,4 +1,5 @@
 # paths.py – Zentrale Pfadverwaltung
+import csv
 from pathlib import Path
 from typing import Optional
 
@@ -7,16 +8,115 @@ PROJECT_DIR = Path(__file__).parent.resolve()
 
 # ── Rohdaten ─────────────────────────────────────────────────────────────────
 BASE_DIR     = Path("D:/Masterthesis")
-# Aufnahmen liegen in Ausgewertete_Bilder/GMNS_mit ZhouWerten/<ordner>
-BASE_TIF_DIR = BASE_DIR / "Ausgewertete_Bilder" / "GMNS_mit ZhouWerten"
+# Aufnahmen liegen flach direkt in Ausgewertete_Bilder/<ordner> (behoben
+# 30.07.2026: der vormalige Zwischenordner "GMNS_mit ZhouWerten" existiert seit
+# der T11-Vorbereitung nicht mehr - Aufnahme-Ordner + mat/ + aufnahmen_registry.csv
+# liegen seither direkt unter Ausgewertete_Bilder/, identisch zu AUFNAHMEN_DIR
+# unten). RECORDINGS[x]['path'] (A-G, Evaluation/Data-Struktur pro Ordner
+# unveraendert vorhanden) und jeder --mode apmt --source/--target-Aufruf sind
+# davon betroffen und funktionieren mit diesem Fix wieder; .name-only-Nutzung
+# (z.B. get_output_dir()) war nie betroffen.
+BASE_TIF_DIR = BASE_DIR / "Ausgewertete_Bilder"
 
 # ── Ausgabe ───────────────────────────────────────────────────────────────────
 MASK_DIR    = BASE_DIR / "Output_Data" / "Yang_Algorithmus"    # Masken + metadata.csv je Aufnahme
 OUELLET_DIR = BASE_DIR / "Output_Data" / "Ouellet_Algorithmus" # NPZ + CSV je Aufnahme
 
+# ── Mixed-Ansatz: flache Aufnahme-Konvention (T11-T13) ───────────────────────
+# tif direkt im Aufnahme-Ordner, mat unter mat/{aufnahme_name}.mat.
+# aufnahmen_registry.csv (T11, befuellt von build_registry.py/validate_mat.py)
+# ist die SSOT fuer alle 15 Aufnahmen (kurz_id A-O) unter dieser Konvention -
+# unabhaengig von RECORDING_LETTERS/RECORDINGS (A-G, Yang-Reproduktion/
+# APMT-Transfer-Tasks). RECORDING_LETTERS bleibt bewusst unveraendert bei A-G
+# (siehe T11-Diskussion: eine Erweiterung wuerde ALL_RECORDINGS sofort
+# vergroessern und run_yang_eval.py/aggregate_yang.py/confirm_crop_all.py/
+# plot_results.py beim naechsten Lauf auf unvorbereitete Aufnahmen treffen
+# lassen). get_aufnahme() ist der Registry-basierte Pfad-Resolver fuer neuen
+# Mixed-Ansatz-Code (T14 datensplit.py etc.); BASE_TIF_DIR/RECORDINGS bleiben
+# fuer den bestehenden Yang-Reproduktions-Pfad unangetastet.
+# AUFNAHMEN_DIR ist seit dem BASE_TIF_DIR-Fix (30.07.2026) identisch zu
+# BASE_TIF_DIR (beide zeigen auf dieselbe flache Ausgewertete_Bilder/-Ebene) -
+# als Alias uebernommen statt zweiten Literal-Pfad zu pflegen.
+AUFNAHMEN_DIR          = BASE_TIF_DIR
+AUFNAHMEN_MAT_DIR      = AUFNAHMEN_DIR / "mat"
+AUFNAHMEN_REGISTRY_CSV = AUFNAHMEN_DIR / "aufnahmen_registry.csv"
+
+
+def load_aufnahmen_registry() -> dict[str, dict]:
+    """
+    Laedt aufnahmen_registry.csv (T11/T12) als dict[kurz_id, row].
+
+    Oeffentliche SSOT-Schnittstelle auf die Registry (T14: datensplit.py
+    braucht alle Zeilen, nicht nur Einzel-Lookups wie get_aufnahme()).
+    """
+    if not AUFNAHMEN_REGISTRY_CSV.exists():
+        raise FileNotFoundError(
+            f"{AUFNAHMEN_REGISTRY_CSV} nicht gefunden. "
+            f"Zuerst build_registry.py (T11) ausfuehren."
+        )
+    with open(AUFNAHMEN_REGISTRY_CSV, encoding="utf-8") as f:
+        return {row["kurz_id"]: row for row in csv.DictReader(f)}
+
+
+def get_aufnahme(kurz_id: str) -> tuple[Path, Path]:
+    """
+    Registry-basierter Pfad-Resolver (T13) fuer die flache Aufnahme-Konvention.
+
+    Loest einen kurz_id (A-O, siehe aufnahmen_registry.csv) zu
+    (frames_dir, mat_path) auf:
+        frames_dir : Aufnahme-Ordner, enthaelt *.tif direkt (kein
+                     Evaluation/Data-Unterordner mehr vorausgesetzt).
+        mat_path   : mat/{aufnahme_name}.mat (Spalte mat_pfad der Registry).
+
+    Ersetzt fuer neuen Mixed-Ansatz-Code (T14+) die alte
+    find_mat_file()/load_mat_from_data_subfolder()-Logik (DEPRECATED, siehe
+    dort) - keine Rueckwirkung auf RECORDINGS/RECORDING_LETTERS (A-G).
+
+    Wirft KeyError bei unbekanntem kurz_id, FileNotFoundError wenn
+    frames_dir oder mat_path nicht (mehr) existieren.
+    """
+    registry = load_aufnahmen_registry()
+    kurz_id = kurz_id.upper()
+    if kurz_id not in registry:
+        raise KeyError(f"Unbekannter kurz_id: {kurz_id!r}. Bekannt: {sorted(registry)}")
+
+    row = registry[kurz_id]
+    frames_dir = AUFNAHMEN_DIR / row["original_ordner"]
+    mat_path = Path(row["mat_pfad"])
+
+    if not frames_dir.exists():
+        raise FileNotFoundError(f"frames_dir nicht gefunden: {frames_dir}")
+    if not mat_path.exists():
+        raise FileNotFoundError(f"mat_path nicht gefunden: {mat_path}")
+
+    return frames_dir, mat_path
+
+
+def list_tif_frames(frames_dir: Path) -> list[Path]:
+    """
+    Listet *.tif-Dateien direkt in frames_dir (T13: flache Konvention).
+
+    Filtert strikt auf Dateien mit Endung .tif (case-insensitiv); Ordner
+    (z.B. Rest-Unterordner wie Evaluation/) und andere Dateitypen werden
+    ohne Fehler ignoriert. Alphabetisch nach Dateiname sortiert.
+    """
+    return sorted(
+        (p for p in frames_dir.iterdir() if p.is_file() and p.suffix.lower() == ".tif"),
+        key=lambda p: p.name,
+    )
+
 
 def find_mat_file(recording_dir: Path) -> Optional[Path]:
-    """Sucht *.mat in <recording_dir>/Evaluation/Data/."""
+    """
+    DEPRECATED (T13): setzt die alte Aufnahme_Ordner/Evaluation/Data/-Struktur
+    voraus, die nicht mehr fuer alle Aufnahmen existiert. Fuer neuen Code die
+    flache Konvention via get_aufnahme(kurz_id) verwenden. Bleibt fuer die
+    bestehende RECORDINGS-Konstruktion (A-G) und ihre Downstream-Konsumenten
+    (run.py, evaluate.py, mask_generator.py, plot_results.py,
+    aggregate_ouellet.py, visualisierung_komplett.py) unveraendert erhalten.
+
+    Sucht *.mat in <recording_dir>/Evaluation/Data/.
+    """
     eval_data = recording_dir / "Evaluation" / "Data"
     if not eval_data.exists():
         print(f"  [WARN] Kein Evaluation/Data-Ordner unter {recording_dir.name}/")
@@ -32,6 +132,10 @@ def find_mat_file(recording_dir: Path) -> Optional[Path]:
 
 def load_mat_from_data_subfolder(recording_dir: Path) -> "EvalParams":
     """
+    DEPRECATED (T13): siehe find_mat_file() - setzt die alte
+    Evaluation/Data-Struktur voraus. Fuer neuen Code get_aufnahme(kurz_id)
+    + EvalParams.from_mat(mat_path) verwenden.
+
     Lädt EvalParams aus <recording_dir>/Evaluation/Data/*.mat.
     Wirft FileNotFoundError wenn kein .mat gefunden.
     """

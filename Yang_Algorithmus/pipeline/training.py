@@ -25,6 +25,7 @@ Ausgabe:
 """
 
 import time
+import numpy as np
 import torch
 import torch.optim as optim
 from pathlib import Path
@@ -109,9 +110,12 @@ def train_one_epoch(model, loader, optimizer, device):
 @torch.no_grad()
 def validate_one_epoch(model, loader, device):
     """Algorithm 1, Zeilen 5–7."""
+    from .evaluate import batch_centroid_deviation
+
     model.eval()
     tot_loss = tot_bce = tot_dice = tot_iou = 0.0
     n = 0
+    centroid_devs = []   # T16: Mittelpunktabweichung vs. Holland-Ringmaske
     for batch in loader:
         images = batch['image'].to(device)
         masks  = batch['mask'].to(device)
@@ -127,21 +131,47 @@ def validate_one_epoch(model, loader, device):
         union = (cage_pred + cage_gt).clamp(0,1).sum(dim=(-2,-1))
         tot_iou += (inter / (union + 1e-7)).mean().item()
         n += 1
+
+        # T16: zweite Monitoring-Kurve (kein Einfluss auf Checkpoint-Kriterium
+        # Val-Loss oben) – Divergenz zu IoU ist ein Befund, kein Bug.
+        pred_np = pred.argmax(dim=1).cpu().numpy().astype('uint8')
+        gt_np   = masks.cpu().numpy().astype('uint8')
+        centroid_devs.extend(batch_centroid_deviation(pred_np, gt_np))
+
     n = max(n, 1)
-    return {'loss': tot_loss/n, 'bce': tot_bce/n, 'dice': tot_dice/n, 'iou': tot_iou/n}
+    centroid_dev_px = float(np.mean(centroid_devs)) if centroid_devs else float('nan')
+    return {
+        'loss': tot_loss/n, 'bce': tot_bce/n, 'dice': tot_dice/n, 'iou': tot_iou/n,
+        'centroid_dev_px': centroid_dev_px,
+    }
 
 
 # ===========================================================================
 # HAUPT-TRAININGSLOOP
 # ===========================================================================
 
-def train(tif_dir, cfg=None, device=None, resume_from=None, crop_config=None):
+def train(tif_dir=None, cfg=None, device=None, resume_from=None, crop_config=None, split_dir=None):
     """
     Vollständiger Trainingsloop – SAM-UNet Baseline (Phase 3).
+
+    Zwei sich gegenseitig ausschließende Eingabe-Arten:
+
+    split_dir : Pfad zu einem materialisierten Split-Ordner (T14/T15,
+                datensplit.py::materialize()) mit source/, val/
+                Unterordnern. Wenn gesetzt (T17, Ablation-Fairness zu
+                APMT): source/ = Training, val/ = Checkpoint-Selektion via
+                Val-IoU statt Val-Loss – identisches Kriterium zu
+                training_apmt.py (Teacher-IoU, DD#51/56), damit Supervised
+                vs. APMT auf denselben Daten UND derselben Selektionslogik
+                verglichen werden.
+    tif_dir   : Legacy-Pfad (bisheriges DD#3-Setup über get_dataloaders(),
+                Checkpoint-Kriterium Val-Loss) – unverändert, sofern
+                split_dir nicht gesetzt ist.
 
     Verwendung:
         from train import train, TrainConfig
         model = train("/pfad/zur/aufnahme", TrainConfig(epochs=200))
+        model = train(split_dir="/pfad/zum/split", cfg=TrainConfig(...))
     """
     if cfg is None:
         cfg = TrainConfig()
@@ -161,13 +191,44 @@ def train(tif_dir, cfg=None, device=None, resume_from=None, crop_config=None):
 
     torch.manual_seed(cfg.init_seed)   # Gewichts-Init + Batch-Shuffle (DD#3)
 
-    # Daten – split_seed ist fix (DD#3: identisches Testset über alle Läufe)
-    from .dataset import get_dataloaders
-    train_dl, val_dl, _ = get_dataloaders(
-        tif_dir=tif_dir, image_size=512,
-        batch_size=cfg.batch_size, num_workers=cfg.num_workers, seed=cfg.split_seed,
-        crop_config=crop_config,
-    )
+    use_split = split_dir is not None
+    if use_split:
+        # ── T17: materialisierter Split (Mixed-Ansatz, Ablation-Fairness) ────
+        from .dataset import MaterializedSplitDataset
+        from torch.utils.data import DataLoader
+
+        split_dir = Path(split_dir)
+        train_ds = MaterializedSplitDataset(
+            split_dir / 'source', image_size=512,
+            augment=True, crop_config=crop_config,
+        )
+        val_ds = MaterializedSplitDataset(
+            split_dir / 'val', image_size=512,
+            augment=False, crop_config=crop_config,
+        )
+        assert val_ds.crop_config == crop_config, (
+            "train(): val_ds.crop_config weicht vom übergebenen crop_config "
+            "ab (DD#29/51)."
+        )
+        train_dl = DataLoader(
+            train_ds, batch_size=cfg.batch_size, shuffle=True,
+            num_workers=cfg.num_workers, drop_last=True,
+            pin_memory=(device.type == 'cuda'),
+        )
+        val_dl = DataLoader(
+            val_ds, batch_size=cfg.batch_size, shuffle=False,
+            num_workers=cfg.num_workers, pin_memory=(device.type == 'cuda'),
+        )
+    else:
+        if tif_dir is None:
+            raise ValueError("train() benötigt entweder split_dir ODER tif_dir.")
+        # Daten – split_seed ist fix (DD#3: identisches Testset über alle Läufe)
+        from .dataset import get_dataloaders
+        train_dl, val_dl, _ = get_dataloaders(
+            tif_dir=tif_dir, image_size=512,
+            batch_size=cfg.batch_size, num_workers=cfg.num_workers, seed=cfg.split_seed,
+            crop_config=crop_config,
+        )
 
     # Modell
     model = SAMUNet(cfg.in_channels, cfg.n_classes, cfg.base_channels).to(device)
@@ -194,7 +255,9 @@ def train(tif_dir, cfg=None, device=None, resume_from=None, crop_config=None):
         model.load_state_dict(ckpt['model'])
         optimizer.load_state_dict(ckpt['optimizer'])
         start_epoch = ckpt['epoch']
-        print(f"  Checkpoint: Epoche {ckpt['epoch']}, Val-Loss {ckpt['val_loss']:.6f}")
+        print(f"  Checkpoint: Epoche {ckpt['epoch']}, "
+              f"Val-Loss {ckpt.get('val_loss', float('nan')):.6f}, "
+              f"Val-IoU {ckpt.get('val_iou', float('nan')):.4f}")
         for _ in range(start_epoch):
             scheduler.step()
 
@@ -202,6 +265,7 @@ def train(tif_dir, cfg=None, device=None, resume_from=None, crop_config=None):
     writer = make_writer(cfg.log_dir)
 
     best_val_loss = float('inf')
+    best_val_iou  = -float('inf')
     patience_ctr  = 0
     best_epoch    = 0
 
@@ -209,6 +273,8 @@ def train(tif_dir, cfg=None, device=None, resume_from=None, crop_config=None):
     print(f"  Training: {cfg.epochs} Ep | Batch={cfg.batch_size} | lr={cfg.lr_initial}")
     print(f"  Loss: L_seg = L_BCE + L_Dice  (Yang et al. Gl. 8)")
     print(f"  LR:   Cosine Annealing        (Yang et al. Gl. 11)")
+    if use_split:
+        print(f"  Split-Ordner (T17): {split_dir}  |  Checkpoint-Kriterium: Val-IoU")
     print(f"{'─'*60}\n")
 
     for epoch in range(start_epoch, cfg.epochs):
@@ -224,6 +290,7 @@ def train(tif_dir, cfg=None, device=None, resume_from=None, crop_config=None):
         writer.add_scalars('BCE',  {'train': tr['bce'],  'val': vl['bce']},  epoch)
         writer.add_scalars('Dice', {'train': tr['dice'], 'val': vl['dice']}, epoch)
         writer.add_scalar('IoU_val', vl['iou'], epoch)
+        writer.add_scalar('CentroidDev_val', vl['centroid_dev_px'], epoch)   # T16
         writer.add_scalar('LR', lr, epoch)
 
         print(
@@ -233,18 +300,28 @@ def train(tif_dir, cfg=None, device=None, resume_from=None, crop_config=None):
             f"lr={lr:.5f} | {time.time()-t0:.1f}s"
         )
 
-        # Bestes Modell
-        is_best = vl['loss'] < best_val_loss - cfg.min_delta
+        # Bestes Modell – Kriterium hängt vom Datenpfad ab (T17: Val-IoU für
+        # den Split-Kontrakt, identisch zu training_apmt.py/DD#51/56;
+        # Legacy-Pfad bleibt Val-Loss, DD#20 unverändert).
+        if use_split:
+            is_best = vl['iou'] > best_val_iou + cfg.min_delta
+        else:
+            is_best = vl['loss'] < best_val_loss - cfg.min_delta
+
         if is_best:
             best_val_loss = vl['loss']
+            best_val_iou  = vl['iou']
             best_epoch    = epoch + 1
             patience_ctr  = 0
             save_checkpoint(
                 cfg.checkpoint_dir / 'best_model.pt',
-                epoch=epoch + 1, val_loss=vl['loss'],
+                epoch=epoch + 1, val_loss=vl['loss'], val_iou=vl['iou'],
                 model=model.state_dict(), optimizer=optimizer.state_dict(),
             )
-            print(f"    Best model saved (Val-Loss: {vl['loss']:.6f})")
+            if use_split:
+                print(f"    Best model saved (Val-IoU: {vl['iou']:.4f})")
+            else:
+                print(f"    Best model saved (Val-Loss: {vl['loss']:.6f})")
         else:
             patience_ctr += 1
 
@@ -252,7 +329,7 @@ def train(tif_dir, cfg=None, device=None, resume_from=None, crop_config=None):
         if (epoch + 1) % cfg.save_every_n == 0:
             save_checkpoint(
                 cfg.checkpoint_dir / f'checkpoint_epoch_{epoch+1:04d}.pt',
-                epoch=epoch + 1, val_loss=vl['loss'],
+                epoch=epoch + 1, val_loss=vl['loss'], val_iou=vl['iou'],
                 model=model.state_dict(), optimizer=optimizer.state_dict(),
             )
 
@@ -264,7 +341,10 @@ def train(tif_dir, cfg=None, device=None, resume_from=None, crop_config=None):
 
     writer.close()
     print(f"\n{'─'*60}")
-    print(f"  Bestes Modell: Epoche {best_epoch}, Val-Loss {best_val_loss:.6f}")
+    if use_split:
+        print(f"  Bestes Modell: Epoche {best_epoch}, Val-IoU {best_val_iou:.4f}")
+    else:
+        print(f"  Bestes Modell: Epoche {best_epoch}, Val-Loss {best_val_loss:.6f}")
     print(f"  Gespeichert:   {cfg.checkpoint_dir / 'best_model.pt'}")
     print(f"{'─'*60}")
 

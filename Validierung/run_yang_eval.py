@@ -112,15 +112,14 @@ def _get_test_split(recording_dir: Path, out_dir: Path) -> set:
 def _get_target_test_split(recording_dir: Path, out_dir: Path) -> set:
     """
     K3 Target-Testset-frame_nrs fuer APMT (Rest nach train_count=1000 + 30 Val,
-    frame_selection_seed=42, T5/T9).
+    frame_selection_seed=42).
 
-    Identisch zum Split, den training_apmt.py::build_target_val_loader() beim
-    Training zurueckhaelt (self.target_test_image_ids) – notwendig, um Leckage
-    bei der APMT-Auswertung zu vermeiden (DD#38): der APMT-Teacher hat die
-    restlichen ~ Frames bereits als unlabeled Input trainiert, nicht aber
-    diese Testmenge. Nutzt select_target_split() (T5) statt des vormaligen
-    split_dataset()/split_seed-Ansatzes (Bugfix T9-Nachzug, siehe
-    mittelpunkt_csv._get_target_test_split_frames()-Docstring).
+    Liest seit T15 aus target_test_manifest.csv (DD#58-strukturelle Migration,
+    via mittelpunkt_csv._get_target_test_split_frames() -> Yang_Algorithmus.
+    tools.build_target_test_manifests) statt den Split live neu zu berechnen –
+    identisch zum Split, den training_apmt.py::build_target_val_loader() beim
+    Training zurueckhaelt (self.target_test_image_ids), notwendig um Leckage
+    bei der APMT-Auswertung zu vermeiden (DD#38).
     """
     from Yang_Algorithmus.tools.mittelpunkt_csv import _get_target_test_split_frames
     return _get_target_test_split_frames(recording_dir, out_dir)

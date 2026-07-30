@@ -496,13 +496,18 @@ class APMTTrainer:
         """
         Evaluiert model auf val_loader.
 
-        Rückgabe: {'loss': float, 'iou': float}
+        Rückgabe: {'loss': float, 'iou': float, 'centroid_dev_px': float}
+        (centroid_dev_px: T16, zweite Monitoring-Kurve, kein Einfluss auf die
+        Best-Model-Selection weiter unten in _run_loop() – die bleibt
+        ausschließlich Teacher-IoU-basiert, DD#51/56).
         """
         from .training_utils import compute_seg_loss
+        from .evaluate import batch_centroid_deviation
 
         model.eval()
         tot_loss = tot_iou = 0.0
         n = 0
+        centroid_devs = []
         for batch in loader:
             images = batch['image'].to(self.device)
             masks  = batch['mask'].to(self.device)
@@ -517,8 +522,14 @@ class APMTTrainer:
             tot_iou  += (inter / (union + 1e-7)).mean().item()
             tot_loss += loss.item()
             n += 1
+
+            pred_np = pred.argmax(dim=1).cpu().numpy().astype('uint8')
+            gt_np   = masks.cpu().numpy().astype('uint8')
+            centroid_devs.extend(batch_centroid_deviation(pred_np, gt_np))
+
         n = max(n, 1)
-        return {'loss': tot_loss / n, 'iou': tot_iou / n}
+        centroid_dev_px = float(np.mean(centroid_devs)) if centroid_devs else float('nan')
+        return {'loss': tot_loss / n, 'iou': tot_iou / n, 'centroid_dev_px': centroid_dev_px}
 
     # ── Core training loop (Algorithm 1) ─────────────────────────────────────
 
@@ -574,6 +585,8 @@ class APMTTrainer:
                     {'student': s_m['loss'], 'teacher': t_m['loss']}, epoch)
                 writer.add_scalars('IoU_val',
                     {'student': s_m['iou'],  'teacher': t_m['iou']}, epoch)
+                writer.add_scalars('CentroidDev_val',   # T16
+                    {'student': s_m['centroid_dev_px'], 'teacher': t_m['centroid_dev_px']}, epoch)
                 writer.add_scalar('LR', lr, epoch)
                 writer.add_scalar('tau_t', self.tau_t, epoch)
 
@@ -733,85 +746,160 @@ class APMTTrainer:
 
     # ── Public entry point ────────────────────────────────────────────────────
 
+    def _build_loaders_from_split(self, split_dir: Path, crop_config, device: torch.device):
+        """
+        DataLoader-Aufbau aus einem materialisierten Split-Ordner (T15,
+        datensplit.py::materialize(), T14). KEINE zweite Selektionsstufe:
+        source/, target/, val/ werden 1:1 gelesen - die Split-Entscheidung
+        wurde bereits in datensplit.py getroffen. cfg.n_source_frames/
+        frame_selection_seed/n_target_val_frames werden hier nicht
+        konsultiert (obsolet fuer diesen Pfad).
+
+        crop_config-Assert (DD#29/51 beibehalten): source/val muessen
+        denselben crop_config verwenden wie an train() uebergeben - Schutz
+        gegen versehentlich abweichenden Crop zwischen Sub-Datasets.
+
+        Rueckgabe: (train_dl_l, train_dl_u, val_dl) - test/ bleibt
+        Manifest-Referenz (T14), nicht Teil dieses Trainingslaufs;
+        self.target_test_image_ids wird nicht gesetzt (kein Aequivalent
+        im Split-Kontrakt - Test-Frames leben nur im split_manifest.csv).
+        """
+        from .dataset import MaterializedSplitDataset, UnlabeledCageDataset
+
+        cfg = self.config
+
+        source_ds = MaterializedSplitDataset(
+            split_dir / 'source', image_size=512,
+            augment=True, crop_config=crop_config,
+        )
+        val_ds = MaterializedSplitDataset(
+            split_dir / 'val', image_size=512,
+            augment=False, crop_config=crop_config,
+        )
+        assert val_ds.crop_config == crop_config, (
+            "_build_loaders_from_split: val_ds.crop_config weicht vom "
+            "übergebenen crop_config ab (DD#29/51)."
+        )
+        unlabeled_ds = UnlabeledCageDataset(
+            split_dir / 'target', image_size=512, crop_config=crop_config,
+        )
+
+        train_dl_l = DataLoader(
+            source_ds, batch_size=cfg.batch_size, shuffle=True,
+            num_workers=cfg.num_workers, drop_last=True,
+            pin_memory=(device.type == 'cuda'),
+        )
+        val_dl = DataLoader(
+            val_ds, batch_size=cfg.batch_size, shuffle=False,
+            num_workers=cfg.num_workers, pin_memory=(device.type == 'cuda'),
+        )
+        train_dl_u = DataLoader(
+            unlabeled_ds, batch_size=cfg.batch_size, shuffle=True,
+            num_workers=cfg.num_workers, drop_last=True,
+            pin_memory=(device.type == 'cuda'),
+        )
+        return train_dl_l, train_dl_u, val_dl
+
     def train(
         self,
-        source_tif_dir,
-        target_tif_dir,
+        source_tif_dir=None,
+        target_tif_dir=None,
+        split_dir=None,
         resume_from=None,
         crop_config=None,
     ) -> None:
         """
         APMT/WSMT Trainingsloop – Entry Point.
 
-        Baut DataLoaders aus den Pfaden auf und ruft _run_loop() auf.
+        Baut DataLoaders auf und ruft _run_loop() auf. Zwei sich
+        gegenseitig ausschliessende Eingabe-Arten:
 
-        Parameter
-        ---------
-        source_tif_dir : Pfad zur gelabelten Source-Aufnahme (TIF-Ordner)
-        target_tif_dir : Pfad zur ungelabelten Target-Aufnahme (TIF-Ordner)
-        resume_from    : Pfad zu bestehendem APMT-Checkpoint oder None
-        crop_config    : Crop-Parameter dict (aus crop_selector) oder None
+        split_dir : Pfad zu einem materialisierten Split-Ordner (T15,
+                    datensplit.py::materialize(), T14) mit source/, target/,
+                    val/ Unterordnern. Wenn gesetzt: KEINE zweite
+                    Selektionsstufe, cfg.n_source_frames/frame_selection_seed/
+                    n_target_val_frames werden ignoriert (obsolet fuer
+                    diesen Pfad). self.target_test_image_ids wird NICHT
+                    gesetzt (Test bleibt Manifest-Referenz, T14).
+        source_tif_dir/target_tif_dir : Legacy-Pfad (Transfer-Task-CLI,
+                    run.py::run_apmt(), T10) - unveraendert, sofern split_dir
+                    nicht gesetzt ist.
+        resume_from : Pfad zu bestehendem APMT-Checkpoint oder None
+        crop_config : Crop-Parameter dict (aus crop_selector) oder None
         """
         from .model import SAMUNet, MeanTeacherWrapper
         from .training_utils import load_checkpoint, make_writer
-        from .dataset import CageBearingDataset, UnlabeledCageDataset
 
         cfg    = self.config
         device = self.device
 
         torch.manual_seed(cfg.init_seed)
 
-        # ── Source-DataLoader (nur Train, T3) ───────────────────────────────────
-        # split_seed bleibt FIX (DD#3) – init_seed variiert nur Gewichts-Init/Shuffle.
-        # Val kommt seit T1 aus der Target-Domain (Yang validiert Teacher/Student
-        # auf Target, nicht auf Source) – der Source-Val/Test-Split wird hier nicht
-        # mehr verwendet (Source-Test bleibt für K1-Auswertung @test_split reserviert,
-        # DD#38, unabhaengig von diesem Trainingslauf berechnet).
-        # cfg.n_source_frames=None -> bisheriges DD#3-Verhalten (train_count=900);
-        # gesetzt (z.B. 60, Yang-Vorgabe) -> exakt N Frames per frame_selection_seed
-        # (T5, unabhängig von split_seed), kein Val/Test auf Source.
-        train_dl_l = build_source_train_loader(
-            source_tif_dir, crop_config=crop_config, aug_config=None,
-            device=device, batch_size=cfg.batch_size, num_workers=cfg.num_workers,
-            split_seed=cfg.split_seed, n_source_frames=cfg.n_source_frames,
-            frame_selection_seed=cfg.frame_selection_seed,
-        )
+        if split_dir is not None:
+            # ── T15: materialisierter Split (Mixed-Ansatz) ──────────────────────
+            train_dl_l, train_dl_u, val_dl = self._build_loaders_from_split(
+                Path(split_dir), crop_config, device,
+            )
+            self.target_test_image_ids = None
+        else:
+            if source_tif_dir is None or target_tif_dir is None:
+                raise ValueError(
+                    "train() benoetigt entweder split_dir ODER "
+                    "source_tif_dir+target_tif_dir."
+                )
+            from .dataset import CageBearingDataset, UnlabeledCageDataset
 
-        # ── Target-Split (T1: 1000 Train / 30 Val / Rest Test) ─────────────────
-        # Alle Target-Frames haben GT-Masken (Holland). Train/Val/Test werden per
-        # frame_selection_seed (T5) aus einer Permutation geschnitten und sind
-        # dadurch disjunkt. Val dient der Best-Model-Selection in _run_loop()
-        # (Teacher-IoU auf Target-Domain, analog Yang et al. statt bisher Source).
-        target_ds = CageBearingDataset(
-            tif_dir=target_tif_dir, image_size=512,
-            augment=False, crop_config=crop_config,
-        )
-        val_dl, target_train_sub, target_val_sub, target_test_sub = build_target_val_loader(
-            target_ds, crop_config=crop_config, device=device,
-            batch_size=cfg.batch_size, num_workers=cfg.num_workers,
-            frame_selection_seed=cfg.frame_selection_seed,
-            train_count=1000, val_count=cfg.n_target_val_frames,
-        )
-        target_train_stems = {target_ds.samples[i]['image_id'] for i in target_train_sub.indices}
-        # image_ids (Dateinamen-Stems) des Target-Testsets – fuer spaetere quantitative
-        # Auswertung (evaluate_recording_cross_domain via eval_frame_set), hier NICHT
-        # ins Training einbezogen. Frame_nr-Aufloesung erfolgt downstream ueber metadata.csv.
-        self.target_test_image_ids = sorted(
-            target_ds.samples[i]['image_id'] for i in target_test_sub.indices
-        )
+            # ── Source-DataLoader (nur Train, T3) ───────────────────────────────
+            # split_seed bleibt FIX (DD#3) – init_seed variiert nur Gewichts-Init/Shuffle.
+            # Val kommt seit T1 aus der Target-Domain (Yang validiert Teacher/Student
+            # auf Target, nicht auf Source) – der Source-Val/Test-Split wird hier nicht
+            # mehr verwendet (Source-Test bleibt für K1-Auswertung @test_split reserviert,
+            # DD#38, unabhaengig von diesem Trainingslauf berechnet).
+            # cfg.n_source_frames=None -> bisheriges DD#3-Verhalten (train_count=900);
+            # gesetzt (z.B. 60, Yang-Vorgabe) -> exakt N Frames per frame_selection_seed
+            # (T5, unabhängig von split_seed), kein Val/Test auf Source.
+            train_dl_l = build_source_train_loader(
+                source_tif_dir, crop_config=crop_config, aug_config=None,
+                device=device, batch_size=cfg.batch_size, num_workers=cfg.num_workers,
+                split_seed=cfg.split_seed, n_source_frames=cfg.n_source_frames,
+                frame_selection_seed=cfg.frame_selection_seed,
+            )
 
-        unlabeled_ds = UnlabeledCageDataset(
-            target_tif_dir, image_size=512, crop_config=crop_config,
-            allowed_stems=target_train_stems,
-        )
-        train_dl_u = DataLoader(
-            unlabeled_ds,
-            batch_size  = cfg.batch_size,
-            shuffle     = True,
-            num_workers = cfg.num_workers,
-            drop_last   = True,
-            pin_memory  = (device.type == 'cuda'),
-        )
+            # ── Target-Split (T1: 1000 Train / 30 Val / Rest Test) ─────────────────
+            # Alle Target-Frames haben GT-Masken (Holland). Train/Val/Test werden per
+            # frame_selection_seed (T5) aus einer Permutation geschnitten und sind
+            # dadurch disjunkt. Val dient der Best-Model-Selection in _run_loop()
+            # (Teacher-IoU auf Target-Domain, analog Yang et al. statt bisher Source).
+            target_ds = CageBearingDataset(
+                tif_dir=target_tif_dir, image_size=512,
+                augment=False, crop_config=crop_config,
+            )
+            val_dl, target_train_sub, target_val_sub, target_test_sub = build_target_val_loader(
+                target_ds, crop_config=crop_config, device=device,
+                batch_size=cfg.batch_size, num_workers=cfg.num_workers,
+                frame_selection_seed=cfg.frame_selection_seed,
+                train_count=1000, val_count=cfg.n_target_val_frames,
+            )
+            target_train_stems = {target_ds.samples[i]['image_id'] for i in target_train_sub.indices}
+            # image_ids (Dateinamen-Stems) des Target-Testsets – fuer spaetere quantitative
+            # Auswertung (evaluate_recording_cross_domain via eval_frame_set), hier NICHT
+            # ins Training einbezogen. Frame_nr-Aufloesung erfolgt downstream ueber metadata.csv.
+            self.target_test_image_ids = sorted(
+                target_ds.samples[i]['image_id'] for i in target_test_sub.indices
+            )
+
+            unlabeled_ds = UnlabeledCageDataset(
+                target_tif_dir, image_size=512, crop_config=crop_config,
+                allowed_stems=target_train_stems,
+            )
+            train_dl_u = DataLoader(
+                unlabeled_ds,
+                batch_size  = cfg.batch_size,
+                shuffle     = True,
+                num_workers = cfg.num_workers,
+                drop_last   = True,
+                pin_memory  = (device.type == 'cuda'),
+            )
 
         # ── Modell + Optimizer ────────────────────────────────────────────────
         self._setup_training()
@@ -868,10 +956,13 @@ class APMTTrainer:
         print(f"\n{'─'*60}")
         print(f"  APMT Training | Modus={cfg.mode} | use_sam={cfg.use_sam}")
         print(f"  {cfg.epochs} Ep | Batch={cfg.batch_size} | lr={cfg.learning_rate}")
-        print(f"  Source: {source_tif_dir}")
-        print(f"  Target: {target_tif_dir}")
-        print(f"  n_source_frames={cfg.n_source_frames} | n_target_val_frames={cfg.n_target_val_frames} "
-              f"| frame_selection_seed={cfg.frame_selection_seed} (T5)")
+        if split_dir is not None:
+            print(f"  Split-Ordner (T15): {split_dir}")
+        else:
+            print(f"  Source: {source_tif_dir}")
+            print(f"  Target: {target_tif_dir}")
+            print(f"  n_source_frames={cfg.n_source_frames} | n_target_val_frames={cfg.n_target_val_frames} "
+                  f"| frame_selection_seed={cfg.frame_selection_seed} (T5)")
         print(f"{'─'*60}\n")
 
         self._run_loop(

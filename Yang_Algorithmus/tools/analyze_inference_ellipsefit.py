@@ -350,10 +350,10 @@ def main() -> None:
 
     # ── 3. Rolle (Source/Target) bestimmen → passenden Test-Split wählen ────
     # DD#38: Source = @test_split (900/10%, split_seed).
-    # Target = @target_test_split (1000 Train + 30 Val, frame_selection_seed, T5/T9 —
-    # vormals train_count=1000/test_fraction=0.0 via split_dataset()/split_seed, das
-    # seit T1/T2/T5 NICHT mehr denselben Split wie das Training liefert, siehe
-    # mittelpunkt_csv._get_target_test_split_frames()-Docstring).
+    # Target = @target_test_split (1000 Train + 30 Val, frame_selection_seed) —
+    # liest seit T15 aus target_test_manifest.csv (DD#58-strukturelle Migration,
+    # siehe mittelpunkt_csv._get_target_test_split_frames()-Docstring) statt
+    # den Split live neu zu berechnen.
     info = RECORDINGS_BY_NAME.get(recording_dir.name)
     role = info['role'] if info is not None else None
     is_target = (role == 'target')

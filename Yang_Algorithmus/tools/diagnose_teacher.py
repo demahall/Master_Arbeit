@@ -30,6 +30,17 @@ T1-T8 geänderten training_apmt.py-Interna verifiziert/nachgezogen:
 
 Nicht anfassen: model.py, training_apmt.py, dataset.py – nur Imports nutzen.
 
+T15 (DD#58-Migration, Mixed-Ansatz): bewusst NICHT auf target_test_manifest.csv
+umgestellt, obwohl CLAUDE.md dieses Modul unter den "5 Konsumenten" auflistet.
+load_target_train_dataset() rekonstruiert die TRAIN-Menge (1000 Frames, fuer
+Pseudo-Label-Diagnostik auf Frames, die der Teacher tatsaechlich gesehen hat) –
+nicht die Test-Menge, um die es bei DD#58 eigentlich ging. Ausserdem ist die
+Funktion bewusst pro Checkpoint parametrisiert (frame_selection_seed/
+n_target_val_frames aus run_config, mit Fallback-Pfad fuer Checkpoints aus
+Laeufen vor T5) – ein einzelnes statisches Manifest wuerde diese Flexibilitaet
+verlieren. select_target_split() wird hier bereits korrekt verwendet (T9-Fix);
+es gibt keine Divergenz zu training_apmt.py zu schliessen.
+
 Reine Analyse/Diagnostik – kein Unit-Test, keine Assertions. Laeuft auf
 echten Checkpoints + echten Aufnahmen (nicht Teil von `python -m pytest
 Yang_Algorithmus/tests/`).
@@ -37,7 +48,7 @@ Yang_Algorithmus/tests/`).
 Aufruf aus Projektwurzel (almahalli_thesis/):
     python -m Yang_Algorithmus.tools.diagnose_teacher \
         --run_dir Yang_Algorithmus/experiments/sam_unet_apmt/B_nach_A/run1_seed1 \
-        --target_tif_dir "D:/Masterthesis/Ausgewertete_Bilder/GMNS_mit ZhouWerten/GMNL_127N_6-5k_noAir_001_OK"
+        --target_tif_dir "D:/Masterthesis/Ausgewertete_Bilder/GMNL_127N_6-5k_noAir_001_OK"
 
     Optionale Flags:
         --epochs 10 100 300 600   Checkpoint-Epochen (Default: 10 100 300 600,

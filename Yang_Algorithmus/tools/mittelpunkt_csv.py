@@ -396,58 +396,47 @@ def _get_target_test_split_frames(recording_dir: Path, output_dir: Path,
                                   train_count: int = 1000,
                                   val_count: int = 30) -> set:
     """
-    Berechnet die frame_nrs des Target-Testsets via select_target_split()
-    (T5, training_apmt.py) — nur für K3 Target APMT relevant.
+    Liest die frame_nrs des Target-Testsets aus target_test_manifest.csv
+    (T15, DD#58-strukturelle Migration) — nur für K3 Target APMT relevant.
 
-    Bugfix (T9-Nachzug, Archive-Audit): vormals rief @target_test_split
-    _get_test_split_frames()/split_dataset(seed=split_seed) auf. Seit T1/T2/T5
-    berechnet training_apmt.py::build_target_val_loader() den Target-Split
-    aber über select_target_split(seed=frame_selection_seed) — ein anderer
-    RNG-Algorithmus (rng.choice(N,N,replace=False) statt rng.permutation(N)),
-    der bei identischem Seed-Wert NICHT dieselbe Permutation liefert
-    (empirisch verifiziert, siehe diagnose_teacher.py::load_target_train_dataset()-
-    Docstring). Die alte Implementierung hätte ein anderes Testset berechnet
-    als das beim Training tatsächlich zurückgehaltene → Leckage-Risiko bei
-    der K3-APMT-Auswertung (DD#38). Zusätzlich fehlte die 30-Frame-Val-Menge
-    (T1/T2) im alten Split komplett (train_count=1000 + test_fraction=0.0 ließ
-    keinen Val-Anteil zu).
+    Vormals (T9-Fix) rief diese Funktion select_target_split() live neu auf.
+    Das loeste zwar den urspruenglichen DD#58-Bug (Divergenz zu
+    training_apmt.py::build_target_val_loader()), blieb aber selbst eine von
+    fünf unabhängigen Neuberechnungen desselben Splits — jede künftige
+    Änderung an select_target_split() (Signatur, RNG) hätte wieder alle
+    fünf Stellen synchron treffen müssen (DD#58-Merksatz). Seit T15 gibt es
+    stattdessen EINE materialisierte Wahrheitsquelle auf Platte:
+    target_test_manifest.csv (erzeugt von
+    Yang_Algorithmus.tools.build_target_test_manifests, nutzt intern
+    ebenfalls select_target_split() — aber nur an dieser einen Stelle).
 
-    frame_selection_seed/n_target_val_frames sind hier als Parameter mit den
-    TrainConfig-Defaults (T5: 42, T4: 30) hinterlegt statt aus einem Run-
-    config.json geladen — identisches Muster zu _get_test_split_frames()s
-    hartkodiertem split_seed=42 (DD#3). Bei abweichenden Werten (CLI-Override
-    in run.py) muss der Aufrufer sie explizit übergeben.
+    select_target_split() hängt nur von der Ziel-Aufnahme selbst ab (Frame-
+    Anzahl + Seed), nicht vom gepaarten Source — ein Manifest pro Aufnahme
+    deckt daher jedes Source/Target-Pairing ab, in dem diese Aufnahme als
+    Target auftritt.
+
+    frame_selection_seed/train_count/val_count werden NICHT mehr zur
+    Live-Berechnung verwendet, sondern nur zur Fehlermeldung, falls das
+    Manifest fehlt (hartes Gate — keine stille Neuberechnung mit ggf.
+    abweichenden Parametern, DD#58).
     """
-    import csv as _csv
-    from Yang_Algorithmus.pipeline.dataset import CageBearingDataset
-    from Yang_Algorithmus.pipeline.training_apmt import select_target_split
-    from Yang_Algorithmus.tools.crop_selector import load_crop_for_recording
-
-    meta_csv = output_dir / "metadata.csv"
-    if not meta_csv.exists():
-        raise FileNotFoundError(f"metadata.csv nicht gefunden: {meta_csv}")
-
-    fnr_by_id: dict[str, int] = {}
-    with open(meta_csv, newline="", encoding="utf-8") as f:
-        for row in _csv.DictReader(f):
-            fnr_by_id[row["filename"].strip()] = int(row["frame_nr"])
-
-    crop_config, _ = load_crop_for_recording(recording_dir, output_dir)
-
-    ds = CageBearingDataset(
-        tif_dir=recording_dir, image_size=512,
-        augment=False, crop_config=crop_config,
-    )
-    _, _, test_idx = select_target_split(
-        len(ds), train_count=train_count, val_count=val_count, seed=frame_selection_seed,
-    )
+    manifest_path = output_dir / "target_test_manifest.csv"
+    if not manifest_path.exists():
+        raise FileNotFoundError(
+            f"target_test_manifest.csv nicht gefunden: {manifest_path}\n"
+            f"Zuerst erzeugen: python -m Yang_Algorithmus.tools.build_target_test_manifests "
+            f"(nutzt intern select_target_split(seed={frame_selection_seed}, "
+            f"train_count={train_count}, val_count={val_count}))."
+        )
 
     test_fnrs = set()
-    for i in test_idx:
-        image_id = ds.samples[i]["image_id"]
-        fnr = fnr_by_id.get(image_id)
-        if fnr is not None:
-            test_fnrs.add(fnr)
+    with open(manifest_path, newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            if row["rolle"] != "test":
+                continue
+            m = re.search(r"(-?\d+)", row["neuer_name"])
+            if m is not None:
+                test_fnrs.add(int(m.group(1)))
 
     return test_fnrs
 

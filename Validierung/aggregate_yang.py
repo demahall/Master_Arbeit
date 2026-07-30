@@ -73,6 +73,15 @@ _CENTROID_SPECS = [
 _INFER_SRC = "inference_ms_mean"
 _INFER_OUT = "inference_ms"
 
+# Boundary IoU (Postprocessing-Diagnostik, DD#70): kein Summary-CSV-Feld,
+# sondern per-Frame-Spalte in yang_eval[_apmt]_run{k}_perframe.csv
+# (evaluate_recording_cross_domain(), DD#70). boundary_iou_avg = Mittel ueber
+# alle Frames EINES Laufs, dann gemittelt UEBER die Laeufe (analog zum
+# bestehenden avg-Muster der anderen Stats). Aeltere Laeufe (vor DD#70) ohne
+# 'boundary_iou'-Spalte in der per-Frame-CSV liefern einfach keine Werte ->
+# "nan" statt Fehler.
+_BOUNDARY_IOU_OUT = "boundary_iou_avg"
+
 
 # Spalten der Aggregations-CSV (Reihenfolge = Ausgabe-Reihenfolge)
 def _agg_cols():
@@ -89,7 +98,35 @@ def _agg_cols():
         ]
     for stat in ("avg", "min", "max", "range"):
         cols.append(f"{_INFER_OUT}_{stat}")
+    cols.append(_BOUNDARY_IOU_OUT)
     return cols
+
+
+def _perframe_csv_path(rec: str, run_index: int, method: str) -> Path:
+    """Pfad zur per-Frame-CSV eines Laufs (run_yang_eval.py::eval_recording())."""
+    return MASK_DIR / rec / f"yang_eval{_tag(method)}_run{run_index}_perframe.csv"
+
+
+def _load_perframe_boundary_iou(rec: str, run_index: int, method: str) -> list[float]:
+    """
+    Liest die 'boundary_iou'-Spalte aus der per-Frame-CSV eines Laufs
+    (DD#70), NaN/leere Werte uebersprungen. Fehlende Datei/Spalte (aeltere
+    Laeufe vor DD#70) -> leere Liste, kein Fehler.
+    """
+    path = _perframe_csv_path(rec, run_index, method)
+    if not path.exists():
+        return []
+    vals = []
+    with open(path, "r", encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            v = row.get("boundary_iou", "")
+            try:
+                fv = float(v)
+            except (ValueError, TypeError):
+                continue
+            if fv == fv:  # NaN-Filter
+                vals.append(fv)
+    return vals
 
 
 def _domain_label(rec: str, eval_split: str) -> str:
@@ -157,7 +194,7 @@ def _fmt6(x: float) -> str:
     return f"{x:.6f}"
 
 
-def aggregate(all_rows: list[list[dict]]) -> list[dict]:
+def aggregate(all_rows: list[list[dict]], method: str = "sup") -> list[dict]:
     """
     all_rows[k] = Liste von rows fuer Lauf k+1.
     Gibt Liste von agg.-Dicts (eine Zeile pro Aufnahme) zurueck.
@@ -165,7 +202,10 @@ def aggregate(all_rows: list[list[dict]]) -> list[dict]:
     Aggregationsebene: die Summary-CSV liefert je Lauf bereits Frame-Mittel
     (centroid_dev_mean_*) und Frame-Std (centroid_dev_std_*). Hier wird nur
     noch UEBER die 3 Laeufe aggregiert (Reproduzierbarkeit, DD#3), nicht erneut
-    ueber Frames.
+    ueber Frames. Ausnahme: boundary_iou_avg (DD#70) steht nicht in der
+    Summary-CSV, sondern wird je Lauf aus der per-Frame-CSV nachgeladen und
+    dort einmal ueber die Frames gemittelt, dann wie die anderen Stats ueber
+    die Laeufe gemittelt.
     """
     # Gruppe: recording -> liste von rows (eine je Lauf)
     by_rec: dict[str, list[dict]] = defaultdict(list)
@@ -216,6 +256,19 @@ def aggregate(all_rows: list[list[dict]]) -> list[dict]:
         s_inf = _stats_over_runs(_collect(rows, _INFER_SRC))
         for stat in ("avg", "min", "max", "range"):
             agg[f"{_INFER_OUT}_{stat}"] = _fmt6(s_inf[stat]) if s_inf else ""
+
+        # ── Boundary IoU (DD#70): pro Lauf aus per-Frame-CSV mitteln, dann
+        #    ueber die Laeufe mitteln (analog zum avg-Muster oben) ──────────
+        biou_run_means = []
+        for row in rows:
+            try:
+                run_idx = int(row["run_index"])
+            except (KeyError, ValueError):
+                continue
+            vals = _load_perframe_boundary_iou(rec, run_idx, method)
+            if vals:
+                biou_run_means.append(float(np.mean(vals)))
+        agg[_BOUNDARY_IOU_OUT] = _fmt6(float(np.mean(biou_run_means))) if biou_run_means else "nan"
 
         agg_results.append(agg)
 
@@ -364,7 +417,7 @@ def main(args_list=None) -> list[dict]:
     if missing:
         print(f"\n  [WARN] Fehlende Laeufe: {missing} – Aggregation mit {len(available)} Lauf/Laeufe.")
 
-    agg = aggregate(available)
+    agg = aggregate(available, method)
 
     out_path = Path(args.out) if args.out else MASK_DIR / f"yang_bewertungsmatrix{_tag(method)}.csv"
     save_bewertungsmatrix(agg, out_path)

@@ -41,6 +41,7 @@ _OUTPUT_COLS = [
     "centroid_dev_px_max", "centroid_dev_px_std",
     "inference_ms_avg", "inference_ms_min",
     "inference_ms_max", "inference_ms_range",
+    "boundary_iou_avg",
 ]
 
 
@@ -105,6 +106,12 @@ def aggregate_recording(recording: str) -> dict | None:
 
     dev_px_list: list[float] = []
     infer_ms_list: list[float] = []
+    # boundary_iou (DD#70): Ouellet-ergebnisse.csv hat aktuell KEINE
+    # boundary_iou-Spalte (klassischer Ellipsendetektor ohne Segmentierungs-
+    # maske) - _safe_float() liefert dann durchgehend None, die Liste bleibt
+    # leer und boundary_iou_avg wird "" (statt Fehler). Zukunftssicher, falls
+    # die Spalte spaeter ergaenzt wird.
+    boundary_iou_list: list[float] = []
     n_skipped_no_ouellet = 0
     n_skipped_status     = 0
     n_skipped_coords     = 0
@@ -131,6 +138,10 @@ def aggregate_recording(recording: str) -> dict | None:
         t_ms = _safe_float(orow.get("t_total_ms", ""))
         if t_ms is not None:
             infer_ms_list.append(t_ms)
+
+        b_iou = _safe_float(orow.get("boundary_iou", ""))
+        if b_iou is not None:
+            boundary_iou_list.append(b_iou)
 
     n = len(dev_px_list)
     skip_info = ""
@@ -165,6 +176,7 @@ def aggregate_recording(recording: str) -> dict | None:
         "inference_ms_min":    _f6(float(np.min(ms_arr)))              if ms_arr is not None else "",
         "inference_ms_max":    _f6(float(np.max(ms_arr)))              if ms_arr is not None else "",
         "inference_ms_range":  _f6(float(np.max(ms_arr) - np.min(ms_arr))) if ms_arr is not None else "",
+        "boundary_iou_avg":    _f6(float(np.mean(boundary_iou_list)))  if boundary_iou_list else "",
     }
 
 
