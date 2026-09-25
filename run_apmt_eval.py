@@ -8,7 +8,7 @@ Metriken als CSV.
 Für jeden kurz_id mit Test-Rollen-Frames in split_manifest.csv:
     - Holland-Ellipsendaten werden FRISCH aus der .mat geladen
       (datensplit._load_holland_data() -> EvalParams.from_mat(), nie
-      mat_loader.py direkt) - keine Abhängigkeit von vorhandenen
+      den rohen HDF5/MATLAB-Reader direkt) - keine Abhängigkeit von vorhandenen
       MASK_DIR/<name>/masks/-Dateien, die es für neue Mixed-Ansatz-
       Aufnahmen (z.B. L, M) nicht gibt. Funktioniert dadurch identisch für
       alte (A-G) und neue Aufnahmen.
@@ -86,19 +86,19 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-import paths
-from datensplit import _load_holland_data, _filter_bad_frames
-from Yang_Algorithmus.pipeline.mask_generator import generate_ring_mask, DEFAULT_IMAGE_SHAPE
-from Yang_Algorithmus.pipeline.evaluate import (
+import kaefigdynamik.paths as paths
+from kaefigdynamik.data.split import _load_holland_data, _filter_bad_frames
+from kaefigdynamik.data.masks import generate_ring_mask, DEFAULT_IMAGE_SHAPE
+from kaefigdynamik.evaluation.metrics import (
     compute_batch_metrics, aggregate_metrics,
     SUMMARY_COLS, append_summary_row, _centroid_512_to_1024,
     boundary_iou,
 )
-from Yang_Algorithmus.pipeline.centroid import extract_centroid_from_mask
-from Yang_Algorithmus.tools.mittelpunkt_csv import (
+from kaefigdynamik.inference.centroid import extract_centroid_from_mask
+from kaefigdynamik.inference.mittelpunkt_csv import (
     InferenceDataset, _load_model_from_checkpoint, _parse_frame_nr,
 )
-from Yang_Algorithmus.tools.crop_selector import load_crop_for_recording
+from kaefigdynamik.data.crop import load_crop_for_recording
 
 
 def _pick_device() -> torch.device:
@@ -266,7 +266,7 @@ def eval_recording_mixed(
                          num_workers=num_workers, pin_memory=(device.type == 'cuda'))
 
     # pixel_to_mm: identisch fuer alle Frames dieser Aufnahme (ein Kalibrierungsfaktor je .mat)
-    from mat_loader.eval_params import EvalParams
+    from kaefigdynamik.io.eval_params import EvalParams
     _params = EvalParams.from_mat(mat_path)
     pixel_to_mm = float(_params.pixel_to_mm) if _params.pixel_to_mm else float("nan")
     _params.close()

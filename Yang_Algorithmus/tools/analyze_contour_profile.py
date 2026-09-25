@@ -42,8 +42,8 @@ import cv2
 import torch
 import matplotlib.pyplot as plt
 
-from Yang_Algorithmus.tools.mittelpunkt_csv import _load_model_from_checkpoint
-from Yang_Algorithmus.tools.analyze_inference_ellipsefit import (
+from kaefigdynamik.inference.mittelpunkt_csv import _load_model_from_checkpoint
+from diagnostics.analyze_inference_ellipsefit import (
     _pick_file,
     _pick_directory,
     _load_and_preprocess,
@@ -56,8 +56,8 @@ from Yang_Algorithmus.tools.analyze_inference_ellipsefit import (
     CONTOUR_COLOR,
     PRED_FIT_COLOR,
 )
-from Yang_Algorithmus.pipeline.centroid import extract_ring_contour
-from paths import BASE_TIF_DIR, MASK_DIR
+from kaefigdynamik.inference.centroid import extract_ring_contour
+from kaefigdynamik.paths import BASE_TIF_DIR, MASK_DIR
 
 ANGLE_CURVE_COLOR = "#000000"   # Schwarz – r_fit(theta), glatte Referenzkurve
 ANGLE_STEP_DEG = 0.5

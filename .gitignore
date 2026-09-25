@@ -1,4 +1,4 @@
-data/
+/data/
 .venv/
 .idea/
 .DS_Store
@@ -7,4 +7,5 @@ __pycache__/
 *.pyo
 *.pt
 checkpoints/
-
+experiments/
+outputs/

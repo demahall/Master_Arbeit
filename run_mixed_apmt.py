@@ -96,12 +96,12 @@ def cmd_train(args) -> None:
         --experiment_tag, --resume, --skip-crop-confirm.
     """
     import torch
-    from Yang_Algorithmus.config import TrainConfig
-    from Yang_Algorithmus.pipeline.training_apmt import APMTTrainer
-    from Yang_Algorithmus.pipeline.training_utils import write_run_config
-    from Yang_Algorithmus.tools.crop_selector import load_crop_for_recording, confirm_crop
-    from Yang_Algorithmus.pipeline.dataset import MaterializedSplitDataset
-    import paths
+    from kaefigdynamik.config import TrainConfig
+    from kaefigdynamik.training.training_apmt import APMTTrainer
+    from kaefigdynamik.training.training_utils import write_run_config
+    from kaefigdynamik.data.crop import load_crop_for_recording, confirm_crop
+    from kaefigdynamik.data.dataset import MaterializedSplitDataset
+    import kaefigdynamik.paths as paths
 
     split_dir = Path(args.split_dir)
     manifest = split_dir / 'split_manifest.csv'
@@ -195,11 +195,11 @@ def cmd_train_supervised(args) -> None:
         --skip-crop-confirm.
     """
     import torch
-    from Yang_Algorithmus.pipeline.training import TrainConfig, train as supervised_train
-    from Yang_Algorithmus.pipeline.training_utils import write_run_config
-    from Yang_Algorithmus.tools.crop_selector import load_crop_for_recording, confirm_crop
-    from Yang_Algorithmus.pipeline.dataset import MaterializedSplitDataset
-    import paths
+    from kaefigdynamik.training.training import TrainConfig, train as supervised_train
+    from kaefigdynamik.training.training_utils import write_run_config
+    from kaefigdynamik.data.crop import load_crop_for_recording, confirm_crop
+    from kaefigdynamik.data.dataset import MaterializedSplitDataset
+    import kaefigdynamik.paths as paths
 
     split_dir = Path(args.split_dir)
     manifest = split_dir / 'split_manifest.csv'
