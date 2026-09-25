@@ -1,3 +1,18 @@
+"""visualisierung.py – Checkpoint-Vorschau: Eingabebild, GT-Maske, Vorhersage.
+
+Lädt einen Checkpoint (APMT-Teacher oder Supervised) und zeigt für ein paar
+Testbilder Eingabebild, Ground-Truth-Maske und Modell-Vorhersage
+nebeneinander (+ IoU pro Bild). Eigenständiges Diagnose-Skript, kein Teil
+der scripts/train/train.py-Pipeline.
+
+Nutzt den Legacy-Source-Split (get_dataloaders()/split_dataset(),
+DD#3-Konvention) - für den aktuellen Mixed-Split-Kontrakt (materialisierter
+split_dir) siehe stattdessen scripts/apply/check_contour.py (Einzelframe,
+ohne GT) oder scripts/train/evaluate.py (mit GT, ganze Aufnahme).
+
+Author: Danil Almahalli
+Date: September 2026
+"""
 import torch
 import numpy as np
 import matplotlib.pyplot as plt
@@ -9,7 +24,24 @@ from kaefigdynamik.training.training import TrainConfig
 
 
 def _load_model(checkpoint_path: Path, device: torch.device):
-    """Lädt SAMUNet aus APMT- oder Supervised-Checkpoint."""
+    """Lädt SAMUNet aus einem APMT- oder Supervised-Checkpoint.
+
+    Parameters
+    ----------
+    checkpoint_path : Path
+        Pfad zur Checkpoint-Datei (.pt).
+    device : torch.device
+        Zielgerät für das Modell.
+
+    Returns
+    -------
+    model : SAMUNet
+        Geladenes Modell, bereits im eval()-Modus.
+    ckpt : dict
+        Rohes Checkpoint-Dict (für epoch/val_loss/best_teacher_iou).
+    info : str
+        Kurzbeschreibung des Checkpoint-Typs für die Konsolenausgabe.
+    """
     ckpt = torch.load(str(checkpoint_path), map_location=device, weights_only=False)
 
     if 'teacher_state_dict' in ckpt:
@@ -51,7 +83,7 @@ if __name__ == '__main__':
     cfg = TrainConfig()
     _, _, test_dl = get_dataloaders(
         tif_dir=TIF_DIR, image_size=512,
-        batch_size=1, num_workers=0, seed=cfg.seed,
+        batch_size=1, num_workers=0, seed=cfg.split_seed,
     )
 
     epoch = ckpt.get('epoch', '?')

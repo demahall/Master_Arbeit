@@ -1,93 +1,308 @@
-# Almahalli_Thesis
+# kaefigdynamik – Käfigdynamik-Erkennung in Wälzlagern
 
+## 1. Zweck
 
+Dieses Repository enthält den Code zur Masterarbeit *"Optimierung eines
+bildbasierten Erkennungs- und Bewertungsverfahrens mittels Computer Vision
+zur Analyse und Detektion der Käfigdynamik von Schrägkugellagern in
+Motorspindeln"* (Danil Almahalli). Es ersetzt das bisherige, manuelle
+Holland-Verfahren (MATLAB, ca. 3h pro 3000 Bilder) durch ein trainiertes
+SAM-UNet-Segmentierungsmodell (Yang et al., APMT-Domänenadaption), das
+denselben Käfigmittelpunkt in Sekunden statt Stunden bestimmt.
 
-## Getting started
+Der Abgabestand zur Masterarbeit ist als Git-Tag **`abgabe-2026-08-31`**
+eingefroren:
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-* [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
-```
-cd existing_repo
-git remote add origin https://git.rwth-aachen.de/danil.almahalli/almahalli_thesis.git
-git branch -M main
-git push -uf origin main
+```powershell
+git checkout abgabe-2026-08-31   # historischen Stand ansehen, dann zurück zu main
 ```
 
-## Integrate with your tools
+Das vorliegende `main` enthält zusätzlich den Repo-Umbau für die Übergabe
+(Paketstruktur `kaefigdynamik/`, konfigurierbare Pfade, Einstiegsskripte
+unter `scripts/`) - die Modell-Ergebnisse selbst sind identisch zum
+Abgabestand (siehe U7-Regressionstest, sofern bereits durchgeführt).
 
-* [Set up project integrations](https://git.rwth-aachen.de/danil.almahalli/almahalli_thesis/-/settings/integrations)
+---
 
-## Collaborate with your team
+## 2. Installation
 
-* [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+```powershell
+git clone https://git.rwth-aachen.de/danil.almahalli/almahalli_thesis.git
+cd almahalli_thesis
 
-## Test and Deploy
+conda env create -f environment.yml
+conda activate kaefigdynamik
+```
 
-Use the built-in continuous integration in GitLab.
+Für GPU-Training torch anschließend mit dem zur eigenen CUDA-Version
+passenden Build neu installieren (siehe Kommentar in `environment.yml`):
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+```powershell
+pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cu121
+```
 
-***
+### Pfad-Konfiguration anlegen
 
-# Editing this README
+Nur für den Pfad **"Trainieren"** nötig (Registry, `.mat`, Masken, Splits) -
+für den Pfad **"Anwenden"** (Abschnitt 3) kann dieser Schritt übersprungen
+werden, `predict_centroids.py` & Co. brauchen keine `paths.yaml`.
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+```powershell
+copy config\paths.example.yaml config\paths.yaml
+notepad config\paths.yaml   # base_dir an die lokale Umgebung anpassen
+```
 
-## Suggestions for a good README
+`config/paths.yaml` ist in `.gitignore` (rechnerspezifisch, gehört nicht ins
+Repo). Alternativ kann der Pfad zur Konfigurationsdatei über die
+Umgebungsvariable `KAEFIGDYNAMIK_CONFIG` frei gewählt werden.
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+---
 
-## Name
-Choose a self-explaining name for your project.
+## 3. Pfad "Anwenden" (neue Aufnahme → Käfigmittelpunkte)
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+Dies ist der Weg für den **laufenden Betrieb**: eine neue Aufnahme
+(TIF-Ordner) wird mit einem bereits trainierten Checkpoint ausgewertet.
+Kein `config/paths.yaml`, kein `.mat`, keine `metadata.csv` nötig.
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+### Voraussetzung: Dateinamens-Konvention der TIFs
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+Jede `.tif`-Datei muss auf `<...><ggf. Minus><Ziffern>.tif` enden, z.B.
+`Y Camera-000123.tif` (frame_nr = -123) oder `Y Camera000123.tif`
+(frame_nr = 123). `predict_centroids.py` bricht mit einer Fehlermeldung ab,
+wenn eine Datei nicht passt - **keine Datei wird still übersprungen**.
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+### Schritt 1 – Crop festlegen (einmalig pro Aufnahme-Serie)
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+```powershell
+python -m scripts.prepare.select_crop --tif_dir <TIF-Ordner> --output crop_config.json
+```
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+Öffnet das erste Bild, Crop-Box per Maus platzieren (siehe
+`kaefigdynamik/data/crop.py` für die Bedienung: Klick=Mittelpunkt,
+Maus=Größe, Klick=fixieren, Enter=speichern). Bei einer neuen Aufnahme mit
+identischem Kameraaufbau kann eine vorhandene `crop_config.json` einfach
+wiederverwendet werden - zur Kontrolle:
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+```powershell
+python -m scripts.prepare.confirm_crop --tif_dir <TIF-Ordner> --crop_config crop_config.json
+```
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+### Schritt 2 – Käfigmittelpunkte berechnen
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+```powershell
+python -m scripts.apply.predict_centroids ^
+    --tif_dir <TIF-Ordner> ^
+    --checkpoint <Pfad zu best_model.pt, siehe Abschnitt 4> ^
+    --crop_config crop_config.json ^
+    --out ergebnis.csv
+```
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+Zeigt den Crop zur Bestätigung (Y/Enter=weiter, N/ESC=Abbruch); für
+Batch-Jobs `--skip-crop-confirm` anhängen. Die verwendete
+`crop_config.json` wird zusätzlich neben `ergebnis.csv` kopiert
+(Nachvollziehbarkeit).
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+**Ausgabe** (`ergebnis.csv`): `filename, frame_nr, x_center, y_center, a, b,
+angle_deg, inference_ms` - Koordinaten in **Original-Bildkoordinaten [px]**
+(0-1024), keine mm-Umrechnung. Die mm-Umrechnung ist ein **nachgelagerter**
+Schritt: `x_center_mm = x_center_px * UmrechenfaktorPx2mm` (Faktor aus der
+`evalParam.mat` der jeweiligen Aufnahme, siehe `EvalParams.pixel_to_mm`).
 
-## License
-For open source projects, say how it is licensed.
+### Schritt 3 – Visuell prüfen
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+```powershell
+# Käfigorbit über die Zeit, gegen Holland-Referenz (falls .mat vorhanden):
+python -m scripts.apply.plot_orbit --recording <Name> --yang-csv ergebnis.csv --mat-file <evalParam.mat> --output orbit.svg
+
+# Einzelframe-Diagnose ohne Ground-Truth (Maske, Außenkontur, Ellipsenfit, Winkelprofil):
+python -m scripts.apply.check_contour --tif_dir <TIF-Ordner> --checkpoint <best_model.pt> --out_dir <Ausgabeordner>
+```
+
+---
+
+## 4. Checkpoints
+
+10 finale Trainingsläufe (5 Seeds × APMT, 5 Seeds × Supervised-Baseline,
+Mixed-Ansatz-Split `split_seed42`, 9 valide Aufnahmen). Metriken sind über
+alle 9 Aufnahmen gemittelt (Mittelwert der jeweiligen Summary-Spalte,
+`kaefigdynamik.data.split`-Split, siehe `scripts/train/evaluate.py`-Output).
+
+| Methode | Seed | IoU | Mittelpunktabweichung [mm] | Checkpoint (relativ zu `kaefigdynamik/experiments/`) | Größe |
+|---|---|---|---|---|---|
+| APMT | 1 | 0.9478 | 0.0411 | `sam_unet_apmt_mixed/run1_seed1/checkpoints/best_model.pt` | 26 MB |
+| APMT | 2 | 0.9461 | 0.0269 | `sam_unet_apmt_mixed/run2_seed2/checkpoints/best_model.pt` | 26 MB |
+| APMT | 3 | 0.9434 | 0.0399 | `sam_unet_apmt_mixed/run3_seed3/checkpoints/best_model.pt` | 26 MB |
+| APMT | 4 | 0.9498 | 0.0317 | `sam_unet_apmt_mixed/run4_seed4/checkpoints/best_model.pt` | 26 MB |
+| APMT | 5 | 0.9539 | 0.0441 | `sam_unet_apmt_mixed/run5_seed5/checkpoints/best_model.pt` | 26 MB |
+| Supervised | 1 | 0.9618 | 0.0446 | `sam_unet_supervised_mixed/run1_seed1/checkpoints/best_model.pt` | 17 MB |
+| Supervised | 2 | 0.9623 | 0.0456 | `sam_unet_supervised_mixed/run2_seed2/checkpoints/best_model.pt` | 17 MB |
+| Supervised | 3 | 0.9608 | 0.0448 | `sam_unet_supervised_mixed/run3_seed3/checkpoints/best_model.pt` | 17 MB |
+| Supervised | 4 | 0.9554 | 0.0511 | `sam_unet_supervised_mixed/run4_seed4/checkpoints/best_model.pt` | 17 MB |
+| Supervised | 5 | 0.9593 | 0.0439 | `sam_unet_supervised_mixed/run5_seed5/checkpoints/best_model.pt` | 17 MB |
+
+**Ablageort:** `kaefigdynamik/experiments/` ist gitignored (Checkpoints sind
+keine Quelldateien) - die 10 Ordner liegen zusätzlich im Übergabe-Ordner
+`<Platzhalter: Ablagepfad bei Übergabe, z.B. Uebergabe_Checkpoints/ oder
+Netzlaufwerk>` in identischer Struktur (siehe U1: 1:1-Kopie beim
+Repo-Umbau). Bei fehlenden Checkpoints im Repo-Checkout von dort
+kopieren.
+
+**Modellwahl:** Nach reiner IoU-Zahl liegt die Supervised-Baseline sogar
+leicht vor APMT - das allein ist **keine** Kaufempfehlung. IoU sagt nichts
+über Kontur-Wackeln oder Robustheit auf ungesehenen Prüfstands-/
+Kameraeinstellungen aus (APMT ist explizit auf Domänen-Robustheit trainiert,
+Supervised nicht). Vor dem produktiven Einsatz eines Checkpoints daher
+**visuell mit `scripts/apply/check_contour.py` auf mehreren Frames der
+Ziel-Aufnahme prüfen**, nicht nur nach der Tabelle oben entscheiden.
+
+---
+
+## 5. Pfad "Trainieren" (braucht `.mat`)
+
+Nur nötig, wenn ein neues Modell trainiert oder ein bestehendes mit neuen
+Aufnahmen nachtrainiert werden soll (siehe Gültigkeitsbereich, Abschnitt 6).
+Voraussetzung: `config/paths.yaml` (Abschnitt 2) mit `base_dir` zeigt auf
+den Ordner, der `Ausgewertete_Bilder/<Aufnahme>/*.tif`,
+`Ausgewertete_Bilder/mat/<Aufnahme>.mat` und
+`Ausgewertete_Bilder/aufnahmen_registry.csv` enthält bzw. enthalten soll.
+
+```powershell
+# 1/8 – Neue Aufnahme(n) in die Registry aufnehmen
+python -m scripts.train.build_registry
+
+# 2/8 – .mat-Dateien validieren (befüllt Spalte 'valide' in aufnahmen_registry.csv)
+python -m kaefigdynamik.data.registry validate
+
+# 3/8 – Crop festlegen (falls für neue Aufnahmen nötig, siehe Abschnitt 3)
+python -m scripts.prepare.select_crop --tif_dir <Ausgewertete_Bilder/Aufnahme> --output <...>
+
+# 4/8 – Mixed-Split materialisieren (einmalig, Frame-Auswahl aus allen validen Aufnahmen)
+python -m scripts.train.make_split --split_dir <Zielordner>
+
+# 5/8 + 6/8 – Training (mehrfach mit unterschiedlichem --init_seed/--run_index)
+python -m scripts.train.train --method apmt --split_dir <Zielordner> --init_seed 1 --run_index 1 --epochs 600 --skip-crop-confirm
+python -m scripts.train.train --method sup  --split_dir <Zielordner> --init_seed 1 --run_index 1 --epochs 600 --skip-crop-confirm
+
+# 7/8 – Evaluation je Checkpoint
+python -m scripts.train.evaluate --method apmt --checkpoint <best_model.pt> --split_dir <Zielordner> --run_index 1
+python -m scripts.train.evaluate --method sup  --checkpoint <best_model.pt> --split_dir <Zielordner> --run_index 1
+
+# 8/8 – Delta Supervised vs. APMT
+python -m scripts.train.compare --sup_summary <...>.csv --apmt_summary <...>.csv --out delta.csv
+```
+
+### `flag=='OK'` – Qualitätsfilter der Trainingslabels
+
+Die Holland-Ellipsen aus der `.mat` werden nicht ungeprüft als
+Trainings-Label übernommen: `kaefigdynamik.data.masks.check_quality()`
+verwirft Frames mit zu schmalem Ringquerschnitt oder stark außermittiger
+Maske (`BAD_MASK`/`EMPTY_MASK`) - nur Frames mit `flag=='OK'` gehen in
+Source/Val ein (`kaefigdynamik.data.split._filter_bad_frames()`, läuft VOR
+der Frame-Auswahl für `make_split.py`). Das verhindert, dass fehlerhafte
+Holland-Referenzen (z.B. bei Vibration/Unschärfe) als falsches Trainingsziel
+gelernt werden.
+
+---
+
+## 6. Gültigkeitsbereich
+
+Die Checkpoints (Abschnitt 4) sind auf einem festen Prüfstand mit fester
+Kameraposition/-optik trainiert (siehe Aufnahmen in
+`aufnahmen_registry.csv`). Bei **Änderungen an Prüfstand, Kamera,
+Beleuchtung oder Lagertyp** ist die Übertragbarkeit nicht automatisch
+gegeben - vor produktivem Einsatz auf neuen Bedingungen:
+
+1. Rücksprache mit Christiane Melzer (Betreuung) halten.
+2. Mit `scripts/apply/check_contour.py` visuell prüfen, ob die Segmentierung
+   auf den neuen Bildern noch plausibel ist.
+3. Bei sichtbarer Verschlechterung: Nachtraining per APMT-Domänenadaption
+   (Abschnitt 5) mit der neuen Aufnahme als ungelabeltem Target - genau
+   dafür ist APMT gedacht (siehe Masterarbeit, Kap. zu Yang et al.).
+
+---
+
+## 7. Hinweise für die Nachfolge
+
+- **SAM** = *Spatial Attention Module* (Yang et al., Aufmerksamkeitsblock im
+  UNet-Decoder) - **nicht** Metas "Segment Anything Model". Namenskollision,
+  in Code und Kommentaren tritt "SAM" ausschließlich in der Yang-Bedeutung
+  auf.
+- Der Supervised-Checkpoint-Loader (`kaefigdynamik/inference/
+  model_loading.py::_load_model_from_checkpoint()`) rekonstruiert die
+  Modell-Architektur aus den **aktuellen** `TrainConfig()`-Defaults
+  (`n_classes`, `base_channels`), nicht aus dem Checkpoint selbst
+  (supervised-Checkpoints speichern keine Architektur-Config). Ändert sich
+  einer dieser Defaults künftig, werden bestehende Supervised-Checkpoints
+  damit **unladbar** - `load_state_dict()` bricht mit einem
+  Size-Mismatch-Fehler ab, nicht mit einer verständlichen Meldung. APMT-
+  Checkpoints sind davon nicht betroffen (Architektur steckt im Checkpoint
+  selbst).
+- **Doppelter Forward-Pass:** `kaefigdynamik/evaluation/metrics.py`
+  (Evaluation mit Ground-Truth) und `kaefigdynamik/inference/predict.py`
+  (Anwenden-Pfad, ohne Ground-Truth) implementieren die Inferenz- und
+  Ellipsenfit-Schleife unabhängig voneinander - bewusst so belassen (siehe
+  U3-Entscheidung in der Repo-Umbau-Historie), da eine Vereinheitlichung
+  beide Pfade koppeln würde, obwohl sie unterschiedliche Eingaben brauchen
+  (GT-Maske vs. keine). **TODO für eine Nachfolgerin:** gemeinsame
+  Inferenz-Kernfunktion extrahieren, falls sich die Ellipsenfit-Logik
+  künftig ändert (sonst an zwei Stellen pflegen).
+- **TODO:** Die Anwenden-Pfad-CSV (`predict_centroids.py`) enthält aktuell
+  kein Qualitätsmerkmal pro Frame (z.B. Konturfragmentierung,
+  Konfidenz) - eine Nutzerin sieht nicht ohne Weiteres, welchen Frames sie
+  weniger vertrauen sollte. Der Trainingspfad hat mit `boundary_iou`/
+  `single_contour_pct` (`scripts/train/evaluate.py`) bereits ein Vorbild
+  dafür, das aber eine Ground-Truth-Maske braucht und daher nicht 1:1
+  übertragbar ist.
+- **TODO:** Es gibt aktuell keine automatisierte Metrik-Auswertung ganzer
+  Aufnahmen (alle Frames, nicht nur der Test-Split) per `kurz_id` -
+  `scripts/apply/plot_orbit.py` visualisiert die gesamte Aufnahme bereits,
+  aber ohne quantitative Kennzahlen (IoU/Boundary-IoU/Mittelpunktabweichung)
+  über die gesamte Zeitreihe.
+
+---
+
+## 8. Mapping alte → neue Dateipfade
+
+Bezug zur Masterarbeit (Kapitel-Verweise auf Implementierungsdetails
+beziehen sich auf die **linke** Spalte, den Stand zum Zeitpunkt der Abgabe
+`abgabe-2026-08-31`). Der Repo-Umbau (U1-U6, nach der Abgabe) hat daran
+**keine Logik geändert**, nur verschoben/umbenannt/zusammengeführt.
+
+| Alt (Abgabestand) | Neu |
+|---|---|
+| `paths.py` | `kaefigdynamik/paths.py` (+ config/paths.yaml, U4) |
+| `Yang_Algorithmus/config.py` | `kaefigdynamik/config.py` |
+| `mat_loader/` | `kaefigdynamik/io/` |
+| `build_registry.py` + `validate_mat.py` | `kaefigdynamik/data/registry.py` (+ `scripts/train/build_registry.py`) |
+| `datensplit.py` | `kaefigdynamik/data/split.py` (+ `scripts/train/make_split.py`) |
+| `Yang_Algorithmus/pipeline/mask_generator.py` | `kaefigdynamik/data/masks.py` |
+| `Yang_Algorithmus/tools/crop_selector.py` + `confirm_crop_all.py` | `kaefigdynamik/data/crop.py` (+ `scripts/prepare/select_crop.py`, `confirm_crop.py`) |
+| `Yang_Algorithmus/pipeline/dataset.py` | `kaefigdynamik/data/dataset.py` |
+| `Yang_Algorithmus/pipeline/model.py` | `kaefigdynamik/model/sam_unet.py` |
+| `Yang_Algorithmus/pipeline/training.py`, `training_apmt.py`, `training_utils.py` | `kaefigdynamik/training/` (+ `scripts/train/train.py --method sup\|apmt`) |
+| `Yang_Algorithmus/pipeline/centroid.py` | `kaefigdynamik/inference/centroid.py` |
+| `Yang_Algorithmus/tools/mittelpunkt_csv.py` | aufgeteilt in `kaefigdynamik/inference/{model_loading,dataset,predict}.py`, Original gelöscht (U3) |
+| `Yang_Algorithmus/tools/eval_full_recording.py` | gelöscht (U3), ersetzt durch `scripts/apply/predict_centroids.py` |
+| `Yang_Algorithmus/pipeline/evaluate.py` | `kaefigdynamik/evaluation/metrics.py` |
+| `Validierung/validierung.py` | `kaefigdynamik/evaluation/compare.py` (+ `scripts/train/compare.py`) |
+| `Yang_Algorithmus/tools/visualisierung.py` | `kaefigdynamik/visualization/visualisierung.py` |
+| `Validierung/plot_orbit.py` | `kaefigdynamik/visualization/plot_orbit.py` (+ `scripts/apply/plot_orbit.py`) |
+| `Yang_Algorithmus/tools/{diagnose_teacher,analyze_apmt_adaptation,analyze_inference_ellipsefit}.py` | `diagnostics/` |
+| `Yang_Algorithmus/tools/analyze_contour_profile.py` | `scripts/apply/check_contour.py` (Dialog → CLI-Argumente) |
+| `run_mixed_apmt.py materialize` | `scripts/train/make_split.py` |
+| `run_mixed_apmt.py train` / `train-supervised` | `scripts/train/train.py --method apmt` / `--method sup` |
+| `run_apmt_eval.py` | `scripts/train/evaluate.py` |
+| `RECORDINGS`/`RECORDING_LETTERS`/`RECORDINGS_BY_NAME`/`letter_to_path` (`paths.py`) | entfernt (U3) - Legacy-Transfer-Konvention (A-G), abgelöst durch die registry-basierte `kurz_id`-Konvention (A-O) |
+| `Yang_Algorithmus/tests/*`, root `tests/test_run_apmt_eval.py` | `tests/unit/` |
+| `Yang_Algorithmus/verification/*` | `tests/verification/` |
+| `Ouellet_Algorithmus/` | gelöscht (vor U1) - die Arbeit vergleicht seither nur noch Holland vs. Yang |
+
+---
+
+## Tests
+
+```powershell
+python -m pytest tests/
+python -m tests.verification.verify_algorithm1
+python -m tests.verification.verify_dataflow
+```

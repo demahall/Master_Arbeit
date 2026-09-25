@@ -1,0 +1,44 @@
+# environment.yml – kaefigdynamik (Käfigdynamik-Erkennung, Masterarbeit Almahalli)
+# ============================================================================
+#
+# Erstellen:
+#     conda env create -f environment.yml
+#     conda activate kaefigdynamik
+#
+# Aktualisieren (nach Änderungen an dieser Datei):
+#     conda env update -f environment.yml --prune
+#
+# WICHTIG – GPU/CUDA:
+# Die Trainingsumgebung nutzt torch mit CUDA 12.1 (RTX 3060). Die pip-Zeile
+# unten installiert den CPU-Build von torch (portabel, funktioniert überall).
+# Für GPU-Training torch danach mit dem zur eigenen CUDA-Version passenden
+# Build neu installieren, z.B.:
+#     pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cu121
+# Andere CUDA-Version? Passenden Index unter https://pytorch.org/get-started/locally/
+# nachschlagen. Für den reinen Anwenden-Pfad (predict_centroids.py) reicht
+# auch CPU-only, ist aber deutlich langsamer.
+#
+# Direkte Abhängigkeiten (auf das Nötige reduziert - transitive Pakete wie
+# contourpy/cycler/fonttools/kiwisolver/pyparsing (matplotlib) oder
+# filelock/fsspec/Jinja2/networkx/sympy (torch) werden von pip automatisch
+# mitinstalliert, hier aber bewusst nicht einzeln aufgeführt).
+
+name: kaefigdynamik
+channels:
+  - defaults
+dependencies:
+  - python=3.10
+  - pip
+  - pip:
+      # Kernabhängigkeiten (Training + Anwenden)
+      - numpy==2.2.6
+      - opencv-python==4.13.0.92
+      - matplotlib==3.10.9
+      - h5py==3.16.0            # HDF5/MATLAB-v7.3-Reader für evalParam.mat
+      - tqdm==4.67.3
+      - PyYAML==6.0.3           # config/paths.yaml (U4)
+      - torch==2.5.1            # CPU-Build; siehe Hinweis oben für GPU
+
+      # Nur für die Test-Suite (pytest tests/)
+      - pytest==9.1.1
+      - thop==0.1.1.post2209072238   # FLOPs-Zaehlung, nur tests/unit/test_model.py

@@ -40,7 +40,7 @@ _logger = logging.getLogger("kaefigdynamik.io")
 
 
 def _extract_frame_nr(filename: str) -> int | None:
-    """Extracts signed frame number from TIF filename: 'Y Camera-001500.tif' → -1500."""
+    """Extrahiert die vorzeichenbehaftete frame_nr aus dem TIF-Dateinamen: 'Y Camera-001500.tif' → -1500."""
     m = re.search(r'(-?\d+)', filename)
     return int(m.group(1)) if m else None
 
