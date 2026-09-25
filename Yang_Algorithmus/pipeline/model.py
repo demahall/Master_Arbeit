@@ -1,6 +1,4 @@
-"""
-model.py – SAM-UNet (Synergistic Attention Mechanism U-Net)
-===========================================================
+"""SAM-UNet (Synergistic Attention Mechanism U-Net) – Modellarchitektur.
 
 Exakte Implementierung nach:
     Yang et al. (2026), "Research on the cage rotational stability of
@@ -21,6 +19,14 @@ Referenz-Kennzahlen (Table 5, Inferenz):
     Parameter: 2.207 M
     FLOPs:     16.917 G
     Latenz:    9.27 ms/Bild (RTX 4060, Batch=1)
+
+Enthält außerdem MeanTeacherWrapper (Student/Teacher-EMA für APMT) und
+Diagnose-Hilfsfunktionen (count_parameters, submodule_parameter_breakdown,
+model_summary). Importiert von training.py, training_apmt.py sowie allen
+Inferenz-Tools (mittelpunkt_csv.py, eval_full_recording.py, u.a.).
+
+Author: Danil Almahalli
+Date: September 2026
 """
 
 import torch
@@ -33,16 +39,17 @@ import torch.nn.functional as F
 # ===========================================================================
 
 class ConvBlock(nn.Module):
-    """
-    Doppelter Faltungsblock: (Conv3×3 + ReLU) × 2
+    """Doppelter Faltungsblock: (Conv3×3 + ReLU) × 2.
 
     Entspricht den blauen Pfeilen in Fig. 4.
     Wird in jeder Encoder- und Decoder-Stufe verwendet.
 
-    Parameter
-    ---------
-    in_ch  : Eingangskanäle
-    out_ch : Ausgangskanäle
+    Parameters
+    ----------
+    in_ch : int
+        Eingangskanäle.
+    out_ch : int
+        Ausgangskanäle.
     """
 
     def __init__(self, in_ch: int, out_ch: int):
@@ -83,6 +90,15 @@ class SpatialAttention(nn.Module):
         σ₁ = ReLU, σ₂ = Sigmoid
 
     Annahme (Thesis): Downsampling via MaxPool2d(2), Upsample via bilinear.
+
+    Parameters
+    ----------
+    F_l : int
+        Kanäle der Encoder-Features (Skip-Connection).
+    F_g : int
+        Kanäle des rohen Gate-Signals (= 2 · F_l).
+    F_int : int
+        Zwischenraum-Dimension.
     """
 
     def __init__(self, F_l: int, F_g: int, F_int: int):
@@ -98,10 +114,19 @@ class SpatialAttention(nn.Module):
         self.sigmoid = nn.Sigmoid()
 
     def forward(self, x: torch.Tensor, g: torch.Tensor) -> torch.Tensor:
-        """
-        x : [B, F_l, H, W]    – Encoder Skip-Connection (volle Auflösung)
-        g : [B, F_g, H/2, W/2] – rohes Gate (halb so groß)
-        Rückgabe: α, [B, 1, H, W], Werte in [0, 1]
+        """Berechnet die Spatial-Attention-Karte α.
+
+        Parameters
+        ----------
+        x : torch.Tensor, shape (B, F_l, H, W)
+            Encoder Skip-Connection (volle Auflösung).
+        g : torch.Tensor, shape (B, F_g, H/2, W/2)
+            Rohes Gate (halb so groß).
+
+        Returns
+        -------
+        alpha : torch.Tensor, shape (B, 1, H, W)
+            Werte in [0, 1].
         """
         x_ds = F.max_pool2d(x, kernel_size=2)          # [B, F_l,   H/2, W/2]
         x_proj = self.W_x(x_ds)                         # [B, F_int, H/2, W/2]
@@ -125,6 +150,11 @@ class ChannelAttention(nn.Module):
         σ₁ = ReLU, σ₂ = Sigmoid
 
     Ergebnis: β ∈ R^(F_l), pro Kanal ein Gewicht.
+
+    Parameters
+    ----------
+    F_l : int
+        Kanäle der Encoder-Features.
     """
 
     def __init__(self, F_l: int):
@@ -137,7 +167,13 @@ class ChannelAttention(nn.Module):
         self.sigmoid = nn.Sigmoid()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Rückgabe: β, [B, F_l, 1, 1], Werte in [0, 1]."""
+        """Berechnet die Channel-Attention-Gewichte β.
+
+        Returns
+        -------
+        beta : torch.Tensor, shape (B, F_l, 1, 1)
+            Werte in [0, 1].
+        """
         pooled = self.pool(x)                    # [B, F_l, 1, 1]
         squeezed = self.relu(self.W_c1(pooled))  # [B, F_l/2, 1, 1]
         beta = self.sigmoid(self.W_c2(squeezed)) # [B, F_l, 1, 1]
@@ -157,11 +193,14 @@ class SAM(nn.Module):
         ⊗ = Element-wise Multiplikation mit Channel-Gewichten
             (broadcast über räumliche Achsen)
 
-    Parameter
-    ---------
-    F_l   : Anzahl Kanäle der Encoder-Features (Skip) auf dieser Stufe
-    F_g   : Anzahl Kanäle des rohen Gate-Signals (= 2 · F_l)
-    F_int : Zwischenraum-Dimension für Spatial Attention (Standard: F_l // 2)
+    Parameters
+    ----------
+    F_l : int
+        Anzahl Kanäle der Encoder-Features (Skip) auf dieser Stufe.
+    F_g : int
+        Anzahl Kanäle des rohen Gate-Signals (= 2 · F_l).
+    F_int : int, optional
+        Zwischenraum-Dimension für Spatial Attention (Default: F_l // 2).
     """
 
     def __init__(self, F_l: int, F_g: int, F_int: int = None):
@@ -173,15 +212,19 @@ class SAM(nn.Module):
         self.channel = ChannelAttention(F_l)
 
     def forward(self, x: torch.Tensor, g: torch.Tensor) -> torch.Tensor:
-        """
-        Eingang
-        -------
-        x : Encoder-Features (Skip-Connection), [B, F_l, H,   W  ]
-        g : rohes Gate vom Decoder (tiefer),     [B, F_g, H/2, W/2]
+        """Wendet Spatial- und Channel-Attention auf die Skip-Connection an.
 
-        Ausgang
+        Parameters
+        ----------
+        x : torch.Tensor, shape (B, F_l, H, W)
+            Encoder-Features (Skip-Connection).
+        g : torch.Tensor, shape (B, F_g, H/2, W/2)
+            Rohes Gate vom Decoder (tiefer).
+
+        Returns
         -------
-        x̂ : Aufmerksamkeitsgewichtete Features,  [B, F_l, H, W]
+        x_hat : torch.Tensor, shape (B, F_l, H, W)
+            Aufmerksamkeitsgewichtete Features.
         """
         alpha = self.spatial(x, g)   # [B, 1, H, W]     – Gl. (1)
         beta = self.channel(x)       # [B, F_l, 1, 1]   – Gl. (2)
@@ -194,8 +237,7 @@ class SAM(nn.Module):
 # ===========================================================================
 
 class SAMUNet(nn.Module):
-    """
-    SAM-UNet: U-Net mit optionalem Synergistic Attention Mechanism (T-APMT-02).
+    """SAM-UNet: U-Net mit optionalem Synergistic Attention Mechanism.
 
     Exakt nach Yang et al. (2026), Fig. 4 und Section 2.2.1.
     Mit use_sam=True: SAM-Gates an jeder Skip-Connection (Standard, Yang-Architektur).
@@ -215,12 +257,17 @@ class SAMUNet(nn.Module):
 
         Ausgabe: Conv(1×1, 16→n_classes) + Sigmoid
 
-    Parameter
-    ---------
-    in_channels  : Eingangskanäle (1 für Graustufen, 3 für RGB)
-    n_classes    : Ausgangsklassen (2: Käfig + Hintergrund)
-    base         : Kanäle der ersten Stufe (16, wie Yang et al.)
-    use_sam      : True = SAM-UNet (Yang), False = plain U-Net (Ablation-Baseline)
+    Parameters
+    ----------
+    in_channels : int, optional
+        Eingangskanäle (1 für Graustufen, 3 für RGB, Default 3).
+    n_classes : int, optional
+        Ausgangsklassen (2: Käfig + Hintergrund, Default 2).
+    base : int, optional
+        Kanäle der ersten Stufe (Default 16, wie Yang et al.).
+    use_sam : bool, optional
+        True = SAM-UNet (Yang), False = plain U-Net (Ablation-Baseline);
+        Default True.
 
     Parameterunterschied (base=16, in_channels=3):
         SAM-UNet  (use_sam=True):  ~2.213 M
@@ -251,7 +298,7 @@ class SAMUNet(nn.Module):
         self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
 
         # -- Decoder: Upsampling ------------------
-        # T7: Upsample(2x, bilinear) + Conv3×3 — spiegelt Encoder-Struktur (MaxPool + Conv3×3)
+        # Upsample(2x, bilinear) + Conv3×3 — spiegelt Encoder-Struktur (MaxPool + Conv3×3).
         # ConvTranspose2d verworfen: Checkerboard-Risiko, asymmetrisch zum Encoder.
         # Parametergewinn (+217.6k) schließt Lücke zu Yangs 2.207M fast exakt (~6.7k Rest).
         def _up(in_ch, out_ch):
@@ -287,12 +334,19 @@ class SAMUNet(nn.Module):
         self.sigmoid = nn.Sigmoid()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """
-        Eingang:  [B, in_channels, H, W]
-        Ausgang:  [B, n_classes,   H, W]  (nach Sigmoid, Werte in [0, 1])
+        """Forward-Pass.
+
+        Parameters
+        ----------
+        x : torch.Tensor, shape (B, in_channels, H, W)
+
+        Returns
+        -------
+        pred : torch.Tensor, shape (B, n_classes, H, W)
+            Nach Sigmoid, Werte in [0, 1].
         """
         # -- Encoder ------------------------------
-        # Yang: "(Conv3×3+ReLU)×2 + MaxPool" → erst Conv, dann Pool (T2)
+        # Yang: "(Conv3×3+ReLU)×2 + MaxPool" → erst Conv, dann Pool.
         e1 = self.enc1(x)                            # [B, 16, 512, 512]
         e2 = self.pool(self.enc2(e1))                # [B, 32, 256, 256]  conv@512 → pool
         e3 = self.pool(self.enc3(e2))                # [B, 64, 128, 128]  conv@256 → pool
@@ -325,21 +379,22 @@ class SAMUNet(nn.Module):
 
 
 # ===========================================================================
-# MEAN TEACHER WRAPPER (T-APMT-01)
+# MEAN TEACHER WRAPPER
 # ===========================================================================
 
 class MeanTeacherWrapper(nn.Module):
-    """
-    Mean Teacher Wrapper für APMT-Training (Algorithm 1, Lines 26–27).
+    """Mean Teacher Wrapper für APMT-Training (Algorithm 1, Lines 26–27).
 
     Enthält Student und Teacher als zwei unabhängige Modell-Instanzen.
     Teacher wird ausschließlich per EMA aus dem Student aktualisiert und
     bleibt immer eingefroren (requires_grad=False) und im eval()-Modus.
 
-    Parameter
-    ---------
-    base_model_class : Modell-Klasse (z.B. SAMUNet)
-    **model_kwargs   : Argumente für base_model_class.__init__
+    Parameters
+    ----------
+    base_model_class : type
+        Modell-Klasse (z.B. SAMUNet).
+    **model_kwargs
+        Argumente für base_model_class.__init__.
 
     EMA-Formel (Algorithm 1, Line 26–27):
         α   = min(1 − 1/(step+1), alpha_ema)
@@ -366,13 +421,14 @@ class MeanTeacherWrapper(nn.Module):
         return self
 
     def ema_update(self, step: int, alpha_ema: float = 0.999) -> None:
-        """
-        EMA-Update: θ_t ← α·θ_t + (1−α)·θ_s  (Algorithm 1, Lines 26–27).
+        """EMA-Update: θ_t ← α·θ_t + (1−α)·θ_s (Algorithm 1, Lines 26–27).
 
-        Parameter
-        ---------
-        step      : globaler Trainings-Schritt (0-basiert)
-        alpha_ema : maximaler EMA-Decay (Standard: 0.999)
+        Parameters
+        ----------
+        step : int
+            Globaler Trainings-Schritt (0-basiert).
+        alpha_ema : float, optional
+            Maximaler EMA-Decay (Default 0.999).
         """
         alpha = min(1.0 - 1.0 / (step + 1), alpha_ema)
         with torch.no_grad():
@@ -396,7 +452,18 @@ class MeanTeacherWrapper(nn.Module):
 # ===========================================================================
 
 def count_parameters(model: nn.Module) -> dict:
-    """Zählt trainierbare und gesamte Parameter."""
+    """Zählt trainierbare und gesamte Parameter.
+
+    Parameters
+    ----------
+    model : nn.Module
+
+    Returns
+    -------
+    counts : dict
+        'total', 'trainable' (int, absolute Anzahl) und 'total_M',
+        'trainable_M' (float, in Millionen).
+    """
     total = sum(p.numel() for p in model.parameters())
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     return {
@@ -417,7 +484,18 @@ _SUBMODULE_ORDER = [
 
 
 def submodule_parameter_breakdown(model: SAMUNet) -> dict[str, int]:
-    """Parameter-Anzahl pro Top-Level-Submodul (T5). SAM-Einträge fehlen wenn use_sam=False."""
+    """Parameter-Anzahl pro Top-Level-Submodul.
+
+    Parameters
+    ----------
+    model : SAMUNet
+
+    Returns
+    -------
+    breakdown : dict of str to int
+        Submodul-Name (siehe _SUBMODULE_ORDER) -> Parameteranzahl. SAM-
+        Einträge fehlen, wenn use_sam=False.
+    """
     return {
         name: sum(p.numel() for p in getattr(model, name).parameters())
         for name in _SUBMODULE_ORDER
@@ -426,7 +504,16 @@ def submodule_parameter_breakdown(model: SAMUNet) -> dict[str, int]:
 
 
 def model_summary(model: nn.Module, input_size: tuple = (1, 1, 512, 512)):
-    """Zeigt Modell-Zusammenfassung mit Shapes."""
+    """Druckt eine Modell-Zusammenfassung (Parameter, Shapes, Referenzvergleich).
+
+    Führt einen Dummy-Forward-Pass aus, um Ein-/Ausgabe-Shapes zu zeigen.
+
+    Parameters
+    ----------
+    model : nn.Module
+    input_size : tuple, optional
+        Shape für den Dummy-Input (Default (1, 1, 512, 512)).
+    """
     print("-" * 60)
     print(f"  {model.__class__.__name__} - Architektur-Zusammenfassung")
     print("-" * 60)

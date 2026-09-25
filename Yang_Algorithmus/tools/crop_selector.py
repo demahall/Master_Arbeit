@@ -1,8 +1,14 @@
-"""
-crop_selector.py – T8a: Interaktive Crop-Box-Auswahl für Yang-Preprocessing
-=============================================================================
+"""Interaktive Crop-Box-Auswahl fuer das Yang-Preprocessing.
 
-Workflow (2-Klick):
+Oeffnet ein OpenCV-Fenster, in dem eine quadratische Crop-Box per Maus auf
+dem ersten Frame einer Aufnahme platziert wird. Das Ergebnis wird als
+crop_config.json gespeichert und von der Trainings-/Inferenz-Pipeline
+genutzt, um jedes Frame vor der Netzwerk-Eingabe auf 512x512 zuzuschneiden.
+Stellt daneben CropManager (Persistenz mit globalem Default + Overrides),
+apply_crop() (Crop anwenden) und confirm_crop() (Crop vor einem Lauf visuell
+bestaetigen) als wiederverwendbare Bausteine bereit.
+
+Workflow (2-Klick, im CropSelector-Fenster):
     1. Linksklick   → Mittelpunkt setzen (Quadrat startet bei 920×920)
     2. Maus bewegen → Quadrat wächst symmetrisch um Mittelpunkt (Live)
                       Seite = 2 × max(|dx|, |dy|) → immer quadratisch
@@ -24,12 +30,23 @@ Gespeichertes Format (crop_config.json):
       "crop_width":    <int, px>,
       "crop_height":   <int, px>
     }
+
+Pipeline step 3/8: Dritter Schritt der Mixed-Ansatz-Pipeline, nur bei Bedarf
+(sofern fuer die neue Aufnahme noch kein passender Crop-Default existiert).
+
+Usage
+-----
+    python crop_selector.py
+
+Author: Danil Almahalli
+Date: September 2026
 """
 
 from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -42,7 +59,23 @@ CROP_DEFAULT = 920  # Standard-Cropgröße [px], quadratisch
 
 
 def _find_first_tif(recording_dir: Path) -> Path:
-    """Gibt das TIF mit der kleinsten frame_nr zurück."""
+    """Gibt das TIF mit der kleinsten frame_nr zurück.
+
+    Parameters
+    ----------
+    recording_dir : Path
+        Aufnahme-Ordner mit den .tif-Dateien.
+
+    Returns
+    -------
+    path : Path
+        Pfad zum TIF mit der kleinsten (ggf. negativen) frame_nr im Dateinamen.
+
+    Raises
+    ------
+    FileNotFoundError
+        Wenn recording_dir keine .tif-Dateien enthaelt.
+    """
     def _frame_nr(p: Path) -> int:
         m = re.search(r'(-?\d+)\.tif$', p.name)
         return int(m.group(1)) if m else 0
@@ -109,7 +142,15 @@ class CropSelector:
     # ── Public ──────────────────────────────────────────────────────────────
 
     def run(self) -> Optional[dict]:
-        """Öffnet das GUI und gibt das Ergebnis zurück (None bei Abbruch)."""
+        """Öffnet das GUI und wartet auf Nutzereingabe.
+
+        Returns
+        -------
+        result : dict or None
+            Crop-Dict (crop_center_x, crop_center_y, crop_width, crop_height)
+            nach erfolgreicher Speicherung (Enter), oder None bei Abbruch
+            (ESC oder Fenster geschlossen).
+        """
         cv2.namedWindow(self.title, cv2.WINDOW_NORMAL)
         cv2.resizeWindow(self.title, self.dw, self.dh + 30)
         cv2.createTrackbar("Zoom x10", self.title, 10, 160, self._on_tb)
@@ -143,6 +184,7 @@ class CropSelector:
     # ── Zeichnen ─────────────────────────────────────────────────────────────
 
     def _draw(self) -> np.ndarray:
+        """Rendert das aktuelle Frame mit Box-Overlay, Statuszeile und Zoom-Info."""
         nw = max(1, int(self.W / self.zoom))
         nh = max(1, int(self.H / self.zoom))
         x0, y0 = self.pan_x, self.pan_y
@@ -198,18 +240,21 @@ class CropSelector:
     # ── Koordinaten ──────────────────────────────────────────────────────────
 
     def _s2i(self, sx: int, sy: int) -> tuple[float, float]:
+        """Wandelt Screen- in Bildkoordinaten um (unter Berücksichtigung von Zoom/Pan)."""
         nw = max(1, int(self.W / self.zoom))
         nh = max(1, int(self.H / self.zoom))
         return (sx / self.dw * nw + self.pan_x,
                 sy / self.dh * nh + self.pan_y)
 
     def _clamp(self):
+        """Begrenzt pan_x/pan_y auf den sichtbaren Bildbereich."""
         nw = max(1, int(self.W / self.zoom))
         nh = max(1, int(self.H / self.zoom))
         self.pan_x = int(np.clip(self.pan_x, 0, max(0, self.W - nw)))
         self.pan_y = int(np.clip(self.pan_y, 0, max(0, self.H - nh)))
 
     def _zoom_to(self, new_zoom: float, cx_screen: int, cy_screen: int):
+        """Setzt den Zoom-Faktor so, dass der Punkt (cx_screen, cy_screen) fix bleibt."""
         ix, iy = self._s2i(cx_screen, cy_screen)
         self.zoom = float(np.clip(new_zoom, self.ZOOM_MIN, self.ZOOM_MAX))
         nw = max(1, int(self.W / self.zoom))
@@ -221,6 +266,7 @@ class CropSelector:
     # ── Maus ─────────────────────────────────────────────────────────────────
 
     def _on_mouse(self, ev, x, y, flags, _):
+        """OpenCV-Mouse-Callback: Klick 1 setzt den Mittelpunkt, Klick 2 fixiert die Größe, Mausrad zoomt."""
         ix, iy = self._s2i(x, y)
         self._mouse_ix = ix
         self._mouse_iy = iy
@@ -251,6 +297,7 @@ class CropSelector:
     # ── Tastatur ─────────────────────────────────────────────────────────────
 
     def _on_key(self, k: int):
+        """OpenCV-Key-Callback: Pan (WASD), Zoom (+/-), Reset (R), Speichern (Enter), Abbruch (ESC)."""
         pan_step = max(5, int(40 / self.zoom))
 
         if k == 27:    # ESC
@@ -280,11 +327,13 @@ class CropSelector:
     # ── Trackbar ─────────────────────────────────────────────────────────────
 
     def _on_tb(self, val: int):
+        """Trackbar-Callback für den Zoom-Slider."""
         if self._tb_updating:
             return
         self._zoom_to(max(self.ZOOM_MIN, val / 10.0), self.dw // 2, self.dh // 2)
 
     def _sync_tb(self):
+        """Synchronisiert die Trackbar-Position mit dem aktuellen Zoom-Faktor."""
         try:
             self._tb_updating = True
             cv2.setTrackbarPos("Zoom x10", self.title, int(round(self.zoom * 10)))
@@ -296,6 +345,7 @@ class CropSelector:
     # ── Speichern ────────────────────────────────────────────────────────────
 
     def _save(self):
+        """Rundet Mittelpunkt/Größe auf int und speichert das Ergebnis in self.result."""
         cx = int(round(self._cx))
         cy = int(round(self._cy))
         w  = int(round(self._half_w * 2))
@@ -311,24 +361,38 @@ class CropSelector:
 
 
 # ===========================================================================
-# CROP-KONFIGURATION LADEN (T8d) – globale Config mit Override-Unterstützung
+# CROP-KONFIGURATION LADEN – globale Config mit Override-Unterstützung
 # ===========================================================================
 
 def load_crop_for_recording(
     recording_dir: Path,
     output_dir: Path,
 ) -> tuple[Optional[dict], str]:
-    """
-    Gibt (crop_dict, quelle) für eine Aufnahme zurück.
+    """Sucht die aktive Crop-Konfiguration für eine Aufnahme.
 
-    Suchreihenfolge (T8d):
+    Suchreihenfolge:
     1. MASK_DIR/crop_config.json → overrides[recording_id]   quelle='override'
     2. MASK_DIR/crop_config.json → default                    quelle='default'
     3. MASK_DIR/<rec>/crop_config.json (Legacy-Flat-Format)   quelle='legacy'
     4. Nicht gefunden                                          quelle='not_found'
 
-    Der Operator sieht die Quelle im Log, damit klar ist welche
-    Konfiguration aktiv ist (T8d Anforderung: "log which config was used").
+    Der Operator sieht die Quelle im Log, damit klar ist welche Konfiguration
+    aktiv ist.
+
+    Parameters
+    ----------
+    recording_dir : Path
+        Aufnahme-Ordner (recording_id = recording_dir.name).
+    output_dir : Path
+        Ausgabeordner der Aufnahme (MASK_DIR/<aufnahme>).
+
+    Returns
+    -------
+    crop : dict or None
+        Crop-Dict (crop_center_x, crop_center_y, crop_width, crop_height),
+        oder None wenn keine Konfiguration gefunden wurde.
+    quelle : str
+        'override', 'default', 'legacy' oder 'not_found'.
     """
     recording_id = recording_dir.name
     global_path  = output_dir.parent / "crop_config.json"
@@ -365,22 +429,24 @@ def load_crop_for_recording(
 # ===========================================================================
 
 class CropManager:
-    """
-    Verwaltet die globale crop_config.json (MASK_DIR/crop_config.json).
+    """Verwaltet die globale crop_config.json (MASK_DIR/crop_config.json).
 
-    Format (T8d):
+    Format:
         {
           "default":   { crop_center_x, crop_center_y, crop_width, crop_height },
           "overrides": { "recording_id_A": {...}, "recording_id_B": {...} }
         }
 
-    Erster T8a-Aufruf → speichert als 'default'.
-    Jeder weitere Aufruf für eine spezifische Aufnahme → 'overrides[recording_id]'.
+    Erster Aufruf (noch keine globale Config vorhanden) speichert als
+    'default'. Jeder weitere Aufruf für eine spezifische Aufnahme speichert
+    als 'overrides[recording_id]'.
 
     Parameters
     ----------
-    recording_dir : Aufnahme-Ordner mit TIF-Dateien.
-    output_dir    : MASK_DIR / recording_dir.name
+    recording_dir : Path
+        Aufnahme-Ordner mit TIF-Dateien.
+    output_dir : Path
+        MASK_DIR / recording_dir.name.
     """
 
     CONFIG_NAME = "crop_config.json"
@@ -397,7 +463,18 @@ class CropManager:
     # ── Laden / Speichern ────────────────────────────────────────────────────
 
     def load(self) -> dict:
-        """Gibt Crop-Dict für diese Aufnahme zurück (ohne Quellen-Info)."""
+        """Gibt das Crop-Dict für diese Aufnahme zurück (ohne Quellen-Info).
+
+        Returns
+        -------
+        crop : dict
+            crop_center_x, crop_center_y, crop_width, crop_height.
+
+        Raises
+        ------
+        FileNotFoundError
+            Wenn keine Crop-Konfiguration gefunden wurde.
+        """
         crop, _ = load_crop_for_recording(self.recording_dir, self.output_dir)
         if crop is None:
             raise FileNotFoundError(
@@ -406,12 +483,17 @@ class CropManager:
         return crop
 
     def save(self, result: dict) -> None:
-        """
-        Schreibt Crop-Ergebnis in MASK_DIR/crop_config.json.
+        """Schreibt das Crop-Ergebnis in MASK_DIR/crop_config.json.
 
-        Erster Aufruf (keine globale Config) → als 'default'.
-        Folgeaufrufe für diese Aufnahme      → als 'overrides[recording_id]'.
-        Legacy-Flat-Format                   → automatisch migriert.
+        Erster Aufruf (keine globale Config) speichert als 'default'.
+        Folgeaufrufe für diese Aufnahme speichern als
+        'overrides[recording_id]'. Ein vorhandenes Legacy-Flat-Format wird
+        automatisch migriert.
+
+        Parameters
+        ----------
+        result : dict
+            crop_center_x, crop_center_y, crop_width, crop_height.
         """
         gpath = self.global_config_path
         gpath.parent.mkdir(parents=True, exist_ok=True)
@@ -439,15 +521,22 @@ class CropManager:
     # ── Hauptflow ────────────────────────────────────────────────────────────
 
     def ensure(self, ask_yes_no) -> dict:
-        """
-        Stellt sicher, dass eine gültige Crop-Konfiguration vorliegt.
+        """Stellt sicher, dass eine gültige Crop-Konfiguration vorliegt.
 
-        Prüft globale Config + Override-Hierarchie. Fragt via ask_yes_no
-        ob bestehende Konfiguration wiederverwendet werden soll.
+        Prüft globale Config + Override-Hierarchie. Fragt via ask_yes_no, ob
+        eine bestehende Konfiguration wiederverwendet werden soll; bei
+        Ablehnung oder fehlender Konfiguration startet der interaktive
+        CropSelector.
 
         Parameters
         ----------
-        ask_yes_no : Callable(title, message) → bool
+        ask_yes_no : callable(title, message) -> bool
+            Callback für die Ja/Nein-Abfrage (z.B. _ask_yes_no_tk).
+
+        Returns
+        -------
+        crop : dict
+            crop_center_x, crop_center_y, crop_width, crop_height.
         """
         crop, source = load_crop_for_recording(self.recording_dir, self.output_dir)
 
@@ -479,6 +568,7 @@ class CropManager:
     # ── Interne Helfer ───────────────────────────────────────────────────────
 
     def _run_selector(self) -> dict:
+        """Startet den interaktiven CropSelector und speichert das Ergebnis."""
         first = self._find_first_tif()
         print(f"\nLade erstes Bild: {first.name}")
         img = cv2.imread(str(first), cv2.IMREAD_COLOR)
@@ -494,33 +584,38 @@ class CropManager:
         return self.load()
 
     def _find_first_tif(self) -> Path:
+        """Siehe Modul-Funktion _find_first_tif()."""
         return _find_first_tif(self.recording_dir)
 
     @staticmethod
     def _print_loaded(cfg: dict, source: str = ''):
+        """Druckt die geladene Crop-Konfiguration mit Quellenangabe auf stdout."""
         src = f"  [{source}]" if source else ""
         print(f"  Crop geladen{src}:  cx={cfg['crop_center_x']}  cy={cfg['crop_center_y']}  "
               f"{cfg['crop_width']}×{cfg['crop_height']} px")
 
 
 # ===========================================================================
-# UTILITY – für T8b
+# UTILITY
 # ===========================================================================
 
 def apply_crop(image: np.ndarray, config: dict,
                interp: int = cv2.INTER_LINEAR) -> np.ndarray:
-    """
-    Wendet den gespeicherten Crop an und skaliert auf 512×512.
+    """Wendet den gespeicherten Crop an und skaliert auf 512×512.
 
     Parameters
     ----------
-    image  : Eingabebild (beliebige Anzahl Kanäle).
-    config : Aus crop_config.json geladenes Dict.
-    interp : Interpolation. INTER_NEAREST für Masken verwenden.
+    image : np.ndarray
+        Eingabebild (beliebige Anzahl Kanäle).
+    config : dict
+        Aus crop_config.json geladenes Dict (crop_center_x/y, crop_width/height).
+    interp : int, optional
+        OpenCV-Interpolationsmodus. INTER_NEAREST für Masken verwenden.
 
     Returns
     -------
-    np.ndarray, Shape (512, 512[, C]).
+    cropped : np.ndarray, shape (512, 512[, C])
+        Zugeschnittenes und skaliertes Bild.
     """
     cx = config['crop_center_x']
     cy = config['crop_center_y']
@@ -537,13 +632,11 @@ def apply_crop(image: np.ndarray, config: dict,
 
 
 # ===========================================================================
-# CROP-BESTÄTIGUNG (T8c)
+# CROP-BESTÄTIGUNG
 # ===========================================================================
 
 def confirm_crop(recording_dir: Path, crop_config: dict) -> bool:
-    """
-    Zeigt erstes Frame mit Crop-Box + Ausschnitt nebeneinander (OpenCV).
-    Gibt True zurück wenn der Benutzer den Crop bestätigt, False bei Ablehnung.
+    """Zeigt das erste Frame mit Crop-Box und Ausschnitt nebeneinander (OpenCV).
 
     Tasten:
         Y / Enter   → bestätigen (weiter)
@@ -551,8 +644,15 @@ def confirm_crop(recording_dir: Path, crop_config: dict) -> bool:
 
     Parameters
     ----------
-    recording_dir : Ordner mit den TIF-Bildern der Aufnahme.
-    crop_config   : Dict aus crop_config.json (crop_center_x/y, crop_width/height).
+    recording_dir : Path
+        Ordner mit den TIF-Bildern der Aufnahme.
+    crop_config : dict
+        Dict aus crop_config.json (crop_center_x/y, crop_width/height).
+
+    Returns
+    -------
+    confirmed : bool
+        True wenn der Benutzer den Crop bestätigt hat, sonst False.
     """
     first = _find_first_tif(recording_dir)
     img = cv2.imread(str(first), cv2.IMREAD_COLOR)
@@ -641,6 +741,7 @@ def confirm_crop(recording_dir: Path, crop_config: dict) -> bool:
 # ===========================================================================
 
 def _ask_yes_no_tk(title: str, message: str) -> bool:
+    """Zeigt einen Tkinter-Ja/Nein-Dialog und gibt die Antwort zurück."""
     import tkinter as tk
     from tkinter import messagebox
     root = tk.Tk()
@@ -653,8 +754,7 @@ def _ask_yes_no_tk(title: str, message: str) -> bool:
 
 
 def main():
-
-
+    """Fragt den Aufnahme-Ordner ab und stellt eine Crop-Konfiguration sicher."""
     recording_dir = get_recording_dir()
     output_dir    = get_output_dir("yang", recording_dir)
 

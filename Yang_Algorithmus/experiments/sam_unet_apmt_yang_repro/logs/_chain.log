@@ -1,0 +1,12 @@
+=== START A_nach_B_seed1 Tue Jul 28 01:26:35 WEDT 2026 ===
+=== END A_nach_B_seed1 exit=0 Tue Jul 28 13:36:56 WEDT 2026 ===
+=== START A_nach_B_seed2 Tue Jul 28 13:36:56 WEDT 2026 ===
+=== END A_nach_B_seed2 exit=1 Tue Jul 28 18:20:33 WEDT 2026 ===
+=== CHAIN COMPLETE exit=1 Tue Jul 28 18:20:33 WEDT 2026 ===
+=== START A_nach_B_seed2 Tue Jul 28 21:59:36 WEDT 2026 ===
+=== END A_nach_B_seed2 exit=0 Tue Jul 28 22:37:47 WEDT 2026 ===
+=== START B_nach_A_seed1 Tue Jul 28 22:37:47 WEDT 2026 ===
+=== END B_nach_A_seed1 exit=0 Wed Jul 29 01:11:45 WEDT 2026 ===
+=== START B_nach_A_seed2 Wed Jul 29 01:11:45 WEDT 2026 ===
+=== END B_nach_A_seed2 exit=0 Wed Jul 29 01:48:14 WEDT 2026 ===
+=== CHAIN COMPLETE exit=0 Wed Jul 29 01:48:14 WEDT 2026 ===

@@ -1,6 +1,12 @@
-"""
-dataset.py – Dataset & Dataloader für Käfig-Segmentierung
-==========================================================
+"""Dataset- und DataLoader-Klassen für die Käfig-Segmentierung.
+
+Drei Dataset-Varianten: CageBearingDataset (metadata.csv-gekoppelt, Legacy-
+Source-Supervised-Pfad), MaterializedSplitDataset (flacher Split-Unterordner
+aus datensplit.py::materialize(), Mixed-Ansatz) und UnlabeledCageDataset
+(Target-Domain ohne Masken, APMT). Dazu split_dataset()/get_dataloaders()
+als DEPRECATED-Legacy-Split-Factory für den Source-Supervised-Pfad.
+
+Importiert von training.py, training_apmt.py sowie diversen Tools/Tests.
 
 Datenstruktur (eine Aufnahme):
     tif_dir/                            ← TIF-Bilder (beliebiger Pfad, per Dialog)
@@ -29,16 +35,19 @@ Augmentation (Yang et al., Abschnitt 2.2.3):
 
 Datenfluss pro Sample:
     .tif (1024×1024, RGB)
-        → [T8b] Crop (crop_width×crop_height aus crop_config, optional)
+        → Crop (crop_width×crop_height aus crop_config, optional)
         → Resize (512×512, bilinear)
         → [nur Training] Augmentation (Flip, Rotation, Rauschen)
         → Normalisierung [0,255] → [0,1]
         → Tensor [3, 512, 512], float32
 
     _mask.png (1024×1024, binär)
-        → [T8b] Crop (identisch zum Bild, gleicher Ausschnitt)
+        → Crop (identisch zum Bild, gleicher Ausschnitt)
         → Resize (512×512, nearest-neighbor)  ← kein Interpolations-Artefakt
         → Tensor [512, 512], int64, {0, 1}
+
+Author: Danil Almahalli
+Date: September 2026
 """
 
 import csv
@@ -57,8 +66,7 @@ from paths import BASE_TIF_DIR, MASK_DIR
 # ===========================================================================
 
 class CageBearingDataset(Dataset):
-    """
-    PyTorch Dataset für eine Aufnahme (ein TIF-Ordner).
+    """PyTorch Dataset für eine Aufnahme (ein TIF-Ordner).
 
     Koppelt automatisch:
         tif_dir/*.tif    ←→    MASK_DIR/tif_dir.name/masks/*_mask.png
@@ -69,12 +77,18 @@ class CageBearingDataset(Dataset):
         'mask'     : Tensor [512, 512],   int64,   Werte {0=Hintergrund, 1=Käfig}
         'meta'     : dict mit image_id, tif_path, mask_path
 
-    Parameter
+    Parameters
     ----------
-    tif_dir      : Pfad zum TIF-Bildordner der Aufnahme
-    image_size   : Netzwerk-Eingabegröße (512 nach Yang et al.)
-    augment      : Augmentation aktivieren? → NUR bei Training=True setzen
-    aug_config   : Augmentation-Parameter (siehe _apply_augmentation)
+    tif_dir : str or Path
+        Pfad zum TIF-Bildordner der Aufnahme.
+    image_size : int, optional
+        Netzwerk-Eingabegröße (Default 512, nach Yang et al.).
+    augment : bool, optional
+        Augmentation aktivieren? → NUR bei Training=True setzen (Default False).
+    aug_config : dict or None, optional
+        Augmentation-Parameter (siehe _apply_augmentation).
+    crop_config : dict or None, optional
+        Crop-Konfiguration (crop_center_x/y, crop_width/height), oder None.
     """
 
     def __init__(
@@ -112,15 +126,20 @@ class CageBearingDataset(Dataset):
             print(f"       Prüfe: metadata.csv vorhanden? flag='OK' vorhanden?")
 
     def _load_samples(self) -> tuple[list[dict], dict]:
-        """
-        Liest metadata.csv und koppelt TIF-Bilder mit Masken.
+        """Liest metadata.csv und koppelt TIF-Bilder mit Masken.
 
-        Gibt nur Samples mit flag='OK' zurück.
-        Prüft ob TIF-Bild und Maske existieren.
+        Gibt nur Samples mit flag='OK' zurück. Prüft ob TIF-Bild und Maske
+        existieren.
 
-        Rückgabe
-        --------
-        samples   : list[dict] mit 'image_id', 'tif_path', 'mask_path'
+        Returns
+        -------
+        samples : list of dict
+            Je ein dict mit 'image_id', 'tif_path', 'mask_path'.
+
+        Raises
+        ------
+        FileNotFoundError
+            Wenn metadata.csv nicht existiert.
         """
         if not self.metadata_csv.exists():
             raise FileNotFoundError(
@@ -200,7 +219,7 @@ class CageBearingDataset(Dataset):
             raise RuntimeError(f"Maske nicht lesbar: {s['mask_path']}")
         mask = (mask > 127).astype(np.uint8)  # → {0, 1}
 
-        # ── Crop (T8b) ───────────────────────
+        # ── Crop ──────────────────────────────
         # crop_config liefert Mittelpunkt + Größe aus crop_selector.py.
         # Bild und Maske werden mit identischem Ausschnitt gecroppt,
         # damit Pixelkorrespondenz erhalten bleibt.
@@ -255,8 +274,7 @@ class CageBearingDataset(Dataset):
         image: np.ndarray,
         mask:  np.ndarray,
     ) -> tuple[np.ndarray, np.ndarray]:
-        """
-        Geometrische + photometrische Augmentation.
+        """Geometrische + photometrische Augmentation.
 
         Geometrisch (synchron auf Bild UND Maske, damit Ausrichtung erhalten bleibt):
             Horizontaler Flip  (50% Wahrscheinlichkeit)
@@ -267,6 +285,20 @@ class CageBearingDataset(Dataset):
         Photometrisch (NUR auf Bild, Maske bleibt unverändert):
             Gauss-Rauschen     → Yang et al. Abschn. 2.2.3: "injecting Gaussian noise"
             Helligkeitsvariation
+
+        Parameters
+        ----------
+        image : np.ndarray
+            RGB-Bild nach Resize, vor Normalisierung ([0, 255], uint8).
+        mask : np.ndarray
+            Binäre Maske, dieselbe räumliche Auflösung wie image.
+
+        Returns
+        -------
+        image : np.ndarray
+            Augmentiertes Bild, gleiche Shape/dtype wie Input.
+        mask : np.ndarray
+            Augmentierte Maske, gleiche Shape/dtype wie Input.
         """
         cfg = self.aug_config
 
@@ -300,22 +332,22 @@ class CageBearingDataset(Dataset):
 
 
 # ===========================================================================
-# MATERIALISIERTER SPLIT (T15, Mixed-Ansatz)
+# MATERIALISIERTER SPLIT (Mixed-Ansatz)
 # ===========================================================================
 
 class MaterializedSplitDataset(CageBearingDataset):
-    """
-    CageBearingDataset-Variante fuer einen materialisierten Split-Unterordner
-    (datensplit.py::materialize(), T14/T15): source/ oder val/ enthaelt
-    Frame + Maske flach im selben Ordner
+    """CageBearingDataset-Variante für einen materialisierten Split-Unterordner.
+
+    Liest einen Unterordner aus datensplit.py::materialize() (source/ oder
+    val/): Frame + Maske liegen flach im selben Ordner
     ({kurz_id}_frame_{nr}.tif + {kurz_id}_frame_{nr}_mask.png) - keine
     metadata.csv/MASK_DIR-Kopplung wie bei CageBearingDataset.
 
     Keine zweite Selektionsstufe: ALLE .tif-Dateien im Ordner werden
-    verwendet - die Split-Entscheidung (welche Frames ueberhaupt hier
+    verwendet - die Split-Entscheidung (welche Frames überhaupt hier
     liegen) wurde bereits in datensplit.py getroffen.
 
-    __getitem__/_apply_augmentation unveraendert von CageBearingDataset
+    __getitem__/_apply_augmentation unverändert von CageBearingDataset
     geerbt - nur die Sample-Discovery (_load_samples) unterscheidet sich.
     """
 
@@ -344,7 +376,14 @@ class MaterializedSplitDataset(CageBearingDataset):
             print(f"[WARN] Keine Samples in Split-Ordner: {self.tif_dir}")
 
     def _load_samples(self) -> list[dict]:
-        """Listet *.tif direkt im Ordner, koppelt mit co-lokalisierter {stem}_mask.png."""
+        """Listet *.tif direkt im Ordner, koppelt mit co-lokalisierter {stem}_mask.png.
+
+        Returns
+        -------
+        samples : list of dict
+            Je ein dict mit 'image_id', 'tif_path', 'mask_path'; .tif-Dateien
+            ohne zugehörige Maske werden übersprungen (mit Warnung).
+        """
         tif_paths = sorted(
             (p for p in self.tif_dir.iterdir() if p.is_file() and p.suffix.lower() == '.tif'),
             key=lambda p: p.name,
@@ -364,12 +403,11 @@ class MaterializedSplitDataset(CageBearingDataset):
 
 
 # ===========================================================================
-# UNLABELED DATASET (T-APMT-03)
+# UNLABELED DATASET
 # ===========================================================================
 
 class UnlabeledCageDataset(Dataset):
-    """
-    Dataset für unlabeled Target-Domain Bilder (T-APMT-03).
+    """Dataset für unlabeled Target-Domain Bilder.
 
     Lädt nur TIF-Bilder aus einem Ordner — keine Maske, kein Mittelpunkt,
     kein Split. Alle Bilder werden für APMT als Target-Domain verwendet.
@@ -382,16 +420,20 @@ class UnlabeledCageDataset(Dataset):
             → Normalisierung [0,255] → [0,1]
             → Tensor [3, image_size, image_size], float32
 
-    Parameter
-    ---------
-    tif_dir        : Pfad zum TIF-Bildordner (nicht-TIF-Dateien werden ignoriert)
-    image_size     : Netzwerk-Eingabegröße (512 nach Yang et al.)
-    crop_config    : Optional — identischer Crop-Dict wie CageBearingDataset
-    transform      : Nicht genutzt, für API-Kompatibilität reserviert
-    allowed_stems  : Optional — Menge von Dateinamen ohne Endung (image_id).
-                     Wenn gesetzt, werden nur .tif-Dateien geladen, deren Stem
-                     enthalten ist (DD#3: APMT-Split, Target-Trainingsmenge
-                     auf train_count einschränken).
+    Parameters
+    ----------
+    tif_dir : str or Path
+        Pfad zum TIF-Bildordner (nicht-TIF-Dateien werden ignoriert).
+    image_size : int, optional
+        Netzwerk-Eingabegröße (Default 512, nach Yang et al.).
+    crop_config : dict or None, optional
+        Identischer Crop-Dict wie CageBearingDataset.
+    transform : optional
+        Nicht genutzt, für API-Kompatibilität reserviert.
+    allowed_stems : set or None, optional
+        Menge von Dateinamen ohne Endung (image_id). Wenn gesetzt, werden nur
+        .tif-Dateien geladen, deren Stem enthalten ist (APMT-Split: Target-
+        Trainingsmenge auf train_count einschränken).
     """
 
     def __init__(
@@ -464,53 +506,69 @@ def split_dataset(
     seed:           int   = 42,
     train_count:    Optional[int] = 900,
 ) -> tuple[Subset, Subset, Subset]:
-    """
-    DEPRECATED fuer neue Splits (T14, DD#54): rng.permutation()-basiert -
-    liefert bei identischem Seed eine ANDERE Permutation als das choice()-
-    basierte select_frames()/select_target_split() (Yang-Reproduktion,
-    Mixed-Ansatz). Fuer neuen Split-Code ausschliesslich
-    datensplit.py/select_frames()/select_target_split() verwenden. Bleibt
-    hier unveraendert fuer den bestehenden Source-Supervised-Legacy-Pfad
-    (get_dataloaders(), DD#3) erhalten - keine Verhaltensaenderung.
+    """Teilt das Dataset zufällig in Train / Val / Test auf Bildebene.
 
-    Teilt das Dataset zufällig in Train / Val / Test auf Bildebene.
+    .. deprecated::
+        rng.permutation()-basiert - liefert bei identischem Seed eine ANDERE
+        Permutation als das choice()-basierte select_frames()/
+        select_target_split() (Yang-Reproduktion, Mixed-Ansatz). Für neuen
+        Split-Code ausschließlich datensplit.py/select_frames()/
+        select_target_split() verwenden. Bleibt hier unverändert für den
+        bestehenden Source-Supervised-Legacy-Pfad (get_dataloaders())
+        erhalten - keine Verhaltensänderung.
 
-    DD#3 (revidiert): fixe Trainingsanzahl statt Prozentsplit, damit die
-    absolute Trainingsmenge über Aufnahmen mit unterschiedlich vielen validen
-    Frames vergleichbar bleibt.
+    Nutzt eine fixe Trainingsanzahl statt Prozentsplit, damit die absolute
+    Trainingsmenge über Aufnahmen mit unterschiedlich vielen validen Frames
+    vergleichbar bleibt.
 
-    Parameter
+    Parameters
     ----------
-    val_fraction  : Anteil Validierungsbilder an der Gesamtmenge (z.B. 0.15 = 15%).
-                    Bezieht sich immer auf n = len(dataset), nicht auf den Rest
-                    nach train_count. Nur im Source-Modus (test_fraction>0) wirksam.
-    test_fraction : Modus-Schalter, sofern train_count gesetzt ist:
-                    > 0  → Source-Modus: Rest nach train_count/val_fraction geht in Test.
-                    == 0 → Target-Modus: kompletter Rest nach train_count geht in Test,
-                           kein Val-Split (leeres Subset) – kein Early-Stopping/Tuning
-                           auf Target-Seite (DD#3, revidiert 18.07.2026).
-                    Ist train_count=None, wirkt test_fraction wie gehabt als
-                    direkter Prozentanteil (Legacy-Prozentsplit).
-    seed          : Zufallszahl-Startwert – gleicher Seed → identischer Split
-    train_count   : Feste Trainingsbildanzahl (Default 900, Source-Konvention aus DD#3).
-                    None → Legacy-Prozentsplit (75/15/10 bei den Defaultwerten).
-                    Wirft ValueError, wenn n < train_count.
+    dataset : CageBearingDataset
+        Zu splittendes Dataset.
+    val_fraction : float, optional
+        Anteil Validierungsbilder an der Gesamtmenge (z.B. 0.15 = 15%).
+        Bezieht sich immer auf n = len(dataset), nicht auf den Rest nach
+        train_count. Nur im Source-Modus (test_fraction>0) wirksam
+        (Default 0.15).
+    test_fraction : float, optional
+        Modus-Schalter, sofern train_count gesetzt ist:
+            > 0  → Source-Modus: Rest nach train_count/val_fraction geht in Test.
+            == 0 → Target-Modus: kompletter Rest nach train_count geht in Test,
+                   kein Val-Split (leeres Subset) – kein Early-Stopping/Tuning
+                   auf Target-Seite.
+        Ist train_count=None, wirkt test_fraction wie gehabt als direkter
+        Prozentanteil (Legacy-Prozentsplit). Default 0.10.
+    seed : int, optional
+        Zufallszahl-Startwert – gleicher Seed → identischer Split (Default 42).
+    train_count : int or None, optional
+        Feste Trainingsbildanzahl (Default 900, Source-Konvention). None →
+        Legacy-Prozentsplit (75/15/10 bei den Defaultwerten).
 
-    Beispiel Source (train_count=900, val_fraction=0.15, test_fraction=0.10, n=1284):
+    Returns
+    -------
+    train_subset : Subset
+    val_subset : Subset
+    test_subset : Subset
+        PyTorch Subset-Objekte; kein Bild ist in zwei Splits (garantiert
+        durch disjunkte Index-Mengen).
+
+    Raises
+    ------
+    ValueError
+        Wenn n < train_count, oder train_count + val_fraction die
+        verfügbaren Frames übersteigt (Source-Modus).
+
+    Examples
+    --------
+    Source (train_count=900, val_fraction=0.15, test_fraction=0.10, n=1284):
         train: 900 Bilder
         val:   193 Bilder (15% von n)
         test:  191 Bilder (Rest)
 
-    Beispiel Target (train_count=1000, test_fraction=0.0, n=1257):
+    Target (train_count=1000, test_fraction=0.0, n=1257):
         train: 1000 Bilder
         val:   0 Bilder (kein Val-Split für Target)
         test:  257 Bilder (kompletter Rest)
-
-    Rückgabe
-    --------
-    (train_subset, val_subset, test_subset) – PyTorch Subset-Objekte
-
-    Kein Bild ist in zwei Splits. Garantiert durch disjunkte Index-Mengen.
     """
     rng = np.random.default_rng(seed)
     n = len(dataset)
@@ -536,7 +594,7 @@ def split_dataset(
                 )
         else:
             # Target-Modus: fixes Train, kompletter Rest als Test, kein Val
-            # (kein Early-Stopping/Tuning auf Target-Seite, DD#3 revidiert 18.07.2026)
+            # (kein Early-Stopping/Tuning auf Target-Seite)
             n_val  = 0
             n_test = n - train_count
 
@@ -581,8 +639,7 @@ def get_dataloaders(
     aug_config:     Optional[dict] = None,
     crop_config:    Optional[dict] = None,
 ) -> tuple[DataLoader, DataLoader, DataLoader]:
-    """
-    Erzeugt Train/Val/Test DataLoader für eine Aufnahme.
+    """Erzeugt Train/Val/Test DataLoader für eine Aufnahme.
 
     AUGMENTATION-GARANTIE:
         Augmentation wird AUSSCHLIESSLICH auf Trainingsbilder angewendet.
@@ -592,27 +649,42 @@ def get_dataloaders(
 
         Val und Test verwenden IMMER base_dataset (augment=False).
 
-    Parameter
+    Parameters
     ----------
-    tif_dir       : Pfad zum TIF-Ordner der Aufnahme
-    image_size    : Netzwerk-Eingabegröße (512 nach Yang et al.)
-    batch_size    : Bilder pro Trainingsschritt
-                    RTX 3060 (12GB): 4–8 bei 512×512
-                    Mac (MPS):       2–4
-    num_workers   : Parallele Datenlader-Prozesse
-                    Windows/Linux RTX: 4
-                    Mac MPS:           0  (MPS verlangt num_workers=0)
-    val_fraction  : Anteil Validierungsbilder an der Gesamtmenge (0.15 = 15%, nur Source-Modus)
-    test_fraction : Modus-Schalter für split_dataset (>0 = Source-Modus mit Val+Test-Split,
-                    0.0 = Target-Modus: kein Val, Rest komplett in Test)
-    seed          : Zufallsseed für reproduzierbaren Split
-    train_count   : Feste Trainingsbildanzahl (DD#3, Default 900). None → Legacy-Prozentsplit.
+    tif_dir : str or Path
+        Pfad zum TIF-Ordner der Aufnahme.
+    image_size : int, optional
+        Netzwerk-Eingabegröße (Default 512, nach Yang et al.).
+    batch_size : int, optional
+        Bilder pro Trainingsschritt (Default 4). RTX 3060 (12GB): 4–8 bei
+        512×512, Mac (MPS): 2–4.
+    num_workers : int, optional
+        Parallele Datenlader-Prozesse (Default 4). Windows/Linux RTX: 4,
+        Mac MPS: 0 (MPS verlangt num_workers=0).
+    val_fraction : float, optional
+        Anteil Validierungsbilder an der Gesamtmenge (0.15 = 15%, nur
+        Source-Modus, Default 0.15).
+    test_fraction : float, optional
+        Modus-Schalter für split_dataset (>0 = Source-Modus mit Val+Test-
+        Split, 0.0 = Target-Modus: kein Val, Rest komplett in Test).
+        Default 0.10.
+    seed : int, optional
+        Zufallsseed für reproduzierbaren Split (Default 42).
+    train_count : int or None, optional
+        Feste Trainingsbildanzahl (Default 900). None → Legacy-Prozentsplit.
+    aug_config : dict or None, optional
+        Augmentation-Parameter, an CageBearingDataset durchgereicht.
+    crop_config : dict or None, optional
+        Crop-Konfiguration, an CageBearingDataset durchgereicht.
 
-    Rückgabe
+    Returns
+    -------
+    train_loader : DataLoader
+    val_loader : DataLoader
+    test_loader : DataLoader
+
+    Examples
     --------
-    (train_loader, val_loader, test_loader)
-
-    Verwendung in train.py:
         train_dl, val_dl, test_dl = get_dataloaders(tif_dir, batch_size=4)
         for batch in train_dl:
             images = batch['image']   # [B, 3, 512, 512]

@@ -2,13 +2,12 @@
 test_deviation_mm.py – Unit-Test: Centroid-Abweichung [mm] für Holland / Yang / Ouellet
 =========================================================================================
 
-Ziel: Verifizieren, dass die Abweichungsberechnung in
-
-    - load_boxplot_data()         (plot_results.py)
-    - validierung_drei_methoden.py
-
-für alle drei Methoden dieselben mm-Werte liefern, und dass die Crop+Resize-
-Rückprojektion für Yang korrekt durchgeführt wird.
+Ziel: Verifizieren, dass _centroid_512_to_1024() (evaluate.py) korrekt
+zurückprojiziert und dass zwei unabhängig implementierte
+Abweichungsberechnungs-Formeln (ursprünglich aus load_boxplot_data() in
+plot_results.py und validierung_drei_methoden.py extrahiert, beide Skripte
+inzwischen entfernt) für alle drei Methoden dieselben mm-Werte liefern -
+die beiden Formeln sind unten als lokale Referenzfunktionen eingefroren.
 
 Kein Dateisystem-Zugriff – alle Eingaben sind synthetisch.
 
@@ -88,14 +87,14 @@ _EXPECTED_OUELLET_MM = math.sqrt((O_CX      - H_CX)**2 + (O_CY      - H_CY)**2) 
 # ===========================================================================
 
 def _load_boxplot_dev_mm(mx: float, my: float, hx: float, hy: float, px2mm: float) -> float:
-    """Kernformel aus plot_results.load_boxplot_data._dev_mm() (Zeile 423)."""
+    """Eingefrorene Kernformel, ursprünglich aus plot_results.load_boxplot_data._dev_mm()."""
     return math.sqrt((mx - hx)**2 + (my - hy)**2) * px2mm
 
 
 def _validierung_drei_methoden_dev_mm(x1: float, y1: float,
                                       x2: float, y2: float,
                                       scale: float) -> float:
-    """Kernformel aus validierung_drei_methoden.euclidean_distance() * scale (Zeile 157,638)."""
+    """Eingefrorene Kernformel, ursprünglich aus validierung_drei_methoden.euclidean_distance() * scale."""
     return math.sqrt((x1 - x2)**2 + (y1 - y2)**2) * scale
 
 
@@ -198,10 +197,7 @@ class TestDeviationMm:
         assert math.isclose(dev_mm, _EXPECTED_OUELLET_MM, rel_tol=1e-9)
 
     def test_yang_and_ouellet_load_boxplot_vs_validierung_drei(self):
-        """
-        Beide Skripte müssen für Yang und Ouellet dieselben mm-Werte liefern.
-        plot_results.load_boxplot_data()  ↔  validierung_drei_methoden._run_analysis()
-        """
+        """Beide eingefrorenen Formeln müssen für Yang und Ouellet dieselben mm-Werte liefern."""
         cx_1024, cy_1024 = _centroid_512_to_1024(
             Y_CX_512, Y_CY_512, CROP_CONFIG,
             orig_w=ORIG_W, orig_h=ORIG_H, image_size=IMAGE_SIZE,

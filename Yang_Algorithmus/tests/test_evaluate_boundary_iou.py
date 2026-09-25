@@ -22,7 +22,11 @@ Zugriff in diesem Unit-Test nötig).
 import numpy as np
 import cv2
 
-from Yang_Algorithmus.pipeline.evaluate import fill_outer_contour, boundary_iou
+from Yang_Algorithmus.pipeline.evaluate import (
+    fill_outer_contour,
+    boundary_iou,
+    _boundary_band,
+)
 
 IMG_SIZE = 200
 CENTER = (100, 100)
@@ -84,6 +88,23 @@ def test_boundary_iou_empty_pred_returns_nan_false():
 
     assert np.isnan(iou)
     assert single_contour is False
+
+
+def test_boundary_band_symmetric_inside_and_outside_contour():
+    """T20: symmetrischer Streifen (dilate XOR erode) - der Boundary-Streifen
+    einer gefüllten Scheibe enthält bei d=1 Pixel sowohl INNERHALB als auch
+    AUSSERHALB der Originalkontur (Cheng et al. 2021, beidseitig)."""
+    filled = np.zeros((10, 10), dtype=np.uint8)
+    cv2.circle(filled, (5, 5), 3, color=1, thickness=-1)
+
+    band = _boundary_band(filled, d=1)
+    filled_bool = filled.astype(bool)
+
+    inner_part = band & filled_bool   # Streifen innerhalb der Originalkontur
+    outer_part = band & ~filled_bool  # Streifen außerhalb der Originalkontur
+
+    assert inner_part.any(), "Streifen muss Pixel innerhalb der Kontur enthalten"
+    assert outer_part.any(), "Streifen muss Pixel außerhalb der Kontur enthalten"
 
 
 def test_boundary_iou_fragmented_pred_matches_largest_contour_only():

@@ -6,7 +6,7 @@ Verifiziert eval_full_recording.py (30.07.2026):
        (kein Split) - Frameanzahl muss mit dem flag=='OK'-Count uebereinstimmen.
     2. _full_output_csv_path() erzeugt einen Dateinamen, der auf '_full.csv'
        endet (DD#35-Konvention + Pflicht-Suffix, Kontaminationsschutz fuer
-       aggregate_yang.py).
+       eine etwaige Aggregation).
     3. InferenceDataset (mittelpunkt_csv.py) waehlt bei eval_frame_set=
        _get_all_valid_frames(...) exakt die validen Frames aus - keine
        echte Modell-Inferenz noetig, um das zu pruefen.

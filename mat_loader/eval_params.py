@@ -1,13 +1,13 @@
-"""
-eval_params.py – EvalParams dataclass
-======================================
-Einzige öffentliche Schnittstelle zu evalParam.mat.
+"""EvalParams-Dataclass – einzige öffentliche Schnittstelle zu evalParam.mat.
 
+Lädt statische Kalibrierungs-/Geometrieparameter und per-Frame-Holland-
+Ergebnisse (Zhou-Operator-Ellipsen) aus der HDF5/MATLAB-v7.3-Datei
+evalParam.mat. Enthält außerdem explore_mat() (Debug-Ausgabe der
+.mat-Struktur) und LazyEdgeMasks (On-demand-Loader für Kantenpunkt-Masken).
 
-Enthält:
-    explore_mat(mat_path)  – Debug-Ausgabe der .mat-Struktur
-    EvalParams.from_mat()  – Lädt statische Parameter + per-Frame-Arrays
-    LazyEdgeMasks          – On-demand-Loader für Kantenpunkt-Masken
+Importiert von praktisch allen Modulen, die Holland-Referenzdaten laden,
+u.a. mask_generator.py, evaluate.py, datensplit.py, run_apmt_eval.py sowie
+beide Validierung-Skripte.
 
 Usage
 -----
@@ -23,6 +23,9 @@ Usage
     # Mit Kantenpunkt-Masken – Context-Manager empfohlen:
     with EvalParams.from_mat("path/to/evalParam.mat") as params:
         edge_mask = params.outer_cage_edge[frame_idx]  # bool 1024×1024
+
+Author: Danil Almahalli
+Date: September 2026
 """
 
 from __future__ import annotations
@@ -72,17 +75,20 @@ class LazyEdgeMasks:
 # ===========================================================================
 
 def explore_mat(mat_path: str | Path, verbose: bool = True) -> str:
-    """
-    Listet alle Felder von evalParam in der .mat-Datei auf (Debug/Überblick).
+    """Listet alle Felder von evalParam in der .mat-Datei auf (Debug/Überblick).
 
-    Parameter
+    Parameters
     ----------
-    mat_path : Pfad zur .mat-Datei
-    verbose  : True → Ausgabe auf stdout; False → nur Rückgabe als String
+    mat_path : str or Path
+        Pfad zur .mat-Datei.
+    verbose : bool, optional
+        True → Ausgabe auf stdout; False → nur Rückgabe als String
+        (Default True).
 
-    Rückgabe
-    --------
-    str – formatierte Übersicht
+    Returns
+    -------
+    result : str
+        Formatierte Übersicht.
     """
     lines = []
     mat_path = str(mat_path)
@@ -121,11 +127,23 @@ def explore_mat(mat_path: str | Path, verbose: bool = True) -> str:
 
 @dataclass
 class CageEllipse:
-    """
-    Per-Frame Zhou-Operator Käfig-Ellipsenparameter aus evalParam.cageZhouInner/Outer.
+    """Per-Frame Zhou-Operator Käfig-Ellipsenparameter aus evalParam.cageZhouInner/Outer.
 
     alpha ist in rad (native MATLAB-Einheit).
     Beim Zeichnen konvertieren: angle_deg = np.degrees(alpha)
+
+    Attributes
+    ----------
+    x_center : np.ndarray, shape (N_frames,)
+        Ellipsenzentrum X [px].
+    y_center : np.ndarray, shape (N_frames,)
+        Ellipsenzentrum Y [px].
+    a : np.ndarray, shape (N_frames,)
+        Große Halbachse [px].
+    b : np.ndarray, shape (N_frames,)
+        Kleine Halbachse [px].
+    alpha : np.ndarray, shape (N_frames,)
+        Rotationswinkel [rad].
     """
     x_center: np.ndarray  # [N_frames] float64, [px]
     y_center: np.ndarray  # [N_frames] float64, [px]
@@ -136,9 +154,22 @@ class CageEllipse:
 
 @dataclass
 class BearingInfo:
-    """
-    Fertigungsparameter aus evalParam.bearing (MATLAB struct).
+    """Fertigungsparameter aus evalParam.bearing (MATLAB struct).
+
     Aufnahme-konstante Werte – keine per-Frame-Messungen.
+
+    Attributes
+    ----------
+    name : str or None
+        Lagerbezeichnung, z.B. "B7006C".
+    tolerance : str or None
+        Toleranzklasse, z.B. "P4A".
+    outer_diameter_mm : float or None
+        Außendurchmesser [mm].
+    fuehrungsspiel_mm : float or None
+        Führungsspiel (radialer Käfigspalt) [mm].
+    taschenspiel_mm : float or None
+        Taschenspiel [mm].
     """
     name:               Optional[str]    # Lagerbezeichnung, z.B. "B7006C"
     tolerance:          Optional[str]    # Toleranzklasse, z.B. "P4A"
@@ -254,11 +285,19 @@ class EvalParams:
 
     @classmethod
     def from_mat(cls, mat_path: str | Path) -> "EvalParams":
-        """
-        Lädt EvalParams aus evalParam.mat (MATLAB v7.3 / HDF5).
+        """Lädt EvalParams aus evalParam.mat (MATLAB v7.3 / HDF5).
 
         Die Datei bleibt geöffnet (LazyEdgeMasks benötigt sie).
         Nach Verwendung close() aufrufen oder als Context-Manager verwenden.
+
+        Parameters
+        ----------
+        mat_path : str or Path
+            Pfad zur evalParam.mat.
+
+        Returns
+        -------
+        params : EvalParams
 
         Raises
         ------
@@ -543,16 +582,22 @@ def _load_edge_frame(ref: Any, f: h5py.File) -> np.ndarray:
 def _filter_invalid_frames(
     arrays: dict[str, Optional[np.ndarray]],
 ) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Prüft alle per-Frame-Arrays auf NaN und Inf.
+    """Prüft alle per-Frame-Arrays auf NaN und Inf.
 
     Loggt betroffene Frames (Index 0-basiert) und Spalten als WARNING.
     Loggt abschließend die Gesamtanzahl entfernter Frames als INFO/WARNING.
 
-    Rückgabe
-    --------
-    valid_mask   : bool-Array der Länge N (True = valide)
-    valid_indices: int-Array mit den 0-basierten Indices der validen Frames
+    Parameters
+    ----------
+    arrays : dict of str to (np.ndarray or None)
+        Spaltenname -> per-Frame-Array (oder None, wenn die Spalte fehlt).
+
+    Returns
+    -------
+    valid_mask : np.ndarray, shape (N,), dtype bool
+        True = valide.
+    valid_indices : np.ndarray, dtype intp
+        0-basierte Indices der validen Frames.
     """
     n = next((len(v) for v in arrays.values() if v is not None), 0)
     if n == 0:

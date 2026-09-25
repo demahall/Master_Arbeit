@@ -1,60 +1,64 @@
-"""datensplit.py – Strategy-Pattern Split-Erzeugung (T14)
+"""Strategy-Pattern Split-Erzeugung für zwei Experimente (Transfer, Mixed).
 
 Zwei Experimente (Transfer, Mixed) mit identischem Trainingssetup, aber
-unterschiedlicher Dateiselektion. Die Selektion lebt hier, nicht im
-Training (training_apmt.py) - Ablation braucht beweisbar identische Daten.
+unterschiedlicher Dateiselektion. Die Selektion lebt hier, nicht im Training
+(training_apmt.py) - Ablation braucht beweisbar identische Daten.
 
-EINHEITLICHER Selektions-Mechanismus (DD#54)
----------------------------------------------
-Ausschliesslich select_frames()/select_target_split() (choice-basiert,
-Yang_Algorithmus.pipeline.training_apmt) - KEIN dritter RNG-Mechanismus.
-dataset.split_dataset() ist fuer neue Splits DEPRECATED (Kommentar dort):
+Wird importiert von run_mixed_apmt.py (materialize/train/train-supervised),
+run_apmt_eval.py und Yang_Algorithmus/tools/build_target_test_manifests.py.
+
+Einheitlicher Selektions-Mechanismus
+-------------------------------------
+Ausschließlich select_frames()/select_target_split() (choice-basiert,
+Yang_Algorithmus.pipeline.training_apmt) - kein dritter RNG-Mechanismus.
+dataset.split_dataset() ist für neue Splits DEPRECATED (Kommentar dort):
 rng.permutation() liefert bei identischem Seed eine ANDERE Permutation als
-rng.choice(n, n, replace=False) (empirisch verifiziert, T9) - beide Ansaetze
+rng.choice(n, n, replace=False) (empirisch verifiziert) - beide Ansätze
 sind NICHT austauschbar.
 
 split_transfer(source_id, target_id, seed)
 -------------------------------------------
 Reproduziert bit-identisch die Trainings-Selektion aus training_apmt.py
-(T10, Yang-Reproduktion, DD#51-58): n_source_frames=60 Source-Frames via
-select_frames(), Target 1000 Train / 30 Val / Rest Test via
-select_target_split(). source_id/target_id sind Buchstaben aus
-RECORDING_LETTERS (A-G). Aufloesung ueber paths.get_aufnahme() (T13) statt
-der aktuell defekten BASE_TIF_DIR/RECORDINGS-Pfadkette (siehe T11/T13-
-Diskussion) - identische zugrunde liegende TIF-Dateien und metadata.csv,
-nur ueber den neuen Registry-Resolver aufgeloest. Nutzt CageBearingDataset
-(bestehende flag=='OK'-Filterung + Sortierung nach frame_nr, DD#15) - genau
-dieselbe "Bad-Frame-Filterung" wie T10 real durchlief.
+(Yang-Reproduktion): n_source_frames=60 Source-Frames via select_frames(),
+Target 1000 Train / 30 Val / Rest Test via select_target_split().
+source_id/target_id sind Buchstaben aus RECORDING_LETTERS (A-G). Auflösung
+über paths.get_aufnahme() statt der aktuell defekten
+BASE_TIF_DIR/RECORDINGS-Pfadkette - identische zugrunde liegende TIF-Dateien
+und metadata.csv, nur über den neuen Registry-Resolver aufgelöst. Nutzt
+CageBearingDataset (bestehende flag=='OK'-Filterung + Sortierung nach
+frame_nr) - genau dieselbe "Bad-Frame-Filterung", die das Training real
+durchläuft.
 
 split_mixed(seed)
 ------------------
-Pro validem Aufnahme-Ordner (aufnahmen_registry.csv, valide==True, T12-Gate)
-dieselben vier Rollen (Source/Target/Val/Test) aus EINER Permutation
-(_select_four_way_split(), DD#54-Methodik auf vier statt drei Slices
-verallgemeinert). Quoten sind ABSOLUTE Zahlen PRO ORDNER (nicht global) -
-siehe N_SOURCE_PER_FOLDER/N_TARGET_PER_FOLDER/N_VAL_PER_FOLDER unten:
-Bewusst so parametrisiert, weil die Anzahl valider Ordner sich aendern kann
-(aktuell 9 von 15, T12) und nicht garantiert durch eine schoene Zahl teilbar
-ist - Gesamtsumme ergibt sich automatisch als n_valid_folders * Quote, ohne
+Pro validem Aufnahme-Ordner (aufnahmen_registry.csv, valide==True) dieselben
+vier Rollen (Source/Target/Val/Test) aus EINER Permutation
+(_select_four_way_split(), verallgemeinert die Methodik von
+select_target_split() auf vier statt drei Slices). Quoten sind ABSOLUTE
+Zahlen PRO ORDNER (nicht global) - siehe
+N_SOURCE_PER_FOLDER/N_TARGET_PER_FOLDER/N_VAL_PER_FOLDER unten: bewusst so
+parametrisiert, weil die Anzahl valider Ordner sich ändern kann (aktuell 9
+von 15) und nicht garantiert durch eine schöne Zahl teilbar ist -
+Gesamtsumme ergibt sich automatisch als n_valid_folders * Quote, ohne
 Teilbarkeits-Neurechnung. Neue valide Ordner => nur die Konstanten hier
 anpassen.
 
 Bad-Frame-Filterung VOR Selektion: mask_generator.generate_mask()/
 check_quality() (bestehende generische Funktion) wird auf ALLE validen
-Holland-Frames eines Ordners angewandt (nicht nur Source/Val) - eine
-gemeinsame "guter Frames"-Pool fuer alle vier Rollen ist einfacher und
-konservativer als Rollen-spezifische Filterkriterien (Target/Test wuerden
+Holland-Frames eines Ordners angewandt (nicht nur Source/Val) - ein
+gemeinsamer "guter Frames"-Pool für alle vier Rollen ist einfacher und
+konservativer als rollen-spezifische Filterkriterien (Target/Test würden
 mit einer schlechten Holland-Ellipse zwar nicht direkt supervisiert, aber
-Test dient spaeter dem Vergleich gegen Holland - auch dort sind kaputte
-Frames unerwuenscht).
+Test dient später dem Vergleich gegen Holland - auch dort sind kaputte
+Frames unerwünscht).
 
-Masken-Generierung (bestehende generische Funktion) NUR fuer Source+Val,
-und nur fuer die tatsaechlich selektierten Frames (nicht den ganzen Ordner)
-- materialize() ruft generate_mask() gezielt fuer diese kleine Teilmenge auf.
+Masken-Generierung (bestehende generische Funktion) NUR für Source+Val, und
+nur für die tatsächlich selektierten Frames (nicht den ganzen Ordner) -
+materialize() ruft generate_mask() gezielt für diese kleine Teilmenge auf.
 
 materialize(entries, out_dir)
 -------------------------------
-Kopiert Frames (+ Masken fuer Source/Val) mit Herkunfts-Prefix
+Kopiert Frames (+ Masken für Source/Val) mit Herkunfts-Prefix
 ({kurz_id}_frame_{nr}.tif) nach out_dir/{source,target,val}/. Test-Rollen
 werden NICHT kopiert (aus split_mixed() typischerweise tausende Frames pro
 Ordner) - nur als Manifest-Referenz auf original_pfad gespeichert.
@@ -64,8 +68,11 @@ strategie.
 Seeds
 -----
 frame_selection_seed (hier: seed-Parameter aller Split-Funktionen) ist FEST
-je Experiment (Default 42, DD#54) - unabhaengig vom spaeteren Trainings-Seed
-(init_seed in TrainConfig), der hier ueberhaupt nicht vorkommt.
+je Experiment (Default 42) - unabhängig vom späteren Trainings-Seed
+(init_seed in TrainConfig), der hier überhaupt nicht vorkommt.
+
+Author: Danil Almahalli
+Date: September 2026
 """
 from __future__ import annotations
 
@@ -91,18 +98,33 @@ from Yang_Algorithmus.pipeline.training_apmt import (
 
 DEFAULT_FRAME_SELECTION_SEED = 42
 
-# ── Mixed-Ansatz Split-Quoten (T14), ABSOLUT PRO ORDNER ──────────────────────
-# Nicht als globale Gesamtsumme parametrisiert: bei n=9 validen Ordnern (T12)
-# waeren 64/1008/32 (alte n=16-Rechnung, 4/63/2 pro Ordner) nicht mehr
-# ganzzahlig durch 9 teilbar. Stattdessen hier direkt die Pro-Ordner-Quote
-# aendern, wenn sich die Anzahl valider Ordner aendert - keine Neurechnung.
+# ── Mixed-Ansatz Split-Quoten, ABSOLUT PRO ORDNER ────────────────────────────
+# Nicht als globale Gesamtsumme parametrisiert: bei n=9 validen Ordnern waeren
+# 64/1008/32 (alte n=16-Rechnung, 4/63/2 pro Ordner) nicht mehr ganzzahlig
+# durch 9 teilbar. Stattdessen hier direkt die Pro-Ordner-Quote aendern, wenn
+# sich die Anzahl valider Ordner aendert - keine Neurechnung.
 N_SOURCE_PER_FOLDER = 10   # gelabelt
 N_TARGET_PER_FOLDER = 120  # ungelabelt
 N_VAL_PER_FOLDER    = 5    # gelabelt
 
 
 def _extract_frame_nr(name: str) -> int:
-    """Signed frame_nr aus Dateiname/image_id (DD#15-Konvention)."""
+    """Extrahiert das signed frame_nr aus einem Dateinamen/image_id.
+
+    Parameters
+    ----------
+    name : str
+        Dateiname oder image_id, enthält frame_nr als (ggf. negative) Zahl.
+
+    Returns
+    -------
+    frame_nr : int
+
+    Raises
+    ------
+    ValueError
+        Wenn name keine Zahl enthält.
+    """
     m = re.search(r"(-?\d+)", name)
     if m is None:
         raise ValueError(f"Kein frame_nr in {name!r} gefunden.")
@@ -115,7 +137,30 @@ def _extract_frame_nr(name: str) -> int:
 
 @dataclass
 class SplitEntry:
-    """Ein selektierter Frame mit Rollen-Zuordnung, vor materialize()."""
+    """Ein selektierter Frame mit Rollen-Zuordnung, vor materialize().
+
+    Attributes
+    ----------
+    original_pfad : Path
+        Pfad zur Original-.tif im Aufnahme-Ordner.
+    kurz_id : str
+        Kurz-ID der Aufnahme (aufnahmen_registry.csv) bzw. RECORDING_LETTERS-
+        Buchstabe (Strategie 'transfer').
+    rolle : str
+        'source' | 'target' | 'val' | 'test'.
+    frame_nr : int
+        Signed frame_nr des Frames.
+    seed : int
+        frame_selection_seed, mit dem dieser Eintrag erzeugt wurde.
+    strategie : str
+        'transfer' | 'transfer_target_test' | 'mixed'.
+    mask_source : Path or None
+        Strategie 'transfer': Pfad zur bereits vorhandenen Maske (wird bei
+        materialize() kopiert, nicht neu generiert).
+    holland : HollandResult or None
+        Strategie 'mixed': Holland-Ellipsendaten für die Frisch-Generierung
+        der Maske bei materialize().
+    """
     original_pfad: Path
     kurz_id:       str
     rolle:         str            # "source" | "target" | "val" | "test"
@@ -131,16 +176,28 @@ class SplitEntry:
 
 
 # ===========================================================================
-# HOLLAND-DATEN LADEN (flache T13-Konvention, mask_generator.load_from_mat-
-# Aequivalent OHNE Evaluation/Data-Abhaengigkeit)
+# HOLLAND-DATEN LADEN (flache Konvention, OHNE Evaluation/Data-Abhaengigkeit)
 # ===========================================================================
 
 def _load_holland_data(frames_dir: Path, mat_path: Path) -> list[HollandResult]:
-    """
-    Wie mask_generator.load_from_mat(), aber mat_path kommt direkt aus
-    paths.get_aufnahme() statt aus <frames_dir>/Evaluation/Data/ abgeleitet
-    zu werden (DEPRECATED-Pfad, T13 - existiert nicht mehr fuer alle
-    Aufnahmen). NIE mat_loader.py direkt - ausschliesslich EvalParams.from_mat().
+    """Lädt Holland-Ellipsendaten für alle validen Frames einer Aufnahme.
+
+    mat_path kommt direkt aus paths.get_aufnahme() statt aus
+    <frames_dir>/Evaluation/Data/ abgeleitet zu werden (DEPRECATED-Pfad,
+    existiert nicht mehr für alle Aufnahmen). Importiert ausschließlich
+    EvalParams.from_mat(), nie mat_loader.py direkt.
+
+    Parameters
+    ----------
+    frames_dir : Path
+        Aufnahme-Ordner (für das Frame-Alignment, siehe build_frame_alignment()).
+    mat_path : Path
+        Pfad zur Holland-.mat.
+
+    Returns
+    -------
+    results : list of HollandResult
+        Ein Eintrag pro validem (NaN/Inf-gefiltertem) Frame.
     """
     params = EvalParams.from_mat(mat_path)
     try:
@@ -170,11 +227,22 @@ def _load_holland_data(frames_dir: Path, mat_path: Path) -> list[HollandResult]:
 
 
 def _filter_bad_frames(holland_data: list[HollandResult]) -> list[HollandResult]:
-    """
-    Bad-Frame-Filterung VOR Selektion (T14): behaelt nur flag=='OK', per
-    mask_generator.generate_mask()/check_quality() (bestehende generische
-    Funktion, MIN_RING_WIDTH_PX/MAX_CENTER_OFFSET_PX/leere Maske). Erhaelt
-    die Reihenfolge von holland_data (Aufrufer sortiert nach frame_nr).
+    """Filtert Bad Frames vor der Selektion.
+
+    Behält nur flag=='OK', per mask_generator.generate_mask()/check_quality()
+    (bestehende generische Funktion, MIN_RING_WIDTH_PX/MAX_CENTER_OFFSET_PX/
+    leere Maske). Erhält die Reihenfolge von holland_data (Aufrufer sortiert
+    nach frame_nr).
+
+    Parameters
+    ----------
+    holland_data : list of HollandResult
+        Zu prüfende Frames.
+
+    Returns
+    -------
+    good : list of HollandResult
+        Teilmenge mit flag=='OK', Reihenfolge erhalten.
     """
     good = []
     for h in holland_data:
@@ -185,24 +253,49 @@ def _filter_bad_frames(holland_data: list[HollandResult]) -> list[HollandResult]
 
 
 # ===========================================================================
-# T14: VIER-WEGE-SPLIT (Verallgemeinerung von select_target_split, DD#54)
+# VIER-WEGE-SPLIT (Verallgemeinerung von select_target_split)
 # ===========================================================================
 
 def _select_four_way_split(
     n_total: int, n_source: int, n_target: int, n_val: int, seed: int,
 ) -> tuple[list[int], list[int], list[int], list[int]]:
-    """
-    Zerlegt n_total Positionen in vier disjunkte, aufsteigend sortierte
-    Gruppen (Source, Target, Val, Test) aus EINER Permutation ("eine Ordnung
-    pro Ordner, Rollen als disjunkte Slices", T14).
+    """Zerlegt n_total Positionen in vier disjunkte Gruppen (Source/Target/Val/Test).
 
-    Nutzt exakt dieselbe RNG-Methode wie select_target_split() (DD#54,
-    choice-basiert: rng.choice(n_total, size=n_total, replace=False)) - nur
-    auf vier statt drei Slices verallgemeinert. select_target_split() selbst
-    kann das nicht liefern: es sortiert jede Gruppe vor der Rueckgabe
-    aufsteigend und zerstoert damit die Permutationsordnung, die eine
-    weitere Slice-Operation braeuchte. Keine dritte, abweichende RNG-Quelle -
-    derselbe choice()-Aufruf, nur konsequent auf vier Rollen weitergefuehrt.
+    Eine Ordnung pro Ordner, Rollen als disjunkte Slices EINER Permutation.
+    Nutzt exakt dieselbe RNG-Methode wie select_target_split() (choice-
+    basiert: rng.choice(n_total, size=n_total, replace=False)) - nur auf
+    vier statt drei Slices verallgemeinert. select_target_split() selbst
+    kann das nicht liefern: es sortiert jede Gruppe vor der Rückgabe
+    aufsteigend und zerstört damit die Permutationsordnung, die eine
+    weitere Slice-Operation bräuchte. Keine dritte, abweichende RNG-Quelle -
+    derselbe choice()-Aufruf, nur konsequent auf vier Rollen weitergeführt.
+
+    Parameters
+    ----------
+    n_total : int
+        Gesamtzahl der Positionen (guter Frames).
+    n_source : int
+        Anzahl Source-Positionen.
+    n_target : int
+        Anzahl Target-Positionen.
+    n_val : int
+        Anzahl Val-Positionen.
+    seed : int
+        RNG-Seed.
+
+    Returns
+    -------
+    source_idx : list of int
+    target_idx : list of int
+    val_idx : list of int
+    test_idx : list of int
+        Vier disjunkte, aufsteigend sortierte Positionslisten (test_idx =
+        alle restlichen Positionen).
+
+    Raises
+    ------
+    ValueError
+        Wenn Source+Target+Val > n_total.
     """
     n_test = n_total - n_source - n_target - n_val
     if n_test < 0:
@@ -223,12 +316,22 @@ def _select_four_way_split(
 
 
 def assert_disjoint_roles(roles: dict[str, list[int]]) -> None:
-    """
-    Data-Leakage-Guard (T14, analog DD#55/assert_disjoint_train_val):
-    prueft paarweise Disjunktheit aller uebergebenen Rollen. Durch
+    """Data-Leakage-Guard, analog zu assert_disjoint_train_val().
+
+    Prüft paarweise Disjunktheit aller übergebenen Rollen. Durch
     _select_four_way_split() (disjunkte Slices EINER Permutation) bereits
-    strukturell garantiert - explizite Absicherung gegen kuenftige
-    Refactorings, die diese Invariante versehentlich brechen koennten.
+    strukturell garantiert - explizite Absicherung gegen künftige
+    Refactorings, die diese Invariante versehentlich brechen könnten.
+
+    Parameters
+    ----------
+    roles : dict of str to list of int
+        Rollenname -> Positionsliste (z.B. aus _select_four_way_split()).
+
+    Raises
+    ------
+    AssertionError
+        Wenn zwei Rollen sich überschneiden.
     """
     names = list(roles)
     for i in range(len(names)):
@@ -242,7 +345,7 @@ def assert_disjoint_roles(roles: dict[str, list[int]]) -> None:
 
 
 # ===========================================================================
-# STRATEGIE 1: TRANSFER (bit-identisch zu T10)
+# STRATEGIE 1: TRANSFER (bit-identisch zur Yang-Reproduktion)
 # ===========================================================================
 
 def split_transfer(
@@ -253,19 +356,36 @@ def split_transfer(
     target_train_count: int = 1000,
     n_target_val_frames: int = 30,
 ) -> list[SplitEntry]:
-    """
-    Transfer-Split (T14): identische Parameter/Funktionen wie
-    training_apmt.py (T10, Yang-Reproduktion) -> bit-identisch zu den
-    T10-Laeufen, sofern metadata.csv/masks der Aufnahmen seither unveraendert
-    sind.
+    """Transfer-Split: identische Parameter/Funktionen wie training_apmt.py.
 
-    source_id/target_id : Buchstaben aus RECORDING_LETTERS (A-G) - fuer A-G
-                           identisch zur kurz_id aus aufnahmen_registry.csv
-                           (T11-Entscheidung), aber Aufloesung hier bewusst
-                           ueber paths.get_aufnahme() statt RECORDINGS[...]
-                           ['path'] (BASE_TIF_DIR aktuell defekt, siehe
-                           T11/T13) - identische TIF-Dateien, nur ueber den
-                           neuen Registry-Resolver aufgeloest.
+    Bit-identisch zu den Yang-Reproduktions-Läufen, sofern metadata.csv/masks
+    der Aufnahmen seither unverändert sind.
+
+    Parameters
+    ----------
+    source_id : str
+        Buchstabe aus RECORDING_LETTERS (A-G) für die Source-Aufnahme -
+        identisch zur kurz_id aus aufnahmen_registry.csv, aber Auflösung
+        hier bewusst über paths.get_aufnahme() statt RECORDINGS[...]['path']
+        (BASE_TIF_DIR aktuell defekt) - identische TIF-Dateien, nur über den
+        neuen Registry-Resolver aufgelöst.
+    target_id : str
+        Buchstabe aus RECORDING_LETTERS (A-G) für die Target-Aufnahme,
+        Auflösung analog source_id.
+    seed : int, optional
+        frame_selection_seed (Default 42).
+    n_source_frames : int, optional
+        Anzahl Source-Frames (Default 60).
+    target_train_count : int, optional
+        Anzahl Target-Train-Frames (Default 1000).
+    n_target_val_frames : int, optional
+        Anzahl Target-Val-Frames (Default 30).
+
+    Returns
+    -------
+    entries : list of SplitEntry
+        Source-Frames (rolle='source') + Target-Frames (rolle='target'/
+        'val'/'test').
     """
     from Yang_Algorithmus.pipeline.dataset import CageBearingDataset
 
@@ -307,7 +427,7 @@ def split_transfer(
 
 
 # ===========================================================================
-# T15 / DD#58-MIGRATION: TARGET-TEST-MANIFEST (nur Test-Rolle, Pair-unabhaengig)
+# TARGET-TEST-MANIFEST (nur Test-Rolle, Pair-unabhängig)
 # ===========================================================================
 
 def compute_target_test_manifest(
@@ -316,18 +436,33 @@ def compute_target_test_manifest(
     train_count: int = 1000,
     val_count: int = 30,
 ) -> list[SplitEntry]:
-    """
-    Berechnet NUR die Test-Rolle des Target-Splits (T15, DD#58-Migration).
+    """Berechnet nur die Test-Rolle des Target-Splits.
 
-    select_target_split() haengt ausschliesslich von der Ziel-Aufnahme selbst
+    select_target_split() hängt ausschließlich von der Ziel-Aufnahme selbst
     (Frame-Anzahl + seed) ab, NICHT vom gepaarten Source - anders als
     split_transfer() braucht dieser Split daher keine Source/Target-Paar-
-    Kopplung; ein Manifest pro TARGET-Aufnahme genuegt fuer alle Source-
-    Pairings (A_nach_B und C_nach_B haetten denselben Target-B-Testsplit).
+    Kopplung; ein Manifest pro TARGET-Aufnahme genügt für alle Source-
+    Pairings (A_nach_B und C_nach_B hätten denselben Target-B-Testsplit).
 
-    Nutzt CageBearingDataset (bestehende Masken/metadata.csv, DD#3) -
-    identisch zur Frame-Zaehlung, die build_target_val_loader() beim
-    eigentlichen Training verwendet.
+    Nutzt CageBearingDataset (bestehende Masken/metadata.csv) - identisch
+    zur Frame-Zählung, die build_target_val_loader() beim eigentlichen
+    Training verwendet.
+
+    Parameters
+    ----------
+    target_id : str
+        Buchstabe aus RECORDING_LETTERS (A-G) für die Target-Aufnahme.
+    seed : int, optional
+        frame_selection_seed (Default 42).
+    train_count : int, optional
+        Anzahl Target-Train-Frames, wie im Training verwendet (Default 1000).
+    val_count : int, optional
+        Anzahl Target-Val-Frames, wie im Training verwendet (Default 30).
+
+    Returns
+    -------
+    entries : list of SplitEntry
+        Nur Test-Rollen-Frames (rolle='test').
     """
     from Yang_Algorithmus.pipeline.dataset import CageBearingDataset
 
@@ -347,6 +482,7 @@ def compute_target_test_manifest(
 
 
 def _manifest_row(e: SplitEntry) -> dict:
+    """Wandelt einen SplitEntry in eine Manifest-CSV-Zeile (dict) um."""
     return {
         'original_pfad': str(e.original_pfad),
         'kurz_id':       e.kurz_id,
@@ -358,12 +494,23 @@ def _manifest_row(e: SplitEntry) -> dict:
 
 
 def write_manifest(entries: list[SplitEntry], out_path: Path) -> Path:
-    """
-    Schreibt NUR split_manifest.csv (keine Bildkopien) - fuer Konsumenten,
-    die ausschliesslich die Rollen-/frame_nr-Zuordnung brauchen, nicht die
-    Bilddateien selbst (T15, DD#58-Migration: z.B. target_test_manifest.csv
-    fuer mittelpunkt_csv.py/run_yang_eval.py/validierung_drei_methoden.py/
-    analyze_inference_ellipsefit.py).
+    """Schreibt nur die Manifest-CSV (keine Bildkopien).
+
+    Für Konsumenten, die ausschließlich die Rollen-/frame_nr-Zuordnung
+    brauchen, nicht die Bilddateien selbst (z.B. target_test_manifest.csv
+    für mittelpunkt_csv.py/analyze_inference_ellipsefit.py).
+
+    Parameters
+    ----------
+    entries : list of SplitEntry
+        Zu schreibende Einträge.
+    out_path : Path
+        Zielpfad der CSV.
+
+    Returns
+    -------
+    out_path : Path
+        Derselbe Pfad wie das Argument (zur Verkettung).
     """
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -386,14 +533,39 @@ def split_mixed(
     n_target_per_folder: int = N_TARGET_PER_FOLDER,
     n_val_per_folder: int = N_VAL_PER_FOLDER,
 ) -> list[SplitEntry]:
-    """
-    Mixed-Split (T14): pro validem Aufnahme-Ordner (aufnahmen_registry.csv,
-    valide==True, T12-Gate) dieselben vier Rollen aus einer Permutation
+    """Mixed-Split: pro validem Aufnahme-Ordner dieselben vier Rollen.
+
+    Für jeden Ordner mit aufnahmen_registry.csv-Eintrag valide==True werden
+    Source/Target/Val/Test aus einer Permutation gezogen
     (_select_four_way_split()). Quoten sind PRO ORDNER absolut (siehe
     Modul-Konstanten oben) - Gesamtsumme = n_valid_folders * Quote.
 
-    Hartes Gate (T12): bricht ab, wenn die Registry fehlt oder kein Ordner
+    Hartes Gate: bricht ab, wenn die Registry fehlt oder kein Ordner
     valide==True ist.
+
+    Parameters
+    ----------
+    seed : int, optional
+        frame_selection_seed (Default 42).
+    n_source_per_folder : int, optional
+        Source-Frames pro Ordner (Default N_SOURCE_PER_FOLDER).
+    n_target_per_folder : int, optional
+        Target-Frames pro Ordner (Default N_TARGET_PER_FOLDER).
+    n_val_per_folder : int, optional
+        Val-Frames pro Ordner (Default N_VAL_PER_FOLDER).
+
+    Returns
+    -------
+    entries : list of SplitEntry
+        Alle Frames aller validen Ordner, über alle vier Rollen.
+
+    Raises
+    ------
+    RuntimeError
+        Wenn kein Ordner valide==True ist.
+    ValueError
+        Wenn ein Ordner nach Bad-Frame-Filterung weniger gute Frames hat als
+        für die Quoten benötigt.
     """
     registry = paths.load_aufnahmen_registry()
     valid_rows = [r for r in registry.values() if r['valide'] == 'True']
@@ -401,7 +573,7 @@ def split_mixed(
     if not valid_rows:
         raise RuntimeError(
             "Kein valider Aufnahme-Ordner in aufnahmen_registry.csv "
-            "(valide==True). Zuerst validate_mat.py (T12) ausfuehren."
+            "(valide==True). Zuerst validate_mat.py ausfuehren."
         )
 
     entries: list[SplitEntry] = []
@@ -453,16 +625,34 @@ def split_mixed(
 # ===========================================================================
 
 def materialize(entries: list[SplitEntry], out_dir: Path) -> Path:
-    """
-    Kopiert Frames (+ Masken fuer Source/Val) mit Herkunfts-Prefix
-    ({kurz_id}_frame_{nr}.tif) nach out_dir/{source,target,val}/.
+    """Kopiert Frames (+ Masken für Source/Val) mit Herkunfts-Prefix.
 
-    Test-Rollen werden NICHT kopiert (split_mixed() liefert typischerweise
-    tausende Test-Frames pro Ordner) - nur als Manifest-Referenz auf
-    original_pfad gespeichert.
+    Kopiert nach out_dir/{source,target,val}/{kurz_id}_frame_{nr}.tif. Für
+    Source/Val wird zusätzlich eine Maske kopiert (mask_source, Strategie
+    'transfer') oder aus den Holland-Ellipsen frisch generiert (holland,
+    Strategie 'mixed'). Test-Rollen werden NICHT kopiert (split_mixed()
+    liefert typischerweise tausende Test-Frames pro Ordner) - nur als
+    Manifest-Referenz auf original_pfad gespeichert.
 
-    Rueckgabe: Pfad zu split_manifest.csv
-    (original_pfad, kurz_id, rolle, neuer_name, seed, strategie).
+    Parameters
+    ----------
+    entries : list of SplitEntry
+        Zu materialisierende Einträge (aus split_transfer() oder
+        split_mixed()).
+    out_dir : Path
+        Zielordner.
+
+    Returns
+    -------
+    manifest_path : Path
+        Pfad zu out_dir/split_manifest.csv (original_pfad, kurz_id, rolle,
+        neuer_name, seed, strategie).
+
+    Raises
+    ------
+    ValueError
+        Wenn ein Source/Val-Eintrag weder mask_source noch holland gesetzt
+        hat.
     """
     out_dir = Path(out_dir)
     for rolle in ('source', 'target', 'val'):
@@ -473,7 +663,7 @@ def materialize(entries: list[SplitEntry], out_dir: Path) -> Path:
         manifest_rows.append(_manifest_row(e))
 
         if e.rolle == 'test':
-            continue  # Manifest-Referenz, kein Kopieren (DD T14)
+            continue  # Manifest-Referenz, kein Kopieren
 
         dst_tif = out_dir / e.rolle / e.neuer_name
         shutil.copyfile(e.original_pfad, dst_tif)

@@ -143,24 +143,20 @@ def _predict_cage_prob(model, image_tensor: torch.Tensor,
 # ===========================================================================
 
 def _build_figure(frames_data: list[dict], cage_probs: list[np.ndarray],
-                   recording_name: str, ckpt_info: str, output_png: Path) -> None:
+                   output_png: Path) -> None:
     fig, axes = plt.subplots(3, 3, figsize=(15, 15))
-    fig.suptitle(f"{recording_name}  |  {ckpt_info}", fontsize=12)
 
     for i, (fdata, prob) in enumerate(zip(frames_data, cage_probs)):
         ax_img, ax_heat, ax_mask = axes[i]
 
         ax_img.imshow(fdata['image_gray'], cmap='gray')
-        ax_img.set_title(f"frame_nr={fdata['frame_nr']}")
         ax_img.axis('off')
 
         im = ax_heat.imshow(prob, cmap='hot', vmin=0, vmax=1)
-        ax_heat.set_title("Teacher Käfig-Wahrscheinlichkeit")
         ax_heat.axis('off')
         fig.colorbar(im, ax=ax_heat, fraction=0.046, pad=0.04)
 
         ax_mask.imshow(fdata['mask'], cmap='gray')
-        ax_mask.set_title("GT-Maske")
         ax_mask.axis('off')
 
     plt.tight_layout()
@@ -230,7 +226,7 @@ def main(args_list=None) -> None:
                   f"auf Frame {fdata['frame_nr']}")
 
     output_png = Path(args.output_png)
-    _build_figure(frames_data, cage_probs, args.recording, ckpt_info, output_png)
+    _build_figure(frames_data, cage_probs, output_png)
     print(f"\n  Figure gespeichert: {output_png}")
 
 

@@ -1,32 +1,37 @@
-"""run_mixed_apmt.py – Mixed-Ansatz Training Launcher (Split-Kontrakt, T14-T18)
+"""Mixed-Ansatz Trainings-Launcher für den materialisierten Split-Kontrakt.
 
-Pendant zu Yang_Algorithmus/run.py, aber fuer den materialisierten Split
-(datensplit.py, T14/T15) statt der alten --source/--target Transfer-Task-CLI.
-run.py selbst bleibt unveraendert (T15-Entscheidung: additiv, kein Risiko
-fuer den validierten --mode apmt --source/--target-Pfad).
+CLI mit drei Subkommandos (materialize/train/train-supervised), die auf dem
+von datensplit.py materialisierten Split (--split_dir) arbeiten.
 
-Drei Subkommandos:
+Subkommandos
+------------
+materialize
+    Erzeugt den Mixed-Split EINMALIG (datensplit.split_mixed() +
+    materialize()) unter --split_dir. frame_selection_seed bleibt FIX
+    (Default 42) - identischer Split für alle Trainings-Seeds/Modi, die
+    anschließend darauf trainieren.
 
-    materialize      Erzeugt den Mixed-Split EINMALIG (datensplit.split_mixed()
-                     + materialize()) unter --split_dir. frame_selection_seed
-                     bleibt FIX (Default 42, DD#54) - identischer Split fuer
-                     alle Trainings-Seeds/Modi, die anschliessend darauf
-                     trainieren.
+    Pipeline step 4/8.
 
-    train            APMT-Training: APMTTrainer.train(split_dir=...) (T15) auf
-                     einem bereits materialisierten --split_dir.
+train
+    APMT-Training: APMTTrainer.train(split_dir=...) auf einem bereits
+    materialisierten --split_dir.
 
-    train-supervised  Supervised-Training: training.train(split_dir=...) (T17)
-                     auf DEMSELBEN Split - source/ als Training, val/ zur
-                     Checkpoint-Selektion via Val-IoU (DD#67, Ablation-
-                     Fairness zu APMT). Nutzt training.py's TrainConfig
-                     (deutlich schlankere Parameter-Menge als APMT: kein
-                     n_iter/use_sam/target_recording).
+    Pipeline step 5/8.
 
---init_seed variiert pro Lauf/Modus (Gewichts-Init + Batch-Shuffle, DD#3) -
-der Split selbst bleibt fuer alle Kombinationen gleich.
+train-supervised
+    Supervised-Training: training.train(split_dir=...) auf DEMSELBEN Split -
+    source/ als Training, val/ zur Checkpoint-Selektion via Val-IoU
+    (Ablation-Fairness zu APMT). Nutzt training.py's TrainConfig (deutlich
+    schlankere Parameter-Menge als APMT: kein n_iter/use_sam/target_recording).
 
-Verwendung (aus Projektstamm):
+    Pipeline step 6/8.
+
+--init_seed variiert pro Lauf/Modus (Gewichts-Init + Batch-Shuffle) - der
+Split selbst bleibt für alle Kombinationen gleich.
+
+Usage
+-----
     # Einmalig: Split materialisieren
     python run_mixed_apmt.py materialize --split_dir D:/Masterthesis/Output_Data/Yang_Algorithmus/Mixed_Ansatz/split_seed42
 
@@ -37,19 +42,33 @@ Verwendung (aus Projektstamm):
     # Supervised-Training (Ablation-Baseline), analog mit denselben Seeds:
     python run_mixed_apmt.py train-supervised --split_dir D:/Masterthesis/Output_Data/Yang_Algorithmus/Mixed_Ansatz/split_seed42 --init_seed 1 --run_index 1 --epochs 600 --skip-crop-confirm
     python run_mixed_apmt.py train-supervised --split_dir D:/Masterthesis/Output_Data/Yang_Algorithmus/Mixed_Ansatz/split_seed42 --init_seed 2 --run_index 2 --epochs 600 --skip-crop-confirm
+
+Author: Danil Almahalli
+Date: September 2026
 """
 import argparse
 import sys
 from pathlib import Path
 
 # Non-interaktive/umgeleitete Laeufe erben unter Windows sonst cp1252 statt
-# UTF-8 (DD#60) - dieselbe Absicherung wie run.py.
+# UTF-8 - dieselbe Absicherung wie run.py.
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 
 
 def cmd_materialize(args) -> None:
+    """Subcommand 'materialize': erzeugt den Mixed-Split einmalig auf Platte.
+
+    Ruft datensplit.split_mixed() (Frame-Auswahl) und datensplit.materialize()
+    (Kopieren nach --split_dir) auf und druckt eine Zusammenfassung der
+    Rollen-Verteilung (source/target/val/test).
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        --split_dir, --frame_selection_seed.
+    """
     import datensplit as ds
 
     split_dir = Path(args.split_dir)
@@ -64,6 +83,18 @@ def cmd_materialize(args) -> None:
 
 
 def cmd_train(args) -> None:
+    """Subcommand 'train': APMT-Training auf einem materialisierten Split.
+
+    Baut TrainConfig, löst die globale Crop-Konfiguration auf, bestätigt sie
+    optional interaktiv und startet APMTTrainer.train(split_dir=...).
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        --split_dir, --init_seed, --run_index, --epochs, --n_iter,
+        --batch_size, --num_workers, --patience, --min_delta, --use_sam,
+        --experiment_tag, --resume, --skip-crop-confirm.
+    """
     import torch
     from Yang_Algorithmus.config import TrainConfig
     from Yang_Algorithmus.pipeline.training_apmt import APMTTrainer
@@ -88,10 +119,9 @@ def cmd_train(args) -> None:
 
     # n_iter automatisch aus der tatsaechlichen Source-Groesse ableiten (sofern
     # nicht explizit gesetzt), damit "1 Epoch ~= 1 Pass" auch bei einer von der
-    # alten Yang-Reproduktion abweichenden Source-Groesse (T14: 10 Frames pro
-    # Ordner) sinngemaess erhalten bleibt - kein hartkodierter Default aus
-    # config.py (der war fuer 900/60 Source-Frames kalibriert, nicht fuer den
-    # Mixed-Split-Umfang).
+    # alten Yang-Reproduktion abweichenden Source-Groesse sinngemaess erhalten
+    # bleibt - kein hartkodierter Default aus config.py (der war fuer 900/60
+    # Source-Frames kalibriert, nicht fuer den Mixed-Split-Umfang).
     n_iter = args.n_iter
     if n_iter is None:
         n_source = len(list((split_dir / 'source').glob('*.tif')))
@@ -115,14 +145,14 @@ def cmd_train(args) -> None:
         init_seed=args.init_seed,
         run_index=args.run_index,
         experiment_name=experiment_name,
-        target_recording='mixed_ansatz',   # kein Einzel-Target im Split-Kontrakt (T15/T18)
-        eval_mode='qualitative',           # quantitative Auswertung laeuft separat ueber run_apmt_eval.py (T18)
+        target_recording='mixed_ansatz',   # kein Einzel-Target im Split-Kontrakt
+        eval_mode='qualitative',           # quantitative Auswertung laeuft separat ueber run_apmt_eval.py
     )
 
     # ── Crop-Konfiguration: globaler Default (Mixed mischt Frames aus 9
     # Ordnern in einem Batch - EIN gemeinsamer Crop, keine Per-Ordner-Auswahl
     # moeglich). load_crop_for_recording() braucht formal einen recording_dir,
-    # loest aber (ohne Override, DD#29) auf denselben globalen Default auf,
+    # loest aber (ohne Override) auf denselben globalen Default auf,
     # unabhaengig davon welcher der 9 validen Ordner uebergeben wird.
     any_frames_dir, _ = paths.get_aufnahme('A')
     out_dir_yang = paths.get_output_dir('yang', any_frames_dir)
@@ -151,6 +181,19 @@ def cmd_train(args) -> None:
 
 
 def cmd_train_supervised(args) -> None:
+    """Subcommand 'train-supervised': Supervised-Training auf demselben Split.
+
+    Baut TrainConfig (schlankere supervised-Variante), löst die globale
+    Crop-Konfiguration auf, bestätigt sie optional interaktiv und startet
+    training.train(split_dir=...) als Ablation-Baseline zu APMT.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        --split_dir, --init_seed, --run_index, --epochs, --batch_size,
+        --num_workers, --patience, --min_delta, --experiment_tag, --resume,
+        --skip-crop-confirm.
+    """
     import torch
     from Yang_Algorithmus.pipeline.training import TrainConfig, train as supervised_train
     from Yang_Algorithmus.pipeline.training_utils import write_run_config
@@ -187,8 +230,8 @@ def cmd_train_supervised(args) -> None:
         experiment_name=experiment_name,
     )
 
-    # Crop-Konfiguration: identische Logik zu cmd_train (globaler Default,
-    # DD#29) - Mixed mischt Frames aus 9 Ordnern in einem Batch.
+    # Crop-Konfiguration: identische Logik zu cmd_train (globaler Default) -
+    # Mixed mischt Frames aus 9 Ordnern in einem Batch.
     any_frames_dir, _ = paths.get_aufnahme('A')
     out_dir_yang = paths.get_output_dir('yang', any_frames_dir)
     crop_config, crop_source = load_crop_for_recording(any_frames_dir, out_dir_yang)
@@ -207,7 +250,7 @@ def cmd_train_supervised(args) -> None:
     print(f"  init_seed={cfg.init_seed}  run_index={cfg.run_index}  "
           f"epochs={cfg.epochs}  batch_size={cfg.batch_size}")
     print(f"  patience={cfg.patience}  min_delta={cfg.min_delta}  "
-          f"(Early Stopping auf Val-IoU, DD#67)")
+          f"(Early Stopping auf Val-IoU)")
     print(f"  checkpoint_dir: {cfg.checkpoint_dir}")
     print(f"{'='*55}")
 
@@ -216,16 +259,22 @@ def cmd_train_supervised(args) -> None:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Baut den CLI-Parser mit den drei Subkommandos materialize/train/train-supervised.
+
+    Returns
+    -------
+    parser : argparse.ArgumentParser
+    """
     parser = argparse.ArgumentParser(description=__doc__,
                                       formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
 
-    p_mat = sub.add_parser('materialize', help='Mixed-Split einmalig materialisieren (T14)')
+    p_mat = sub.add_parser('materialize', help='Mixed-Split einmalig materialisieren')
     p_mat.add_argument('--split_dir', required=True, type=str)
     p_mat.add_argument('--frame_selection_seed', type=int, default=42)
     p_mat.set_defaults(func=cmd_materialize)
 
-    p_train = sub.add_parser('train', help='APMT-Training auf einem materialisierten Split (T15)')
+    p_train = sub.add_parser('train', help='APMT-Training auf einem materialisierten Split')
     p_train.add_argument('--split_dir', required=True, type=str)
     p_train.add_argument('--init_seed', type=int, required=True)
     p_train.add_argument('--run_index', type=int, required=True)
@@ -247,7 +296,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_train.set_defaults(func=cmd_train)
 
     p_train_sup = sub.add_parser('train-supervised',
-                                  help='Supervised-Training auf einem materialisierten Split (T17)')
+                                  help='Supervised-Training auf einem materialisierten Split')
     p_train_sup.add_argument('--split_dir', required=True, type=str)
     p_train_sup.add_argument('--init_seed', type=int, required=True)
     p_train_sup.add_argument('--run_index', type=int, required=True)
@@ -270,6 +319,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(args_list=None) -> None:
+    """Parst die CLI-Argumente und ruft das zugehörige Subkommando auf.
+
+    Parameters
+    ----------
+    args_list : list of str or None, optional
+        Argumentliste für Tests; None liest sys.argv.
+    """
     parser = build_parser()
     args = parser.parse_args(args_list)
     args.func(args)

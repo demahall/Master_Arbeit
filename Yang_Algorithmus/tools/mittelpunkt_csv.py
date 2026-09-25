@@ -20,7 +20,7 @@ CSV-Spalten:
     frame_nr      Vorzeichenbehafteter Frame-Index (aus Dateiname; negativ = vor Trigger)
     x_center      Mittelpunkt x [Original-px, 0–1024]
     y_center      Mittelpunkt y [Original-px, 0–1024]
-    inference_ms  Forward-Pass + Kreisfit pro Bild [ms] (exkl. Preprocessing/Resize)
+    inference_ms  Forward-Pass + Ellipsenfit pro Bild [ms] (exkl. Preprocessing/Resize)
 """
 
 from __future__ import annotations
@@ -293,7 +293,7 @@ def run_inference(
             infer_ms_per_img = (time.perf_counter() - t0) * 1000.0 / B
 
             # Pro Bild: Ellipsenfit + Koordinaten-Rückskalierung
-            # inference_ms = Forward-Pass (infer_ms_per_img) + Kreisfit (centroid_ms).
+            # inference_ms = Forward-Pass (infer_ms_per_img) + Ellipsenfit (centroid_ms).
             for i in range(B):
                 image_id = image_ids[i]
                 frame_nr = _parse_frame_nr(image_id)
@@ -508,7 +508,7 @@ def main(args_list=None) -> None:
     if not checkpoint_path.exists():
         raise FileNotFoundError(
             f"Checkpoint nicht gefunden: {checkpoint_path}\n"
-            f"Modell zuerst trainieren: python Yang_Algorithmus/run.py"
+            f"Modell zuerst trainieren: python run_mixed_apmt.py train / train-supervised"
         )
 
     # ── Aufnahme-Ordner: --recording oder Dialog ──────────────────────────

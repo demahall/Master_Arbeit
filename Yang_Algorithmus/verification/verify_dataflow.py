@@ -602,63 +602,6 @@ with tempfile.TemporaryDirectory() as _tmp:
     )
 
 # ============================================================================
-print("\n[S7] eval_mode: validate_apmt_preconditions")
-# ============================================================================
-
-from Yang_Algorithmus.run import validate_apmt_preconditions
-
-with tempfile.TemporaryDirectory() as _tmp:
-    tmp = Path(_tmp)
-
-    def _make_rec_with_mat(base, name):
-        d = base / name
-        eval_dir = d / 'Evaluation' / 'Data'
-        eval_dir.mkdir(parents=True)
-        (eval_dir / 'evalParam.mat').write_bytes(b'')
-        return d
-
-    src_dir = _make_rec_with_mat(tmp, 'src_rec')
-    tgt_with_mat = _make_rec_with_mat(tmp, 'tgt_with_mat')
-    tgt_no_mat   = tmp / 'tgt_no_mat'
-    tgt_no_mat.mkdir()
-
-    # Test A: Source .mat fehlt -> SystemExit
-    src_no_mat = tmp / 'src_no_mat'
-    src_no_mat.mkdir()
-    cfg_v = TrainConfig(mode='apmt', source_recording='s', target_recording='t')
-    exited = False
-    try:
-        validate_apmt_preconditions(src_no_mat, tgt_no_mat, cfg_v,
-                                    mask_root=tmp / 'masks')
-    except SystemExit:
-        exited = True
-    check(
-        "S7.1: Fehlendes source .mat -> SystemExit (kein GPU-Zugriff)",
-        exited,
-        "SystemExit korrekt ausgeloest",
-    )
-
-    # Test B: Source .mat vorhanden, Target .mat fehlt -> qualitative
-    cfg_b = TrainConfig(mode='apmt', source_recording='s', target_recording='t')
-    result_b = validate_apmt_preconditions(
-        src_dir, tgt_no_mat, cfg_b, mask_root=tmp / 'masks')
-    check(
-        "S7.2: Source .mat OK + fehlendes target .mat -> eval_mode='qualitative'",
-        result_b == 'qualitative' and cfg_b.eval_mode == 'qualitative',
-        f"result={result_b!r}  cfg.eval_mode={cfg_b.eval_mode!r}",
-    )
-
-    # Test C: Beide .mat vorhanden -> quantitative
-    cfg_c = TrainConfig(mode='apmt', source_recording='s', target_recording='t')
-    result_c = validate_apmt_preconditions(
-        src_dir, tgt_with_mat, cfg_c, mask_root=tmp / 'masks')
-    check(
-        "S7.3: Beide .mat vorhanden -> eval_mode='quantitative'",
-        result_c == 'quantitative' and cfg_c.eval_mode == 'quantitative',
-        f"result={result_c!r}  cfg.eval_mode={cfg_c.eval_mode!r}",
-    )
-
-# ============================================================================
 print()
 print("=" * 70)
 n_total = N_PASS + N_FAIL

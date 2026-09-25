@@ -24,204 +24,82 @@ Baseline (Holland ground truth vs. Ouellet vs. Yang, as-is) ist validiert und mi
 
 **Open TODOs (priority order):**
 - [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline). ✅ D-1 Fehlerkarte erledigt (01.07.2026) – `diagnostics/error_map.py`.
-- [x] **DEFERRED (bis Christiane)** ✅ Erledigt (30.07.2026) – APMT-Code ist implementiert (Yang-Reproduktion T1–T10, Mixed-Ansatz T11–T18) und die Baseline ist mit Christiane abgestimmt. Der zugehörige Do-NOT-Block „Phase 7 vor Baseline-Validierung" wurde aufgehoben (siehe Do NOT-Sektion) und die „Current Phase"-Beschreibung aktualisiert.
- - [ ] V6 - **Kontaktstellenanalyse (DEFERRED)** – Winkelabhängige Fehleranalyse Ouellet vs. Holland aus Ellipsenparametern; nach Zwischenkolloquium
-- [x] **BASE_TIF_DIR zeigt auf nicht mehr existierenden Pfad** ✅ Erledigt (30.07.2026) – `paths.py:BASE_TIF_DIR` zeigte auf `Ausgewertete_Bilder/GMNS_mit ZhouWerten`, das seit der T11-Vorbereitung nicht mehr existiert (Aufnahme-Ordner liegen flach direkt unter `Ausgewertete_Bilder/`). Fix: `BASE_TIF_DIR = BASE_DIR / "Ausgewertete_Bilder"` (identisch zu `AUFNAHMEN_DIR`, das jetzt als Alias auf `BASE_TIF_DIR` definiert ist statt einen zweiten Literal-Pfad zu pflegen). Verifiziert: alle 7 `RECORDINGS[x]['path']`/`mat_path` lösen wieder korrekt auf (`Evaluation/Data`-Struktur pro A–G-Ordner war unverändert vorhanden, kein weiterer Code-Fix nötig), volle Test-Suite (106 Tests) grün. Auch stale Doku-Referenzen auf den alten Pfad bereinigt (`Key Configuration`-Tabelle, `diagnose_teacher.py`-Docstring/-Usage-Beispiel).
-- [x] **CLAUDE.md Directory Structure/Data Flow veraltet** ✅ Erledigt (30.07.2026) – Directory Structure um `build_registry.py`, `validate_mat.py`, `datensplit.py`, `run_apmt_eval.py`, `run_mixed_apmt.py`, `Validierung/validierung.py`, `Yang_Algorithmus/tools/build_target_test_manifests.py`, `MaterializedSplitDataset` (dataset.py) und `mask_to_center()`/`batch_centroid_deviation()` (evaluate.py) ergänzt; neue Data-Flow-Sektion „Mixed-Ansatz Split-Kontrakt (T11–T18)" hinzugefügt.
-- [ ] **Mixed-Ansatz: reale Trainingsläufe stehen noch aus** (29./30.07.2026) – T11-T18 haben die komplette Infrastruktur gebaut (Registry → Validierung → Split-Strategien → Training auf Split-Kontrakt → Monitoring → Auswertung), aber noch keinen echten Checkpoint erzeugt. `run_mixed_apmt.py materialize` + `train --init_seed 1/2 --patience 30` sind vorbereitet und sollen als nächstes laufen (Split: 10 Source/120 Target/5 Val pro Ordner, 9 valide Ordner).
+- [ ] **K1-Ergebnisse nach ConvexHull-Fix neu evaluieren** (30.07.2026, aus DD#6-Revision) – Die Umstellung von ConvexHull auf Raw Contour in `centroid.extract_ring_contour()` invalidiert ALLE bestehenden K1-Ergebnisse (Supervised + APMT, alle Aufnahmen) — die Zentroid-Extraktion liefert seither andere Werte. Betroffen: alle bereits erzeugten `{aufnahme}_{method}_run_{k}.csv`/`yang_eval_summary*.csv`/`yang_bewertungsmatrix*.csv`. Re-Run via `Validierung/run_yang_eval.py --run_index 1/2/3` (B5-Pfad) und/oder `run_apmt_eval.py` (Mixed-Ansatz-Pfad, T18/T19) für alle bereits trainierten Checkpoints, dann `Validierung/aggregate_yang.py` neu. **Stand 02.08.2026:** ✅ Mixed-Ansatz **run1** neu evaluiert (`run_apmt_eval.py`, `Mixed_Ansatz/split_seed42/yang_eval_summary_apmt_run1.csv`, inkl. korrektem symmetrischem Boundary-IoU nach T20). **Noch offen:** Mixed-Ansatz **run2_seed2** (Checkpoint da, keine Eval-CSV) sowie die Transfer-/Supervised-Läufe A–G (`yang_eval_summary_run{1,2,3}.csv` noch vom 17.07.2026, pre-ConvexHull, ohne `boundary_iou`). **T20-Kopplung:** Der symmetrische Boundary-Streifen (`evaluate._boundary_band()` dilate XOR erode statt inner-only) fließt über denselben Import automatisch in jeden künftigen Re-Run — KEINE Vergleiche alter (inner-only) ↔ neuer (symmetrischer) Boundary-IoU-Werte.
+
+**ToDos - Aufräumen (Fokus nur noch Mixed-Ansatz)**
+- [ ] **Transfer-/Baseline-Code stilllegen** (User-Entscheidung 03.08.2026: nur noch Mixed-Ansatz; Supervised-from-scratch-Baseline B3 **auch weg**; 3-Methoden-Vergleichsplots **behalten**). Analyse in dieser Session, noch NICHTS geändert. **(a) Sicher entfernen (ganze Dateien):** `Yang_Algorithmus/run.py` (+ `Yang_Algorithmus/tests/test_run.py`), `Yang_Algorithmus/tools/{build_target_test_manifests,diagnose_teacher,analyze_apmt_adaptation,analyze_inference_ellipsefit,analyze_apmt_supervised_metrik,debug_teacher_heatmap}.py`, `Yang_Algorithmus/tools/confirm_crop_all.py` (erst NACH final stehendem `crop_config.json` — Mixed liest den globalen Default weiter). **(b) Transfer-only Funktionen ausbauen (Modul bleibt):** `datensplit.{split_transfer,compute_target_test_manifest}`; `paths.get_transfer_output_dir`; `training_apmt.{build_source_train_loader,build_target_val_loader,select_frames,select_target_split,assert_disjoint_train_val}` (nur `split_dir is None`-Zweig; `APMTTrainer`/`_build_loaders_from_split` bleiben); `dataset.{split_dataset,get_dataloaders}` (Source-Legacy-Split; `CageBearingDataset`/`MaterializedSplitDataset`/`UnlabeledCageDataset` bleiben). Ggf. betroffene Tests (`test_training_apmt.py`, `test_dataset.py`) mit ausbauen. **(c) Bleibt nötig wg. „Plots behalten":** `Validierung/validierung_drei_methoden.py` + `Validierung/plot_results.py` und deren Abhängigkeit `Yang_Algorithmus/tools/mittelpunkt_csv.py` (Modul + `_get_test_split_frames`/`_get_target_test_split_frames`, via `get_canonical_test_fnrs`). **(d) NOCH ZU ENTSCHEIDEN:** `Validierung/run_yang_eval.py` + `Validierung/aggregate_yang.py` (+ `Validierung/tests/test_aggregate_yang.py`) sind die EINZIGEN Erzeuger der `plot_results.py`-Eingaben (`yang_bewertungsmatrix.csv`, `yang_eval_run{k}_perframe.csv`) → stilllegen falls Baseline-Bewertungsmatrix eingefroren (CSVs final vorhanden, `plot_results.py` rendert daraus), sonst behalten. **Nicht anfassen:** Ouellet (`Ouellet_Algorithmus/`, `validierung_holland_ouellet.py`, `aggregate_ouellet.py`), Mixed-Kette, Shared (`paths.py`, `mat_loader/*`, `crop_selector.py`, `mask_generator.py`, `model.py`, `evaluate.py`, `centroid.py`, `training_utils.py`, `visualisierung.py`).
 
 **ToDOs - Post Processing**
-- [x] **ConvexHull durch Raw Contour ersetzen (Postprocessing)** ✅ Erledigt (30.07.2026) – `centroid.extract_ring_contour()` nutzt jetzt `max(contours, key=cv2.contourArea)` direkt statt `cv2.convexHull()`; DD#6 aktualisiert; `Yang_Algorithmus/tests/test_centroid.py` neu (5 Tests). **Alle bestehenden K1-Ergebnisse sind invalidiert und müssen neu evaluiert werden.**
-- [x] **Boundary IoU in Test-Eval integrieren** ✅ Erledigt (30.07.2026) – `fill_outer_contour()`/`boundary_iou()` in evaluate.py, in `evaluate_recording_cross_domain()` eingehängt (neue Spalten `boundary_iou`/`single_contour` in der per-Frame-CSV, `inference_ms` unverändert), DD#70. `Yang_Algorithmus/tests/test_evaluate_boundary_iou.py` neu (7 Tests).
-- [x] **centroid_dev_std in Aggregation** ✅ Erledigt (30.07.2026) – centroid_dev_std existierte in beiden Skripten bereits (unter leicht anderem Namen, siehe DD#71); tatsächlich neu ergänzt: `boundary_iou_avg` in `aggregate_yang.py` (aus per-Frame-CSV, DD#70) und `aggregate_ouellet.py` (Schema-Konsistenz, aktuell leer mangels Quelldaten). Tests: `Validierung/tests/test_aggregate_yang.py`, `Validierung/tests/test_aggregate_ouellet.py`.
-- [x] **Full-Recording Eval-Modus** ✅ Erledigt (30.07.2026) – neues Skript `Yang_Algorithmus/tools/eval_full_recording.py` (DD#72), wiederverwendet `mittelpunkt_csv.py`s Inferenz-Infrastruktur, Dateiname endet auf `_full.csv`. Test: `Yang_Algorithmus/tests/test_eval_full_recording.py` (4 Tests).
-- [ ] aggregate_yang.py Kontaminationsschutz — Glob-Pattern so anpassen, dass _full-CSVs nicht in die K1-Aggregation einfließen.
-- [ ] Orbit-Plot-Skript erstellen — Eigenständiges Skript: eine Aufnahme pro Aufruf, Farbverlauf über frame_nr, Holland neutral in Grau.
+- [ ] **Monitoring-Abweichung in 1024-px statt 512** (Cross-Check tex, 02.08.2026) – `batch_centroid_deviation()` (DD#66) vergleicht Pred-/GT-Centroid aktuell beide im 512-Space. **Soll:** Pred-Centroid@512 via `_centroid_512_to_1024()` (crop-Faktor) auf 1024 hochskalieren und mit Holland `cage_outer`@1024 (DD#34, direkt aus .mat, NICHT auf 512 runterskaliert) vergleichen; `CentroidDev_val` in **1024-px** loggen (KEINE mm-Umrechnung – Mixed-Val mischt Aufnahmen mit unterschiedlichem `UmrechenfaktorPx2mm`; mm-Umrechnung erfolgt manuell nachgelagert). Plumbing: einmalig beim Val-Loader-Aufbau ein `{(kurz_id, frame_nr) → (cx_1024, cy_1024)}`-Dict aus den .mat vorberechnen (eine Ladung je Aufnahme, nicht pro Batch); `crop_config` ist im Val-Loop bereits vorhanden. Betroffen: `evaluate.batch_centroid_deviation`, `training.validate_one_epoch`, `training_apmt._validate_model`. Nutzen: Monitoring-GT dann identisch zur berichteten Eval-Metrik (Holland `cage_outer`@1024) → konsistente Zahlen Training-Monitoring ↔ Endauswertung.
+
+**ToDOs - Ouellet Abbildung**
+
+- [ ] Neues Skript plot_ouellet_abbildungen.py anlegen mit Grundstruktur (Imports, Pfade, Aufnahmen-Auswahl)
+- [ ] Abbildung 1: Boxplot der Per-Frame-Centroid-Abweichung pro Aufnahme — Berechnungslogik aus plot_results.py übernehmen
+- [ ] Abbildung 2: 2×2-Panel (Gradient-Heatmap + Residuum, beste vs. schlechteste Aufnahme) — Berechnungslogik aus Visualisierung.visualisierung_test extrahieren, Wrapper-Ansatz
+- [ ] Abbildung 3: Orbit-Plot Holland vs. Ouellet für schlechteste Aufnahme — Logik aus plot_results.py übernehmen, auf zwei Methoden reduzieren
+Alle drei Abbildungen als SVG unter _ERGEBNISSE_DIR speichern
 
 ---
+### Problem
+Kapitel 4.4 benötigt drei Abbildungen zur Ouellet-Evaluierung.
+Daten und Berechnungslogik existieren verteilt in plot_results.py,
+aggregate_ouellet.py und Visualisierung.visualisierung_test.
+Es fehlt ein dediziertes Skript, das die drei Thesis-Abbildungen
+reproduzierbar erzeugt.
 
-### ConvexHull durch Raw Contour ersetzen (Postprocessing) — ERLEDIGT 30.07.2026
-Problem: centroid.extract_centroid_from_mask() verwendet cv2.convexHull()
-    auf der RETR_EXTERNAL-Kontur vor dem Ellipsenfit. Die konvexe
-    Hülle erzeugt einen systematischen Auswärts-Bias (False Positives
-    werden voll mitgenommen, Einbuchtungen überbrückt). Bei guter
-    Segmentierung (IoU >95%) ist dieser Bias die dominante
-    Fehlerquelle statt Schutzmaßnahme.
-Task:
-1. In centroid.extract_centroid_from_mask():
-    - cv2.convexHull()-Aufruf entfernen
-    - Größte Kontur aus cv2.findContours(RETR_EXTERNAL,
-    CHAIN_APPROX_NONE) direkt an cv2.fitEllipseDirect übergeben
-    - Konturauswahl: max(contours, key=cv2.contourArea)
-    (bereits vorhanden, nur Hull-Schritt entfällt)
-    - Mindestpunktzahl für fitEllipseDirect (>=5) als Guard
-    beibehalten
-2. Degenerate Fälle: Verhalten unverändert — leere Maske /
-    keine Kontur → (None, None), konsistent zu mask_to_center()
-3. DD#6 in CLAUDE.md aktualisieren: "äußere Kontur direkt
-    (ohne ConvexHull)" statt "ConvexHull → fitEllipseDirect"
-4. WICHTIG: Alle bestehenden K1-Ergebnisse werden durch diese
-    Änderung invalidiert. Nach Implementierung müssen alle
-    Evaluationen (Supervised + APMT, alle Aufnahmen) neu
-    durchlaufen werden.
-Affected files: Yang_Algorithmus/centroid.py,
-    CLAUDE.md (DD#6 Formulierung)
-Test: Synthetischer Test — perfekte Ringmaske: Ergebnis identisch
-    zu ConvexHull-Variante (konvexe Kontur, Hull ist No-Op).
-    Ringmaske mit 1px-Einbuchtung: Raw Contour liefert leicht
-    anderen Zentroid als ConvexHull (Bias-Differenz messbar).
-    Ringmaske mit 1px-Vorsprung: Raw Contour Zentroid näher
-    am wahren Zentrum als ConvexHull-Variante.
-    
----
+### Task 1 — Grundstruktur
+- Neues Skript plot_ouellet_abbildungen.py anlegen
+- Imports: matplotlib, numpy, pandas, pathlib, scipy.io (für .mat)
+- Pfade: _ERGEBNISSE_DIR = BASE_DIR / "Output_Data" / "Ergebnisse"
+- Hilfsfunktion: beste/schlechteste Aufnahme aus
+  ouellet_bewertungsmatrix.csv ermitteln (Kriterium: centroid_dev_mm_avg,
+  niedrigster = beste, höchster = schlechteste)
 
-### Boundary IoU in Test-Eval integrieren — ERLEDIGT 30.07.2026
-Problem: Region-IoU kann Kontur-Wackeln verdecken, das über den
-      Ellipsenfit die Zentroid-Präzision beeinflusst. Boundary IoU
-      (d=1px) diagnostiziert gezielt die Außenkontur-Qualität.
-Task:
-  1. Neue Hilfsfunktion in evaluate.py:
-     fill_outer_contour(mask) -> filled_disc
-       - cv2.findContours(mask, RETR_EXTERNAL, CHAIN_APPROX_NONE)
-       - Größte Kontur auswählen (nach cv2.contourArea)
-       - cv2.drawContours(..., thickness=cv2.FILLED) -> gefüllte Scheibe
-       - Rückgabe: (filled_disc, n_contours)
-       - Degenerate Fälle (leere Maske / keine Kontur): return (None, 0)
-  2. Neue Funktion boundary_iou(pred_mask, gt_mask, d=1) -> (float, bool):
-       - Beide Masken via fill_outer_contour() zur Scheibe konvertieren
-       - Boundary-Streifen: morphologische Erosion (disk d=1px),
-         XOR mit Original -> 1px-Rand
-       - IoU nur auf den Boundary-Pixeln berechnen
-       - Rückgabe: (boundary_iou_value, single_contour_flag)
-       - single_contour: True wenn n_contours der Pred-Maske == 1,
-         False wenn > 1
-       - Degenerate (eine oder beide Masken None): return (NaN, False)
-  3. In evaluate_recording_cross_domain() einhängen:
-       - Pro Frame boundary_iou() aufrufen (nach argmax, vor/nach
-         Ellipsenfit — Reihenfolge egal, ist unabhängig)
-       - Neue Spalten in per-Frame B5-CSV: boundary_iou, single_contour
-       - DD#36-Zeitmessung (inference_ms) NICHT beeinflussen —
-         boundary_iou-Berechnung läuft außerhalb des gemessenen Blocks
-  4. Auflösung: 512×512 (Netzwerk-Output, konsistent zum Ellipsenfit)
-  5. GT-Symmetrie: Holland-Ringmaske wird identisch via
-     fill_outer_contour() behandelt — beide Seiten gleich
-Affected files: Yang_Algorithmus/evaluate.py
-Test: Synthetischer Test: perfekte Ringmaske vs. um 1px verschobene
-      Ringmaske -> boundary_iou < 1.0, single_contour=True.
-      Leere Maske -> (NaN, False). Fragmentierte Maske (2 Konturen)
-      -> single_contour=False, boundary_iou berechnet auf größter.
-      Bestehende inference_ms-Werte unverändert (Diff-Check).
+### Task 2 — Abbildung 1: Boxplot Centroid-Abweichung
+- Berechnungslogik aus plot_results.py übernehmen:
+  Per-Frame-Centroid-Abweichung in mm berechnen aus
+  {aufnahme}_ergebnisse.csv + Holland .mat (evalParam)
+- Boxplot: ein Box pro Aufnahme, horizontale Achse = Aufnahmen,
+  vertikale Achse = Centroid-Abweichung [mm]
+- Speichern als Ouellet_Abbildung_1.svg
 
----
+### Task 3 — Abbildung 2: 2×2-Panel Gradient + Residuum
+- Wrapper-Ansatz: Berechnungslogik aus
+  Visualisierung.visualisierung_test extrahieren
+  (show_gradient, show_residuals), NICHT die Funktionen
+  direkt aufrufen, sondern die Zwischenberechnungen
+  (Gradientenmagnitude-Array, Residuen-Array) nachbauen
+- Layout: fig, axes = plt.subplots(2, 2)
+  - axes[0,0]: Gradient-Heatmap, beste Aufnahme, Frame 1
+  - axes[0,1]: Residuum, beste Aufnahme, Frame 1
+  - axes[1,0]: Gradient-Heatmap, schlechteste Aufnahme, Frame 1
+  - axes[1,1]: Residuum, schlechteste Aufnahme, Frame 1
+- Colorbars, Beschriftungen, Titel wissenschaftlich gestalten
+- Speichern als Ouellet_Abbildung_2.svg
 
-### centroid_dev_std in Aggregation — ERLEDIGT 30.07.2026
-Problem: Aggregierte CSVs enthalten avg/min/max der Mittelpunkt-
-      abweichung, aber keine Streuung — die Präzision (nicht nur
-      Genauigkeit) ist für die Käfigorbit-Frage entscheidend.
-Task:
-  1. aggregate_yang.py: neue Spalte centroid_dev_std (np.std der
-     per-Frame centroid_dev_mm-Werte über alle Frames einer Aufnahme,
-     pro Run). Im 36-Spalten-Schema: centroid_dev_mm_std einfügen
-     (analog zu bestehenden _avg/_min/_max-Spalten).
-  2. aggregate_ouellet.py: analog centroid_dev_mm_std einfügen
-     (14-Spalten-Schema erweitern).
-  3. Neue Spalte boundary_iou_avg in beide Aggregations-Skripte
-     aufnehmen (Mittelwert der per-Frame boundary_iou-Werte,
-     NaN-Frames ignoriert).
-Affected files: Validierung/aggregate_yang.py,
-      Validierung/aggregate_ouellet.py
-Test: Aggregierte CSV enthält neue Spalten; Werte plausibel
-      (std > 0, boundary_iou_avg im Bereich [0, 1]).
+### Task 4 — Abbildung 3: Orbit-Vergleich
+- Orbit-Logik aus plot_results.py übernehmen, reduziert auf
+  Ouellet vs. Holland (Yang entfernen)
+- Aufnahme: schlechteste (identisch mit Abbildung 2 unten)
+- Daten: x_center, y_center aus {aufnahme}_ergebnisse.csv (Ouellet)
+  und evalParam.mat (Holland), alle Frames
+- Holland blau, Ouellet rot
+- Speichern als Ouellet_Abbildung_3.svg
 
----
+### Affected files
+- NEU: plot_ouellet_abbildungen.py
+- LESEN (nicht ändern): plot_results.py, aggregate_ouellet.py,
+  Visualisierung/visualisierung_test.py, ouellet_bewertungsmatrix.csv,
+  {aufnahme}_ergebnisse.csv, evalParam.mat
 
-### Full-Recording Eval-Modus (Orbit-Daten) — ERLEDIGT 30.07.2026
-Problem: Bestehende Test-Eval-CSVs decken nur den Test-Split ab
-      (~250 Frames). Für qualitative Käfigorbit-Visualisierungen
-      (stabil/Rasseln/Tickling) werden alle validen Frames benötigt.
-Task:
-  1. Neues Skript oder Erweiterung des APMT-Eval-Runners (T18):
-     --full-recording Flag (oder eigenständiges Skript, z.B.
-     eval_full_recording.py)
-  2. CLI-Argumente:
-     - --checkpoint: voller Pfad zum best_model.pt (Teacher)
-     - --recording: Aufnahme-Buchstabe (A–G, via RECORDING_LETTERS)
-     - --output-dir: Zielverzeichnis für CSV
-  3. Ablauf:
-     - Alle validen Frames der Aufnahme laden (metadata.csv,
-       flag='OK', KEIN Split — alle Frames)
-     - Teacher-Modell laden, Inferenz auf 512×512
-     - argmax → fill_outer_contour() → cv2.fitEllipseDirect → Zentroid
-     - CSV-Output: frame_nr, x_center, y_center, inference_ms
-     - Dateiname: {Aufnahme}_{method}_run_{run_index}_full.csv
-       (Suffix _full ist Pflicht)
-  4. Kein K1-Vergleich, kein Holland-Join — reine Vorhersagedaten
-Affected files: neues Skript (z.B. Yang_Algorithmus/eval_full_recording.py
-      oder Validierung/eval_full_recording.py), Yang_Algorithmus/evaluate.py
-      (Import fill_outer_contour, mask_to_center)
-Test: CSV enthält alle flag='OK'-Frames der Aufnahme (nicht nur
-      Test-Split); Dateiname endet auf _full.csv; Frameanzahl
-      stimmt mit metadata.csv flag='OK'-Count überein.
-
----
-
-### aggregate_yang.py Kontaminationsschutz
-Problem: _full-CSVs dürfen nicht in die K1-Aggregation einfließen,
-      da sie alle Frames enthalten (inkl. Train/Val).
-Task:
-  1. Glob-Pattern in aggregate_yang.py prüfen und sicherstellen,
-     dass *_full.csv explizit ausgeschlossen wird.
-  2. Konkret: nach dem Glob ein Filter
-     [f for f in files if not f.stem.endswith('_full')]
-     oder äquivalent.
-  3. Kommentar im Code: warum _full ausgeschlossen wird.
-Affected files: Validierung/aggregate_yang.py
-Test: _full.csv in Ergebnis-Ordner legen, aggregate_yang.py
-      laufen lassen → CSV wird ignoriert, Aggregation unverändert.
-
----
-
-### Orbit-Plot-Skript erstellen
-Problem: Qualitative Visualisierung des Käfigverhaltens je Aufnahme
-      benötigt zeitaufgelöste Orbit-Darstellung (Teacher vs. Holland).
-Task:
-  1. Neues Skript: Validierung/plot_orbit.py (eigenständig,
-     NICHT in plot_results.py integrieren)
-  2. CLI-Argumente:
-     - --recording: Aufnahme-Buchstabe (A–G)
-     - --yang-csv: Pfad zur _full.csv (Teacher-Vorhersage)
-     - --mat-file: Pfad zur evalParam.mat (Holland-Referenz)
-     - --output: Output-Pfad für SVG/PNG
-  3. Plot-Spezifikation:
-     - Scatterplot: x = x_center, y = y_center (px, 512er-Koordinaten)
-     - Teacher-Punkte: Farbverlauf über frame_nr (-1500 → +1500),
-       Colormap z.B. viridis, Colorbar mit Frame-Achse
-     - Holland-Punkte: einheitlich grau, alpha ~0.3, als Referenz
-     - Lagerzentrum: großer schwarzer Marker (aus .mat,
-       x_bearing_center / y_bearing_center)
-     - Legende: "Teacher (Mixed)" / "Referenz (Holland)"
-     - Kein Titel (konsistent mit Plot 1–3)
-     - Keine Verbindungslinien
-  4. Holland-Frames: alle validen Frames aus EvalParams
-     (nicht nur Test-Split — konsistent zu Option B)
-Affected files: neues Skript Validierung/plot_orbit.py
-Test: Output-SVG zeigt Farbverlauf (visuell prüfen);
-      Colorbar vorhanden; Holland in Grau; Lagerzentrum-Marker
-      sichtbar und größer als Scatter-Punkte.
-
-### V6 – Kontaktstellenanalyse (DEFERRED – nach Zwischenkolloquium)
-
-**Problem:** Ouellet liefert vollständige Ellipsenparameter (a, b, θ), Holland ebenso. Aus der winkelabhängigen Abstandsfunktion zwischen beiden Ellipsen könnte abgeleitet werden, ob systematische Fehler an bestimmten Winkelpositionen auftreten (z.B. an der Fase, bei Okklusionen). Ursprünglich nur für Ouellet vorgesehen (Yang hatte Kreisfit) — seit DD#6 liefert auch Yang vollständige Ellipsenparameter (a, b, angle_deg) über `cv2.fitEllipseDirect`, Scope-Erweiterung auf Yang bei Umsetzung neu bewerten.
-
-**Task:**
-- Pro Frame: Ouellet-Ellipse und Holland-Ellipse als parametrische Kurven abtasten (φ ∈ [0, 2π], z.B. 360 Punkte)
-- Abstand als Funktion von φ berechnen
-- Über Frames aggregieren: mittlerer Abstand(φ) → zeigt systematische Schwachstellen
-- Visualisierung: Polarplot oder linearer Plot (φ vs. Abstand)
-
-**Affected files:** neues Skript (TBD), Inputs: Ouellet `ergebnisse.csv` + Holland `.mat`
-
-**Test:** Deferred — Kriterien bei Implementierung definieren.
+### Test
+- Skript läuft ohne Fehler durch
+- Drei SVG-Dateien werden unter _ERGEBNISSE_DIR erzeugt
+- Boxplot zeigt eine Box pro Aufnahme mit sinnvollen Werten
+- 2×2-Panel zeigt vier unterscheidbare Subplots mit Colorbars
+- Orbit-Plot zeigt zwei Bahnkurven (blau/rot) mit erkennbarem
+  Unterschied
 
 ---
 
@@ -235,6 +113,9 @@ almahalli_thesis/
 ├── datensplit.py                    # T14/T15: Strategy-Pattern Split-Erzeugung – split_transfer() (bit-identisch zu T10), split_mixed() (4-Wege-Split pro validem Ordner), compute_target_test_manifest(), materialize()/write_manifest() (DD#64/#65)
 ├── run_apmt_eval.py                 # T18: Eval-Runner für den materialisierten Split-Kontrakt (Pendant zu Validierung/run_yang_eval.py, aber GT frisch aus .mat statt aus MASK_DIR-Dateien, DD#68)
 ├── run_mixed_apmt.py                # T-Mixed: Launcher `materialize`/`train`/`train-supervised` für den Split-Kontrakt, additiv zu Yang_Algorithmus/run.py (DD#69)
+├── tests/                            # Unit tests für Root-Level-Skripte (nicht in einem Package), T19
+│   ├── __init__.py
+│   └── test_run_apmt_eval.py        # Unit tests: Boundary-IoU-Werte vs. manueller boundary_iou()-Aufruf, --recording-Filter (DD#75, 3 Tests)
 ├── mat_loader/
 │   ├── __init__.py                 # Re-exports EvalParams + frame_alignment public API
 │   ├── mat_loader.py               # HDF5/MATLAB .mat reader (shared)
@@ -281,7 +162,8 @@ almahalli_thesis/
 │   │   ├── test_mittelpunkt_csv.py # Unit tests: _load_model_from_checkpoint APMT + supervised
 │   │   ├── test_centroid.py        # Unit tests: extract_ring_contour ohne ConvexHull (DD#6, 5 Tests)
 │   │   ├── test_evaluate_boundary_iou.py # Unit tests: fill_outer_contour()/boundary_iou() (DD#70, 7 Tests)
-│   │   └── test_eval_full_recording.py   # Unit tests: eval_full_recording.py (DD#72, 4 Tests)
+│   │   ├── test_eval_full_recording.py   # Unit tests: eval_full_recording.py (DD#72, 4 Tests)
+│   │   └── test_evaluate_summary_schema.py # Unit tests: SUMMARY_COLS/append_summary_row() Schema-Guard (T19, DD#75, 3 Tests)
 │   └── verification/
 │       ├── __init__.py
 │       ├── verify_algorithm1.py    # Verifikation Algorithm 1 (16 Checks, synthet. Daten, T-APMT-14)
@@ -313,10 +195,12 @@ almahalli_thesis/
     ├── aggregate_ouellet.py             # Aggregation Ouellet-Ergebnisse → ouellet_bewertungsmatrix.csv (deterministisch, kein Multi-Run)
     ├── plot_results.py                  # Ergebnisvisualisierung Yang vs. Ouellet vs. Holland (liest _apmt-Tag noch nicht, DD#43)
     ├── validierung.py                   # T18: Delta Supervised vs. APMT pro kurz_id – liest zwei run_apmt_eval.py-Summary-CSVs (--method sup/apmt) desselben Split-Ordners, berechnet delta_iou/delta_centroid_dev_px/mm
+    ├── plot_orbit.py                    # Käfigorbit-Visualisierung (DD#74): eigenständig, ein Aufruf pro Aufnahme, Teacher (_full.csv) vs. Holland (EvalParams), 1024-Original-px
     └── tests/
         ├── __init__.py
-        ├── test_aggregate_yang.py    # Unit tests: boundary_iou_avg-Aggregation aus per-Frame-CSV (DD#71, 2 Tests)
-        └── test_aggregate_ouellet.py # Unit tests: boundary_iou_avg-Spalte, EvalParams/frame_alignment gemockt (DD#71, 3 Tests)
+        ├── test_aggregate_yang.py    # Unit tests: boundary_iou_avg-Aggregation aus per-Frame-CSV + Kontaminationsschutz (DD#71/#73, 3 Tests)
+        ├── test_aggregate_ouellet.py # Unit tests: boundary_iou_avg-Spalte, EvalParams/frame_alignment gemockt (DD#71, 3 Tests)
+        └── test_plot_orbit.py        # Unit tests: CSV-Parsing, Holland-Punkte (gemockt), Colorbar/Legende/Marker-Größen (DD#74, 3 Tests)
 ```
 
 ---
@@ -827,15 +711,23 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 
 67. **`training.train(split_dir=...)` wechselt das Checkpoint-Kriterium auf Val-IoU (T17).** Im `split_dir`-Pfad wechselt das Kriterium von Val-Loss (Legacy-`tif_dir`-Pfad, unverändert) auf Val-IoU (`vl['iou'] > best_val_iou + cfg.min_delta`) — identisch zu `training_apmt.py`s Teacher-IoU-Kriterium (DD#51/56), damit die Supervised-vs-APMT-Ablation nicht durch unterschiedliche Selektionskriterien verzerrt wird. Checkpoints speichern seither zusätzlich `val_iou` neben `val_loss` (beide Pfade).
 
-68. **`run_apmt_eval.py` (T18) generiert GT-Maske und -Zentrum FRISCH aus der Holland-`.mat`; `evaluate.SUMMARY_COLS` bleibt unverändert.** Test-Rollen-Frames kommen aus `split_manifest.csv`. GT wird über `datensplit._load_holland_data()` + `mask_generator.generate_ring_mask()` erzeugt, NICHT aus vorhandenen `MASK_DIR/masks/`-Dateien gelesen — funktioniert dadurch identisch für alte (A–G, haben Masken) und neue (L, M, haben KEINE vorhandenen Masken) Aufnahmen. Bad-Frame-Filterung (`datensplit._filter_bad_frames()`, dieselbe Funktion wie T14) läuft VOR der Auswertung; ausgeschlossene Frames werden pro Ordner geloggt (Konsolenausgabe, keine neue CSV-Spalte). `evaluate.SUMMARY_COLS`/`append_summary_row()` (DD#49) bleiben bewusst UNVERÄNDERT (User-Entscheidung 29.07.2026: keine neuen Kennzahlen wie Median/Max) — die Verteilung lebt stattdessen in einer Per-Frame-CSV pro `kurz_id`. `Validierung/validierung.py` berechnet das Delta Supervised vs. APMT separat aus zwei bereits erzeugten Summary-CSVs (entkoppelt, kein Zwang zu einem gemeinsamen Aufruf).
+68. **`run_apmt_eval.py` (T18) generiert GT-Maske und -Zentrum FRISCH aus der Holland-`.mat`; `evaluate.SUMMARY_COLS` bleibt unverändert.** Test-Rollen-Frames kommen aus `split_manifest.csv`. GT wird über `datensplit._load_holland_data()` + `mask_generator.generate_ring_mask()` erzeugt, NICHT aus vorhandenen `MASK_DIR/masks/`-Dateien gelesen — funktioniert dadurch identisch für alte (A–G, haben Masken) und neue (L, M, haben KEINE vorhandenen Masken) Aufnahmen. Bad-Frame-Filterung (`datensplit._filter_bad_frames()`, dieselbe Funktion wie T14) läuft VOR der Auswertung; ausgeschlossene Frames werden pro Ordner geloggt (Konsolenausgabe, keine neue CSV-Spalte). `evaluate.SUMMARY_COLS`/`append_summary_row()` (DD#49) bleiben bewusst UNVERÄNDERT (User-Entscheidung 29.07.2026: keine neuen Kennzahlen wie Median/Max) — die Verteilung lebt stattdessen in einer Per-Frame-CSV pro `kurz_id`. **Überholt durch T19 (30.07.2026, DD#75):** `SUMMARY_COLS` wurde doch um `boundary_iou_avg` erweitert (Boundary IoU war zum Zeitpunkt von T18 noch nicht implementiert, siehe DD#70/#75) — inkl. Schema-Guard in `append_summary_row()`, damit ältere Summary-CSVs mit dem alten Schema nicht still einen Spaltenversatz bekommen. `Validierung/validierung.py` berechnet das Delta Supervised vs. APMT separat aus zwei bereits erzeugten Summary-CSVs (entkoppelt, kein Zwang zu einem gemeinsamen Aufruf).
 
 69. **`run_mixed_apmt.py` (30.07.2026) ist der Launcher für den Split-Kontrakt, additiv zu `run.py`.** Zwei Subkommandos: `materialize` (einmalig, `datensplit.split_mixed()`+`materialize()`) und `train` (`APMTTrainer.train(split_dir=...)`, T15). `run.py` selbst bleibt unverändert. Crop-Config: da Mixed Frames aus 9 Ordnern in einem Batch mischt, wird IMMER der globale Default aus `crop_config.json` verwendet (aufgelöst über eine beliebige valide Aufnahme, z.B. `get_aufnahme('A')` — liefert denselben Default, solange keine Override existiert). `n_iter` wird automatisch aus der tatsächlichen Source-Frame-Anzahl im materialisierten Split abgeleitet (`n_source_frames / batch_size`), NICHT aus `config.py`s Default (der war für 900/60 Source-Frames kalibriert). `--patience`-CLI-Default = 30 (abweichend von `TrainConfig`s eigenem Default 500, der laut DD#40-Kontext faktisch deaktiviert ist) — explizite User-Entscheidung (29./30.07.2026), damit reale Läufe bei Plateau tatsächlich vorzeitig stoppen.
 
-70. **Boundary IoU (`evaluate.py::fill_outer_contour()` + `boundary_iou()`, 30.07.2026) ergänzt die Region-IoU um eine gezielte Außenkontur-Diagnostik.** Region-IoU kann Kontur-Wackeln verdecken, das über den Ellipsenfit die Zentroid-Präzision beeinflusst. `fill_outer_contour(mask) -> (filled_disc, n_contours)` nutzt dieselbe Konturauswahl wie `centroid.extract_ring_contour()` (DD#6: größte `RETR_EXTERNAL`-Kontur, kein ConvexHull), aber als gefüllte Fläche statt Punktwolke; degenerate Fall (leere Maske/keine Kontur) → `(None, 0)`. `boundary_iou(pred_mask, gt_mask, d=1) -> (float, bool)` konvertiert beide Masken via `fill_outer_contour()` zur Scheibe (GT-Symmetrie: Holland-Ringmaske identisch behandelt wie Vorhersage), bildet je Seite den Boundary-Streifen (morphologische Erosion mit disk `d`, XOR mit Original) und berechnet IoU ausschließlich zwischen diesen beiden Streifen (Definition nach Cheng et al. 2021); `single_contour` = `True` wenn die Vorhersage-Maske genau eine Kontur hat (`False` bei Fragmentierung); degenerate Fälle (eine oder beide Masken ohne Kontur) → `(NaN, False)`. In `evaluate_recording_cross_domain()` eingehängt: pro Frame nach dem DD#36-Zeitmessblock (t0..t_fit) aufgerufen — beeinflusst `inference_ms` nicht — und als neue Spalten `boundary_iou`/`single_contour` in die per-Frame-CSV geschrieben (Auflösung 512×512, konsistent zum Ellipsenfit). Test: `Yang_Algorithmus/tests/test_evaluate_boundary_iou.py` (7 Tests: leere Maske, Einzel-/Mehrfachkontur, verschobene vs. identische Ringmaske, fragmentierte Vorhersage — Blob wird bei der Berechnung ignoriert und liefert denselben Wert wie ohne Blob).
+70. **Boundary IoU (`evaluate.py::fill_outer_contour()` + `boundary_iou()`, 30.07.2026) ergänzt die Region-IoU um eine gezielte Außenkontur-Diagnostik.** Region-IoU kann Kontur-Wackeln verdecken, das über den Ellipsenfit die Zentroid-Präzision beeinflusst. `fill_outer_contour(mask) -> (filled_disc, n_contours)` nutzt dieselbe Konturauswahl wie `centroid.extract_ring_contour()` (DD#6: größte `RETR_EXTERNAL`-Kontur, kein ConvexHull), aber als gefüllte Fläche statt Punktwolke; degenerate Fall (leere Maske/keine Kontur) → `(None, 0)`. `boundary_iou(pred_mask, gt_mask, d=1) -> (float, bool)` konvertiert beide Masken via `fill_outer_contour()` zur Scheibe (GT-Symmetrie: Holland-Ringmaske identisch behandelt wie Vorhersage), bildet je Seite den symmetrischen Boundary-Streifen (`_boundary_band(filled, d)`, Modul-Funktion in `evaluate.py`: morphologische **Dilation XOR Erosion** mit disk `d` → je `d` Pixel nach innen UND außen um die Konturlinie, bei `d=1` Gesamtbreite 2 px; **revidiert 02.08.2026 durch T20**, siehe unten) und berechnet IoU ausschließlich zwischen diesen beiden Streifen (Definition A_d nach Cheng et al. 2021, beidseitig); `single_contour` = `True` wenn die Vorhersage-Maske genau eine Kontur hat (`False` bei Fragmentierung); degenerate Fälle (eine oder beide Masken ohne Kontur) → `(NaN, False)`. In `evaluate_recording_cross_domain()` eingehängt: pro Frame nach dem DD#36-Zeitmessblock (t0..t_fit) aufgerufen — beeinflusst `inference_ms` nicht — und als neue Spalten `boundary_iou`/`single_contour` in die per-Frame-CSV geschrieben (Auflösung 512×512, konsistent zum Ellipsenfit; **`single_contour` per-Frame supersediert 03.08.2026 durch DD#76** → nur noch `single_contour_pct` in der Summary). Test: `Yang_Algorithmus/tests/test_evaluate_boundary_iou.py` (8 Tests: leere Maske, Einzel-/Mehrfachkontur, verschobene vs. identische Ringmaske, fragmentierte Vorhersage — Blob wird bei der Berechnung ignoriert und liefert denselben Wert wie ohne Blob — plus symmetrischer Streifen enthält Pixel innerhalb UND außerhalb der Kontur). **Revision T20 (02.08.2026):** `_boundary_band()` war ursprünglich inner-only implementiert (nested `filled XOR erode`, nur `d` Pixel nach innen) — das entsprach NICHT Cheng et al. 2021 (A_d beidseitig). Fix: Funktion auf Modulebene gezogen und auf `dilate XOR erode` (symmetrisch) umgestellt; Referenz-Frame (GT-Scheibe r=80, Pred um 1 px verschoben, d=1): boundary_iou 0.1710 (alt, inner-only) → 0.4764 (neu, symmetrisch). **Breaking Change:** alle mit der inner-only-Variante berechneten Boundary-IoU-Werte sind mit den neuen nicht vergleichbar — KEINE Vergleiche alt ↔ neu; betroffene CSVs stehen mit der K1-/ConvexHull-Neuauswertung (Open TODO) auf dem gemeinsamen Re-Run.
 
 71. **`centroid_dev_std`/`boundary_iou_avg` in den Aggregations-Skripten (30.07.2026).** Bestandsaufnahme vor der Änderung: `aggregate_ouellet.py` hatte bereits `centroid_dev_mm_std`/`centroid_dev_px_std` im 14-Spalten-Schema (np.std über alle Frames einer Aufnahme, Ouellet ist deterministisch/kein Multi-Run); `aggregate_yang.py` hatte bereits `centroid_dev_px_std_avg`/`centroid_dev_mm_std_avg` im 36-Spalten-Schema (Mittel über die 3 Läufe der bereits per Lauf berechneten Frame-Std aus der Summary-CSV) — beide erfüllen bereits die im ursprünglichen TODO beschriebene Streuungs-Anforderung, nur unter leicht anderem Spaltennamen als ursprünglich angenommen; kein Duplikat ergänzt. Tatsächlich neu: **`boundary_iou_avg`** (DD#70 liefert `boundary_iou` nur pro Frame in der per-Frame-CSV, nicht in der Summary-CSV). `aggregate_yang.py::_load_perframe_boundary_iou(rec, run_index, method)` liest `yang_eval[_apmt]_run{k}_perframe.csv` direkt (Pfad identisch zu `run_yang_eval.py::eval_recording()`s `perframe_csv`), mittelt je Lauf über die Frames (NaN/leer übersprungen), dann über die Läufe (analog zum bestehenden `avg`-Muster) → neue 37. Spalte `boundary_iou_avg` in `yang_bewertungsmatrix[_apmt].csv`. Ältere Läufe ohne `boundary_iou`-Spalte in der per-Frame-CSV (vor DD#70) liefern `"nan"` statt Fehler. `aggregate_ouellet.py` bekommt dieselbe Spalte (15. Spalte) aus Konsistenzgründen, ist aber im Regelfall leer (`""`) — Ouellet ist ein klassischer Ellipsendetektor ohne Segmentierungsmaske, `{aufnahme}_ergebnisse.csv` hat aktuell keine `boundary_iou`-Quellspalte; der Code liest sie defensiv (`orow.get("boundary_iou", "")`), damit eine künftige Ergänzung der Ouellet-CSV ohne weiteren Code-Fix aggregiert würde. Beide `_OUTPUT_COLS`/`_agg_cols()`-Listen sind reine Namenslisten (per `csv.DictWriter`/`DictReader`) — Anhängen am Ende bricht keine bestehenden Downstream-Leser (`plot_results.py` liest ausschließlich per Spaltenname). Test: `Validierung/tests/test_aggregate_yang.py` (2 Tests) + `Validierung/tests/test_aggregate_ouellet.py` (3 Tests) — Spalte vorhanden, Wertebereich `[0, 1]` bei vorhandenen Quelldaten, `"nan"`/`""` bei fehlenden Quelldaten statt Absturz.
 
 72. **`Yang_Algorithmus/tools/eval_full_recording.py` (30.07.2026) ist ein eigenständiges Skript für Full-Recording-Inferenz (Orbit-Daten), additiv zu `mittelpunkt_csv.py`.** Bestehende Test-Eval-CSVs (`--eval_frame_set @test_split`/`@target_test_split`, `run_yang_eval.py`) decken nur den jeweiligen Test-Split ab (~250 Frames); qualitative Käfigorbit-Visualisierungen (stabil/Rasseln/Tickling, künftiges `Validierung/plot_orbit.py`) brauchen dagegen ALLE validen Frames einer Aufnahme unabhängig vom Split. `_get_all_valid_frames(output_dir)` liest ALLE `flag=='OK'`-Frames aus `metadata.csv` (kein Split, im Gegensatz zu `_get_test_split_frames()`/`_get_target_test_split_frames()` in `mittelpunkt_csv.py`). `--recording` nutzt bewusst die alte `RECORDING_LETTERS`/`RECORDINGS`-Konvention (A–G, nicht `kurz_id`/Mixed-Ansatz-Split-Kontrakt) — passend zum bestehenden Yang-Reproduktions-Checkpoint-Pfad. Wiederverwendet `run_inference()`/`_load_model_from_checkpoint()`/`InferenceDataset` aus `mittelpunkt_csv.py` unverändert (inkl. `centroid.extract_centroid_from_mask()`, DD#6) — NUR die Frame-Auswahl und der Ziel-Dateiname sind neu; `fill_outer_contour()`/`boundary_iou()` (DD#70) werden bewusst NICHT verwendet, da diese eine GT-Maske zum Vergleich brauchen und dieses Skript explizit ohne Holland-Join arbeitet (reine Vorhersagedaten, kein K1-Vergleich). Dateiname: `{recording_dir.name}_{method}_run_{run_index}_full.csv` (DD#35-Konvention + Pflicht-Suffix `_full`, notwendig für die Kontaminationsschutz-Filterung in `aggregate_yang.py`, siehe offenes TODO). Test: `Yang_Algorithmus/tests/test_eval_full_recording.py` (4 Tests) — `_get_all_valid_frames()` liefert exakt die `flag=='OK'`-Frames, Dateiname endet auf `_full.csv`, `InferenceDataset`-Sample-Anzahl stimmt mit dem `flag=='OK'`-Count überein (ohne echte Modell-Inferenz getestet).
+
+73. **`aggregate_yang.py` Kontaminationsschutz gegen `_full.csv` (30.07.2026) — Bestandsaufnahme: kein Glob-Pattern vorhanden, daher kein aktives Risiko.** Vor der Änderung geprüft: `load_run_csv()` (`yang_eval_summary{_tag}_run{k}.csv`) und `_perframe_csv_path()`/`_load_perframe_boundary_iou()` (DD#71, `yang_eval{_tag}_run{run_index}_perframe.csv`) bauen ihre Dateinamen beide **deterministisch** aus Methode+Lauf-Nummer — `aggregate_yang.py` enthält an keiner Stelle ein `Path.glob(...)`, das versehentlich eine `{recording}_{method}_run_{run_index}_full.csv` (`eval_full_recording.py`, DD#72 — enthält ALLE Frames inkl. Train/Val) einlesen könnte; die Namensmuster (`..._perframe.csv` vs. `..._full.csv`) sind zudem strukturell disjunkt. Trotzdem als **Vorwärts-Absicherung** umgesetzt: `_is_full_recording_csv(path) -> bool` (`path.stem.endswith("_full")`) plus eine `assert` direkt in `_load_perframe_boundary_iou()`, die greifen würde, sollte die Pfadkonstruktion künftig auf ein Glob-Pattern umgestellt werden. Test: `Validierung/tests/test_aggregate_yang.py::test_full_recording_csv_does_not_contaminate_aggregation` — legt eine `_full.csv` mit absichtlich extremen (verfälschenden) Werten in denselben Ordner, Aggregation bleibt identisch zur Baseline ohne diese Datei (Regressionstest, sperrt das aktuell bereits sichere Verhalten fest).
+
+74. **`Validierung/plot_orbit.py` (30.07.2026) ist ein eigenständiges Käfigorbit-Plot-Skript, bewusst NICHT in `plot_results.py` integriert.** Ein Aufruf pro Aufnahme (`--recording` A–G nur für Konsolen-Logging, keine Pfadauflösung — `--yang-csv`/`--mat-file`/`--output` sind die tatsächlichen Pfad-Argumente). `load_teacher_points(csv_path)` liest `frame_nr`/`x_center`/`y_center` aus einer `_full.csv` (`eval_full_recording.py`, DD#72), Zeilen ohne Zentroid (leere Maske) werden übersprungen. `load_holland_points(mat_path)` liest `cage_outer.x_center/y_center` (bereits NaN/Inf-gefiltert, DD#16 — **alle** validen Frames, kein Split) **direkt aus `EvalParams`**, ohne `build_frame_alignment()`/TIF-Verzeichnis: Holland wird einheitlich grau dargestellt (keine Farbcodierung nach `frame_nr` nötig), daher ist kein Frame↔Datei-Mapping erforderlich. **Koordinatenraum-Korrektur ggü. der ursprünglichen Task-Notiz:** Die CLAUDE.md-Beschreibung nannte "512er-Koordinaten" für den Scatterplot — tatsächlich liefert `eval_full_recording.py` (über `mittelpunkt_csv.py::run_inference()`) Zentroide bereits zurückskaliert auf **Original-Bildkoordinaten [px] (0–1024)**, identisch zum Koordinatenraum von Holland `cage_outer`/`x_bearing_center`/`y_bearing_center` — alle drei Größen sind dadurch ohne weitere Transformation direkt überlagerbar; `plot_orbit.py` plottet folgerichtig in 1024-Original-px, nicht 512. Farbverlauf: `viridis`, fixer Bereich `vmin=-1500, vmax=1500` (nicht datenabhängig, damit mehrere Orbit-Plots dieselbe Farbskala teilen). Legende nutzt drei `Line2D`-Proxy-Handles ("Referenz (Holland)", "Teacher (Mixed)", "Lagerzentrum") statt automatisch aus den Scatter-Objekten generierter Handles, da die Teacher-Punktwolke eine variable (farbverlaufsbasierte) Farbe hat und dafür kein einheitliches Legenden-Swatch existiert. Kein Titel (konsistent zu Plot 1–3 in `plot_results.py` — dort hat nur die 2×2-Subplot-Variante von Plot 3 pro-Zelle-Titel zur Unterscheidung der Grid-Zellen, kein Figure-Titel). Keine Verbindungslinien (reine `scatter()`-Aufrufe). Test: `Validierung/tests/test_plot_orbit.py` (3 Tests) — CSV-Parsing überspringt leere Zeilen korrekt, Holland-Punkte + `bearing_center` werden korrekt aus (gemocktem) `EvalParams` gelesen, und die erzeugte Matplotlib-Figure hat programmatisch geprüft: Colorbar vorhanden (Label `frame_nr`), Legende mit exakt den 3 erwarteten Labels, Teacher-Scatter nutzt `viridis` mit Array-Farbwerten, Holland-Scatter ist grau (R=G=B), Lagerzentrum-Marker-Größe > Teacher-/Holland-Marker-Größe, keine Linienobjekte auf der Achse. Zusätzlich manueller End-to-End-Smoke-Test mit synthetischen Orbit-Daten durchgeführt und visuell verifiziert (Farbverlauf, Colorbar, graue Holland-Referenz, schwarzer Lagerzentrum-Marker — alle sichtbar wie spezifiziert).
+
+75. **`run_apmt_eval.py` – Boundary IoU + `--recording`-Filter (T19, 30.07.2026).** `eval_recording_mixed()` importiert `boundary_iou()` direkt aus `evaluate.py` (DD#70, keine Kopie) und ruft sie pro Frame mit **derselben** GT-Maske (`gt_masks[i]`, aus `_gt_mask_512()`) auf, die auch die bestehende Pixel-IoU speist — keine zweite Masken-Erzeugungslogik. Bad Frames sind strukturell bereits vor der Inferenz ausgeschlossen (`_filter_bad_frames()` läuft vor dem Aufbau von `good_fnrs`/`InferenceDataset`), betreffen also weder Pixel- noch Boundary-IoU. Neue Spalten: `boundary_iou`/`single_contour` in der per-Frame-CSV (Namen identisch zu `evaluate_recording_cross_domain()`, DD#70) sowie `boundary_iou_avg` (Mittel über die Frames einer Aufnahme, NaN-Frames ignoriert) im `result`-Dict/Summary. **`SUMMARY_COLS`-Erweiterung (evaluate.py):** `boundary_iou_avg` an `SUMMARY_COLS` angehängt — dieses Schema wird von ZWEI Pfaden geteilt: `run_apmt_eval.py` (befüllt die neue Spalte) und `evaluate_recording_cross_domain()`s eigener Transfer-Task-Summary-Pfad (DD#49, füllt die Spalte NICHT — deren `result`-Dict hat kein `boundary_iou_avg`, `append_summary_row()`s `row.get(c, "")`-Fallback schreibt dort einfach `""`, kein Fehler). `append_summary_row()` bekommt einen **Schema-Guard**: existiert die Ziel-CSV bereits, wird ihr Header gegen das aktuelle `SUMMARY_COLS` geprüft; bei Mismatch (z.B. eine Datei von vor der `boundary_iou_avg`-Erweiterung) wirft die Funktion einen `ValueError` mit Klartext-Diff, OHNE die Datei zu verändern. Gewählte Variante **Fehler statt Migration** (bewusste Entscheidung, im Code kommentiert): eine automatische Neuschreibung bereits ausgewerteter Summary-CSVs (Grundlage für DD#71-Aggregationen/`Validierung/validierung.py`-Deltas) wäre eine stille Datenmutation; ein Abbruch zwingt zu einer bewussten Entscheidung (alte Datei umbenennen/löschen oder neuer `--out_dir`). **`--recording`-Filter** (`main()`, wiederholbar: `--recording C --recording F`) über `_resolve_recording_filter()`: ohne Flag unverändert alle kurz_ids mit Test-Rolle im Manifest; mit Flag nur die angegebenen (case-insensitive, dedupliziert+sortiert); unbekannte kurz_id → `ValueError` mit der Liste gültiger IDs. Test: `Yang_Algorithmus/tests/test_evaluate_summary_schema.py` (3 Tests: `SUMMARY_COLS`-Erweiterung, frischer Schreibvorgang, Schema-Mismatch-Abbruch ohne Dateiänderung) + `tests/test_run_apmt_eval.py` (3 Tests: `boundary_iou`-Werte aus `eval_recording_mixed()` stimmen exakt mit einem manuellen `boundary_iou()`-Aufruf auf denselben Masken überein — I/O-lastige Abhängigkeiten wie Checkpoint-Laden/`InferenceDataset`/`EvalParams.from_mat()` gemockt, `_gt_mask_512()`/`boundary_iou()` selbst laufen echt; `--recording`-Filter wertet exakt eine kurz_id aus; unbekannte kurz_id bricht mit Fehlermeldung ab). Neues Testverzeichnis `tests/` im Projektwurzel-Ordner (für Root-Level-Skripte wie `run_apmt_eval.py`, die nicht in einem Package liegen). **Per-Frame `single_contour` supersediert 03.08.2026 (DD#76):** die per-Frame-Spalte wurde durch `single_contour_pct` in der Summary ersetzt; `boundary_iou` bleibt per-Frame.
+
+76. **Per-Frame-CSV führt Ellipsenparameter (`a, b, angle_deg`); `single_contour` ist jetzt `single_contour_pct` in der Summary (03.08.2026, supersediert die per-Frame `single_contour`-Spalte aus DD#70/#75).** Beide Eval-Pfade — `evaluate_recording_cross_domain()` (B5/Transfer) und `run_apmt_eval.py::eval_recording_mixed()` (Mixed-Ansatz) — schreiben pro Frame `a, b, angle_deg` nach `x_center`/`y_center` (a/b auf 1024-Space via `_scale` skaliert, identisch zur x/y-Rückskalierung `_centroid_512_to_1024()`; `angle_deg` skaleninvariant). Zweck war ursprünglich die V6-Kontaktstellenanalyse — **V6 ist am 03.08.2026 gestrichen** (keine Kontaktstellenanalyse mehr), die Spalten bleiben aber als allgemeine Ellipsen-Ausgabe erhalten (kein aktiver Abnehmer). **`single_contour` verlässt die per-Frame-CSV** (Einzelwerte kaum interpretierbar) und lebt als Aggregat `single_contour_pct = n_single/n_evaluated·100` (Anteil Frames mit genau einer `RETR_EXTERNAL`-Kontur, Qualitätsindikator, bei guter Segmentierung nahe 100). `single_contour_pct` ist neue letzte Spalte in `SUMMARY_COLS` (nach `boundary_iou_avg`) und wird — anders als `boundary_iou_avg` (DD#75, das der cross-domain-Pfad NICHT befüllt) — von BEIDEN Pfaden ins `result`-Dict berechnet (auch im `empty_result`/`empty` als `NaN`). Der Schema-Guard aus DD#75 greift automatisch: an eine vor dieser Erweiterung erzeugte Summary-CSV (eine Spalte weniger) anzuhängen wirft `ValueError` statt still einen Spaltenversatz zu erzeugen — bewusst Fehler statt stiller Migration. **`run_apmt_eval.py` ruft jetzt `extract_centroid_from_mask()` direkt auf** (5-Tupel, statt `mask_to_center()` 2-Tupel), konsistent zu `evaluate_recording_cross_domain()`; `mask_to_center()` bleibt der 2-Tupel-Wrapper fürs Val-Monitoring (DD#66) — die ursprünglich geplante `mask_to_center()`→5-Tupel-Erweiterung ist damit für die CSV-Ausgabe hinfällig (explizite User-Entscheidung 03.08.2026). `centroid.extract_centroid_from_mask()` gab das 5-Tupel bereits seit DD#6 zurück (die ursprüngliche „exponieren"-Task war damit schon vor dieser Session erledigt). Test: `tests/test_run_apmt_eval.py` (per-Frame ohne `single_contour`, mit `a/b/angle_deg`; `result['single_contour_pct']==100` bei einkonturiger Vorhersage), `Yang_Algorithmus/tests/test_evaluate_summary_schema.py` (`single_contour_pct` in `SUMMARY_COLS`), `Validierung/tests/test_aggregate_yang.py`-Fixture an das per-Frame-Schema ohne `single_contour` angeglichen (aggregate-Leser lesen per Spaltenname, daher unkritisch). Volle Suite 139 grün.
 
 ---
 

@@ -1,9 +1,9 @@
-"""validate_mat.py – mat-Validierungs-Gate (T12)
+"""Validiert die aufnahmen_registry.csv gegen die zugeordneten Holland-.mat-Dateien.
 
-Prueft fuer jeden Eintrag in aufnahmen_registry.csv (T11), ob die zugeordnete
+Prueft fuer jeden Eintrag in aufnahmen_registry.csv, ob die zugeordnete
 mat-Datei fuer die Mixed-Ansatz-Pipeline nutzbar ist, und schreibt das
-Ergebnis in die Spalte 'valide' ("True"/"False") zurueck. NIE mat_loader.py
-direkt importieren (Do-NOT-Regel) - ausschliesslich EvalParams.from_mat().
+Ergebnis in die Spalte 'valide' ("True"/"False") zurueck. Importiert
+ausschliesslich EvalParams.from_mat(), nie mat_loader.py direkt.
 
 Drei Kriterien pro Eintrag
 --------------------------
@@ -13,40 +13,48 @@ Drei Kriterien pro Eintrag
                         Faellt in der Praxis mit (a) zusammen: from_mat()
                         wirft bereits KeyError, wenn evalParam.cageZhouOuter
                         die Pflicht-Unterfelder 'a'/'b'/'alpha' nicht enthaelt
-                        (mehrere der 15 Aufnahmen speichern dort nur einen
-                        Kreisfit - Felder 'radius'/'u'/'xCenter'/'yCenter',
-                        keine Ellipsenparameter; vgl. V6-Notiz in CLAUDE.md
-                        zu "Yang hatte Kreisfit"). Das zaehlt hier bereits
-                        als "nicht ladbar", kein separater Fehlerfall.
+                        (mehrere Aufnahmen speichern dort nur einen Kreisfit -
+                        Felder 'radius'/'u'/'xCenter'/'yCenter', keine
+                        Ellipsenparameter). Das zaehlt hier bereits als
+                        "nicht ladbar", kein separater Fehlerfall.
 (c) Plausibilitaet    - |n_frames_tif - n_frames_raw| <= Toleranz.
 
 Toleranzregel (c), explizit dokumentiert
 -----------------------------------------
 tol = max(TOLERANCE_ABS_FRAMES=5, round(TOLERANCE_REL=1% * n_frames_tif))
 
-Begruendung: Alle bisher fehlerfrei ladbaren Aufnahmen (A/B/C/D/E/F/G/L/M)
-zeigen exakte Uebereinstimmung n_frames_tif == n_frames_raw (1300 == 1300) -
-es gibt also keinen beobachteten Fall einer legitimen Differenz > 0. Die
-Toleranz ist trotzdem bewusst nicht 0, um kuenftige, tatsaechlich legitime
-Trimm-Abweichungen an der Aufnahme-Grenze (z.B. 1-2 Frames) nicht faelschlich
-als Vertauschung zu markieren. Sie ist aber klein genug, um eine grobe
-Vertauschung (z.B. eine 1300-Frame-mat auf einem 1236-Frame-Ordner wie H,
-Differenz=64) zuverlaessig durchfallen zu lassen. Siehe verify_swap_detection().
+Begruendung: Alle bisher fehlerfrei ladbaren Aufnahmen zeigen exakte
+Uebereinstimmung n_frames_tif == n_frames_raw - es gibt also keinen
+beobachteten Fall einer legitimen Differenz > 0. Die Toleranz ist trotzdem
+bewusst nicht 0, um kuenftige, tatsaechlich legitime Trimm-Abweichungen an
+der Aufnahme-Grenze (z.B. 1-2 Frames) nicht faelschlich als Vertauschung zu
+markieren. Sie ist aber klein genug, um eine grobe Vertauschung (z.B. eine
+1300-Frame-mat auf einem 1236-Frame-Ordner, Differenz=64) zuverlaessig
+durchfallen zu lassen. Siehe verify_swap_detection().
 
 Idempotenz
 ----------
 Validierungsnotizen werden hinter dem festen Marker T12_MARKER an das
 kommentar-Feld angehaengt. Ein erneuter Lauf entfernt zuerst den zuletzt von
 diesem Skript geschriebenen Abschnitt, bevor er die frische Notiz anhaengt -
-Kommentare aus T11 (build_registry.py, vor dem Marker) bleiben dabei erhalten.
+Kommentare aus build_registry.py (vor dem Marker) bleiben dabei erhalten.
 
-Hartes Gate fuer Split-Erzeugung (T14)
---------------------------------------
-datensplit.py darf ausschliesslich Zeilen mit valide==True konsumieren. Die
-Pruefung auf ein "veraltetes Validierungsergebnis" (mtime-Vergleich Registry
-vs. mat-/tif-Ordner) ist Teil von T14s Split-Gate, nicht dieses Skripts -
+Hartes Gate fuer die Split-Erzeugung
+-------------------------------------
+datensplit.py darf ausschliesslich Zeilen mit valide==True konsumieren.
 validate_mat.py berechnet 'valide' bei jedem Lauf vollstaendig neu (kein
-Cache, daher innerhalb eines Laufs nie "veraltet").
+Cache, daher innerhalb eines Laufs nie veraltet).
+
+Pipeline step 2/8: Zweiter Schritt der Mixed-Ansatz-Pipeline - validiert eine
+neu registrierte Aufnahme (build_registry.py), bevor sie in den Trainingssplit
+aufgenommen werden kann (run_mixed_apmt.py materialize).
+
+Usage
+-----
+    python validate_mat.py
+
+Author: Danil Almahalli
+Date: September 2026
 """
 from __future__ import annotations
 
@@ -71,15 +79,37 @@ T12_MARKER = " || T12: "
 
 
 def _frame_count_tolerance(n_frames_tif: int) -> int:
+    """Berechnet die zulaessige Toleranz fuer Kriterium (c) (Plausibilitaet).
+
+    Parameters
+    ----------
+    n_frames_tif : int
+        Anzahl der .tif-Dateien im Aufnahme-Ordner.
+
+    Returns
+    -------
+    tol : int
+        max(TOLERANCE_ABS_FRAMES, TOLERANCE_REL * n_frames_tif), gerundet.
+    """
     return max(TOLERANCE_ABS_FRAMES, round(TOLERANCE_REL * n_frames_tif))
 
 
 def validate_entry(mat_pfad: str, n_frames_tif: int) -> tuple[bool, str]:
-    """
-    Prueft eine einzelne mat-Datei gegen die drei T12-Kriterien.
+    """Prueft eine einzelne mat-Datei gegen die drei Validierungskriterien.
 
-    Rueckgabe: (valide, kommentar_fragment). kommentar_fragment ist leer bei
-    Erfolg, sonst eine kurze Fehlerbeschreibung.
+    Parameters
+    ----------
+    mat_pfad : str
+        Pfad zur mat/-Kopie der Aufnahme.
+    n_frames_tif : int
+        Anzahl der .tif-Dateien im Aufnahme-Ordner (Kriterium c).
+
+    Returns
+    -------
+    valide : bool
+        True wenn alle drei Kriterien erfuellt sind.
+    kommentar : str
+        Leer bei Erfolg, sonst eine kurze Fehlerbeschreibung.
     """
     if not mat_pfad or not Path(mat_pfad).exists():
         return False, "mat_pfad fehlt oder existiert nicht"
@@ -106,13 +136,39 @@ def validate_entry(mat_pfad: str, n_frames_tif: int) -> tuple[bool, str]:
 
 
 def _update_kommentar(kommentar: str, note: str) -> str:
-    """Ersetzt einen vorherigen T12-Abschnitt idempotent durch die aktuelle Notiz."""
+    """Ersetzt einen vorherigen T12_MARKER-Abschnitt idempotent durch die aktuelle Notiz.
+
+    Parameters
+    ----------
+    kommentar : str
+        Bisheriger Inhalt der kommentar-Spalte (kann Text vor dem Marker
+        enthalten, z.B. von build_registry.py).
+    note : str
+        Neue Validierungsnotiz, leer bei erfolgreicher Validierung.
+
+    Returns
+    -------
+    kommentar : str
+        kommentar mit ersetztem/angehaengtem T12_MARKER-Abschnitt.
+    """
     idx = kommentar.find(T12_MARKER)
     base = kommentar[:idx] if idx != -1 else kommentar
     return f"{base}{T12_MARKER}{note}" if note else base
 
 
 def validate_registry(rows: list[dict]) -> list[dict]:
+    """Validiert alle Registry-Zeilen und aktualisiert 'valide'/'kommentar'.
+
+    Parameters
+    ----------
+    rows : list of dict
+        Registry-Zeilen wie von load_registry() zurueckgegeben.
+
+    Returns
+    -------
+    rows : list of dict
+        Dieselben Zeilen mit aktualisierten Feldern 'valide' und 'kommentar'.
+    """
     for row in rows:
         valide, note = validate_entry(row["mat_pfad"], int(row["n_frames_tif"]))
         row["valide"] = str(valide)
@@ -121,11 +177,32 @@ def validate_registry(rows: list[dict]) -> list[dict]:
 
 
 def load_registry(path: Path = REGISTRY_CSV) -> list[dict]:
+    """Laedt die Aufnahmen-Registry als Liste von Zeilen.
+
+    Parameters
+    ----------
+    path : Path, optional
+        Pfad zur aufnahmen_registry.csv, Default REGISTRY_CSV.
+
+    Returns
+    -------
+    rows : list of dict
+        Registry-Zeilen wie im CSV gespeichert.
+    """
     with open(path, encoding="utf-8") as f:
         return list(csv.DictReader(f))
 
 
 def write_registry(rows: list[dict], path: Path = REGISTRY_CSV) -> None:
+    """Schreibt die Registry-Zeilen als CSV nach path.
+
+    Parameters
+    ----------
+    rows : list of dict
+        Registry-Zeilen wie von validate_registry() zurueckgegeben.
+    path : Path, optional
+        Zielpfad, Default REGISTRY_CSV.
+    """
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=FIELDS)
         writer.writeheader()
@@ -133,11 +210,17 @@ def write_registry(rows: list[dict], path: Path = REGISTRY_CSV) -> None:
 
 
 def verify_swap_detection() -> bool:
-    """
-    Eigenstaendiger Verifikationstest (kein pytest, DD#32-Stil): simuliert eine
-    vertauschte mat-Datei, indem Aufnahme 'H' (1236 tif-Dateien) die mat-Datei
-    von Aufnahme 'A' (laedt fehlerfrei, n_frames_raw=1300) zugeordnet wird.
-    Muss ueber Kriterium (c) (Plausibilitaet) als invalide erkannt werden.
+    """Eigenstaendiger Verifikationstest fuer Kriterium (c) (kein pytest).
+
+    Simuliert eine vertauschte mat-Datei, indem Aufnahme 'H' (1236
+    tif-Dateien) die mat-Datei von Aufnahme 'A' (laedt fehlerfrei,
+    n_frames_raw=1300) zugeordnet wird. Muss ueber Kriterium (c)
+    (Plausibilitaet) als invalide erkannt werden.
+
+    Returns
+    -------
+    ok : bool
+        True wenn die Vertauschung korrekt als invalide erkannt wurde.
     """
     rows = load_registry()
     by_id = {r["kurz_id"]: r for r in rows}
@@ -154,6 +237,11 @@ def verify_swap_detection() -> bool:
 
 
 def main() -> None:
+    """Laedt, validiert und schreibt die Registry, druckt eine Zusammenfassung.
+
+    Beim direkten Aufruf als Skript folgt danach verify_swap_detection() als
+    zusaetzlicher Selbsttest (siehe __main__-Block).
+    """
     rows = load_registry()
     rows = validate_registry(rows)
     write_registry(rows)

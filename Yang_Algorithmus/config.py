@@ -1,7 +1,15 @@
-"""
-Zentrale Konfiguration – cage_cv
-================================
-TrainConfig: Trainings-Hyperparameter (supervised + WSMT/APMT via mode-Flag).
+"""Zentrale Trainings-Konfiguration für supervised- und WSMT/APMT-Training.
+
+Definiert TrainConfig, die einzige Hyperparameter-Dataclass für Training über
+mode-Flag ("supervised" | "wsmt" | "apmt"). __post_init__() validiert
+mode/eval_mode und leitet checkpoint_dir/log_dir automatisch aus
+experiment_name/run_index/init_seed ab, falls nicht explizit gesetzt.
+
+Importiert von run.py, training_apmt.py, run_mixed_apmt.py sowie den
+zugehörigen Tests.
+
+Author: Danil Almahalli
+Date: September 2026
 """
 
 from pathlib import Path
@@ -11,7 +19,14 @@ from typing import Optional
 
 @dataclass
 class TrainConfig:
-    """Konfiguration für das Training (supervised + WSMT/APMT via mode-Flag)."""
+    """Konfiguration für das Training (supervised + WSMT/APMT via mode-Flag).
+
+    Felder sind in Abschnitten organisiert (Modell, Training, Loss, Early
+    Stopping, Checkpoints, Reproduzierbarkeit, Experiment-Pfad,
+    Trainings-Modus, Modell-Variante, Aufnahme-Referenzen,
+    APMT-Hyperparameter, Auswertungsmodus) - siehe Inline-Kommentare je Feld
+    für Details.
+    """
 
     # ── Modell ───────────────────────────────
     n_classes:          int   = 2               # Käfig + Hintergrund
@@ -22,7 +37,7 @@ class TrainConfig:
     batch_size:         int   = 4               # RTX 3060: 4-8 bei 512x512
     epochs:             int   = 80              # 1:1 Yang: n_iter=225 x epochs=80 = 18000 Iter.
                                                  # (= Yangs n_iter=30 x epochs=600 bei n_labeled=60)
-    learning_rate:      float = 0.05            # Adam default
+    learning_rate:      float = 0.05            # Yang et al. §2.3 (SGD, nicht Adam)
     weight_decay:       float = 1e-4            # L2-Regularisierung
     lr_scheduler:       str   = 'cosine'        # 'cosine' | 'step' | 'none'
 
@@ -35,27 +50,27 @@ class TrainConfig:
     patience:           int   = 500              # Epochen ohne Verbesserung
     min_delta:          float = 1e-4            # Minimale Verbesserung
 
-    # ── Checkpoints (T7, revidiert DD#40) ─────
+    # ── Checkpoints ────────────────────────────
     checkpoint_dir:     Optional[Path] = field(default=None)
     log_dir:            Optional[Path] = field(default=None)
-    # Alle N Epochen einen periodischen Checkpoint speichern ("checkpoint_every",
-    # T7). Default war 5 (DD#40, begründet mit den alten 80-Epochen-APMT-Läufen);
-    # revidiert auf 10, da der Yang-Reproduktions-Umfang (T10) mit 600 Epochen
-    # der jetzt relevante Referenzfall ist (60 statt 16 Snapshots bei 600 Ep.).
+    # Alle N Epochen einen periodischen Checkpoint speichern
+    # ("checkpoint_every"). Default 10, kalibriert auf den
+    # Yang-Reproduktions-Umfang mit 600 Epochen (60 statt 16 Snapshots bei
+    # 600 Ep., verglichen mit den alten 80-Epochen-APMT-Läufen).
     save_every_n:       int   = 10
 
-    # ── Reproduzierbarkeit (DD#3) ────────────
+    # ── Reproduzierbarkeit ────────────────────
     split_seed:         int   = 42              # Dataset-Split – FIX über alle Läufe
     init_seed:          int   = 1               # Gewichts-Init + Batch-Shuffle – variiert
     num_workers:        int   = 4               # DataLoader Worker
                                                 # Mac: 0 (MPS-Kompatibilität)
 
-    # ── Experiment-Pfad (DD#20) ─────────────
+    # ── Experiment-Pfad ────────────────────
     # checkpoint_dir / log_dir = experiments/<experiment_name>/run<run_index>_seed<init_seed>/
     experiment_name:    str   = "sam_unet_supervised"
     run_index:          int   = 1
 
-    # ── Trainings-Modus (T-APMT-04) ─────────
+    # ── Trainings-Modus ──────────────────────
     # "supervised" → training.py (Standard, kein target_recording nötig)
     # "wsmt"       → training_apmt.py ohne adaptive Threshold / KL-Rectification
     # "apmt"       → training_apmt.py mit vollem Algorithm 1
@@ -71,24 +86,25 @@ class TrainConfig:
     target_recording:   Optional[str] = None    # unlabeled Target-Domain (Pflicht für wsmt/apmt)
     target_eval_mat:    Optional[str] = None    # Pfad zur target .mat (None → nur qualitativ)
 
-    # ── Yang-Reproduktion (T3) ────────────────
-    # None (Default) → alle verfügbaren Source-Frames (bisheriges DD#3-Verhalten,
-    # train_count=900). Gesetzt (z.B. 60 = Yang-Vorgabe) → exakt N Frames werden
-    # nach Frame-Listing per Selection-Seed gezogen, kein Val/Test-Split auf
-    # Source-Seite (Validation läuft ausschließlich auf Target, T1/T2).
+    # ── Yang-Reproduktion ──────────────────────
+    # None (Default) → alle verfügbaren Source-Frames (bisheriges Legacy-
+    # Verhalten, train_count=900). Gesetzt (z.B. 60 = Yang-Vorgabe) → exakt N
+    # Frames werden nach Frame-Listing per Selection-Seed gezogen, kein
+    # Val/Test-Split auf Source-Seite (Validation läuft ausschließlich auf
+    # Target).
     n_source_frames:    Optional[int] = None
 
-    # ── Yang-Reproduktion (T4) ────────────────
+    # ── Yang-Reproduktion ──────────────────────
     # Anzahl gelabelter Target-Frames, die für die Best-Model-Selection in
-    # _run_loop() abgezweigt werden (build_target_val_loader, T1/T2).
-    # Default 30 = Yang-Vorgabe.
+    # _run_loop() abgezweigt werden (build_target_val_loader). Default 30 =
+    # Yang-Vorgabe.
     n_target_val_frames: int = 30
 
-    # ── Yang-Reproduktion (T5) ────────────────
+    # ── Yang-Reproduktion ──────────────────────
     # Eigener Seed für die Frame-Auswahl (select_frames/select_target_split,
-    # training_apmt.py) – bewusst getrennt von split_seed (DD#3-Legacy-Split)
-    # und init_seed (Gewichts-Init/Shuffle), damit die 60 Source- bzw.
-    # 1000+30 Target-Frames reproduzierbar und unabhängig vom Training-Seed
+    # training_apmt.py) – bewusst getrennt von split_seed (Legacy-Split) und
+    # init_seed (Gewichts-Init/Shuffle), damit die 60 Source- bzw. 1000+30
+    # Target-Frames reproduzierbar und unabhängig vom Training-Seed
     # ausgewählt werden. Default 42 (identisch zu split_seed, aber eigenes
     # Feld – ändert man split_seed künftig, bleibt die Frame-Auswahl stabil).
     frame_selection_seed: int = 42
@@ -109,13 +125,21 @@ class TrainConfig:
     use_adaptive_threshold: bool = True
     use_kl_rectification:   bool = True
 
-    # ── Auswertungsmodus (T-APMT-12) ─────────
+    # ── Auswertungsmodus ──────────────────────
     # Gesetzt von run.validate_apmt_preconditions() nach .mat-Prüfung.
     # "quantitative" → target .mat gefunden, K1/K3-Vergleich möglich
     # "qualitative"  → kein target .mat, nur visuelle Inspektion
     eval_mode:           str  = "quantitative"
 
     def __post_init__(self):
+        """Validiert mode/eval_mode und leitet checkpoint_dir/log_dir ab.
+
+        Raises
+        ------
+        ValueError
+            Wenn mode/eval_mode ungültig ist, oder wsmt/apmt ohne
+            target_recording aufgerufen wird.
+        """
         valid_modes = ("supervised", "wsmt", "apmt")
         if self.mode not in valid_modes:
             raise ValueError(

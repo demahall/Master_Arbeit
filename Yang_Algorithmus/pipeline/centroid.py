@@ -1,14 +1,15 @@
-"""
-centroid.py – Centroid Extraction (Phase 5)
-============================================
+"""Centroid-Extraktion: Segmentierungsmaske → Ellipsenfit → Mittelpunkt [px].
 
-Maske → Ellipsenfit → Mittelpunkt [px] → Vergleich mit Holland [mm]
+Aus der segmentierten Käfigmaske werden die Außenkontur-Pixel extrahiert.
+Eine Ellipse wird per cv2.fitEllipseDirect (Fitzgibbon-Pilu-Fisher 1999) auf
+die Konturpunkte gefittet. Der Ellipsenmittelpunkt ist der geschätzte
+Käfig-Mittelpunkt.
 
-Methode:
-    Aus der segmentierten Käfigmaske werden die Kantenpixel extrahiert.
-    Eine Ellipse wird per cv2.fitEllipseDirect (Fitzgibbon-Pilu-Fisher 1999)
-    auf die Konturpunkte gefittet. Der Ellipsenmittelpunkt ist der geschätzte
-    Käfig-Mittelpunkt.
+Importiert von evaluate.py, mittelpunkt_csv.py, run_apmt_eval.py sowie
+weiteren Inferenz-/Diagnose-Tools.
+
+Author: Danil Almahalli
+Date: September 2026
 """
 
 import numpy as np
@@ -24,17 +25,27 @@ from typing import Optional
 def fit_ellipse_direct(
     points: np.ndarray,
 ) -> Optional[tuple[float, float, float, float, float]]:
-    """
-    Ellipsenfit via cv2.fitEllipseDirect (Fitzgibbon-Pilu-Fisher 1999).
+    """Ellipsenfit via cv2.fitEllipseDirect (Fitzgibbon-Pilu-Fisher 1999).
 
-    Eingang
+    Parameters
+    ----------
+    points : np.ndarray, shape (N, 2)
+        float64, (x, y)-Koordinaten der Kantenpixel.
+
+    Returns
     -------
-    points : [N, 2] float64, (x, y)-Koordinaten der Kantenpixel
+    cx : float
+    cy : float
+    a : float
+        Große Halbachse [px].
+    b : float
+        Kleine Halbachse [px].
+    angle_deg : float
+        Orientierung der großen Halbachse a in [0, 180) (nicht die von
+        cv2.fitEllipseDirect roh zurückgegebene Rechteck-Rotation).
 
-    Rückgabe
-    --------
-    (cx, cy, a, b, angle_deg) oder None wenn zu wenige Punkte oder cv2-Fehler.
-    a = große Halbachse, b = kleine Halbachse [px], angle_deg in [0, 360).
+        Oder None (statt des 5-Tupels), wenn zu wenige Punkte vorliegen oder
+        cv2.fitEllipseDirect einen Fehler wirft.
     """
     if len(points) < 5:
         return None
@@ -45,10 +56,19 @@ def fit_ellipse_direct(
     except cv2.error:
         return None
 
-    a = max(w, h) / 2.0
-    b = min(w, h) / 2.0
+    # cv2.fitEllipseDirect gibt (w, h) als Achsen der Rotated-Rect-Box und
+    # angle_deg als Rotation der w-Achse zurück. Ist h die groessere Achse
+    # (h > w), zeigt angle_deg auf die KLEINE Achse -> +90 Grad korrigieren,
+    # sonst zeigt die grosse Halbachse a in die falsche Richtung (Bugfix
+    # 23.08.2026: vorher wurde angle_deg beim w/h-Swap nicht mitgedreht).
+    if w >= h:
+        a_full, b_full, theta_deg = w, h, angle_deg
+    else:
+        a_full, b_full, theta_deg = h, w, angle_deg + 90.0
+    a, b = a_full / 2.0, b_full / 2.0
     if a <= 0 or b <= 0:
         return None
+    angle_deg = theta_deg % 180.0
 
     return float(cx), float(cy), float(a), float(b), float(angle_deg)
 
@@ -58,22 +78,24 @@ def fit_ellipse_direct(
 # ===========================================================================
 
 def extract_ring_contour(mask: np.ndarray) -> np.ndarray:
-    """
-    Extrahiert die Außenkontur des Käfig-Rings aus der Segmentierungsmaske.
+    """Extrahiert die Außenkontur des Käfig-Rings aus der Segmentierungsmaske.
 
-    Verwendet die groesste RETR_EXTERNAL-Kontur direkt (ohne ConvexHull,
-    DD#6 revidiert 30.07.2026): die konvexe Huelle erzeugte einen
-    systematischen Auswaerts-Bias (False Positives wurden voll mitgenommen,
-    Einbuchtungen ueberbrueckt), der bei guter Segmentierung (IoU >95%) die
-    dominante Fehlerquelle war statt Schutzmassnahme.
+    Verwendet die größte RETR_EXTERNAL-Kontur direkt (ohne ConvexHull,
+    revidiert 30.07.2026): die konvexe Hülle erzeugte einen systematischen
+    Auswärts-Bias (False Positives wurden voll mitgenommen, Einbuchtungen
+    überbrückt), der bei guter Segmentierung (IoU >95%) die dominante
+    Fehlerquelle war statt Schutzmaßnahme.
 
-    Eingang
+    Parameters
+    ----------
+    mask : np.ndarray, shape (H, W)
+        uint8 {0, 1} oder {0, 255}.
+
+    Returns
     -------
-    mask : [H, W] uint8 {0, 1} oder {0, 255}
-
-    Rückgabe
-    --------
-    [N, 2] float64 (x, y)-Koordinaten der Konturpixel
+    points : np.ndarray, shape (N, 2)
+        float64, (x, y)-Koordinaten der Konturpixel; leer (shape (0, 2))
+        wenn keine Kontur gefunden wurde.
     """
     # Normalisieren auf {0, 255}
     if mask.max() <= 1:
@@ -102,22 +124,27 @@ def extract_ring_contour(mask: np.ndarray) -> np.ndarray:
 def extract_centroid_from_mask(
     mask: np.ndarray,
 ) -> tuple[Optional[float], Optional[float], Optional[float], Optional[float], Optional[float]]:
-    """
-    Hauptfunktion: Segmentierungsmaske → Käfig-Ellipse (cx, cy, a, b, angle_deg).
+    """Hauptfunktion: Segmentierungsmaske → Käfig-Ellipse (cx, cy, a, b, angle_deg).
 
     Ablauf:
         1. Außenkontur des Rings extrahieren
         2. Ellipsenfit via cv2.fitEllipseDirect auf Konturpunkte
         3. Ellipsenmittelpunkt = Käfig-Mittelpunkt
 
-    Eingang
-    -------
-    mask : [H, W] uint8, binäre Käfigmaske
+    Parameters
+    ----------
+    mask : np.ndarray, shape (H, W)
+        uint8, binäre Käfigmaske.
 
-    Rückgabe
-    --------
-    (cx, cy, a, b, angle_deg) in Netzwerkauflösung (z.B. 512×512)
-    oder (None, None, None, None, None) wenn kein Fit berechenbar
+    Returns
+    -------
+    cx : float or None
+    cy : float or None
+    a : float or None
+    b : float or None
+    angle_deg : float or None
+        In Netzwerkauflösung (z.B. 512×512); alle fünf None, wenn kein Fit
+        berechenbar ist (< 5 Konturpunkte oder cv2-Fehler).
     """
     points = extract_ring_contour(mask)
 
@@ -137,19 +164,26 @@ def compute_centroid_deviation(
     scale:   float = 1.0,
     pixel_to_mm: float = None,
 ) -> dict:
-    """
-    Berechnet Centroid Deviation zwischen Vorhersage und Holland-GT.
+    """Berechnet Centroid Deviation zwischen Vorhersage und Holland-GT.
 
-    Eingang
+    Parameters
+    ----------
+    pred_cx : float
+    pred_cy : float
+        Vorhergesagter Mittelpunkt [Netzwerk-px].
+    gt_cx : float
+    gt_cy : float
+        Holland-Mittelpunkt [Netzwerk-px] (bereits skaliert).
+    scale : float, optional
+        Für Rücktransformation (nicht benötigt hier, Default 1.0).
+    pixel_to_mm : float or None, optional
+        Kalibrierungsfaktor [mm/px], None → nur Pixel.
+
+    Returns
     -------
-    pred_cx, pred_cy : Vorhergesagter Mittelpunkt [Netzwerk-px]
-    gt_cx, gt_cy     : Holland-Mittelpunkt [Netzwerk-px] (bereits skaliert)
-    scale            : Für Rücktransformation (nicht benötigt hier)
-    pixel_to_mm      : Kalibrierungsfaktor [mm/px], None → nur Pixel
-
-    Rückgabe
-    --------
-    dict mit 'deviation_px' und optional 'deviation_mm'
+    result : dict
+        'deviation_px', und bei gesetztem pixel_to_mm zusätzlich
+        'deviation_mm' und 'f3_met' (≤ 0.02 mm).
     """
     dev_px = np.sqrt((pred_cx - gt_cx)**2 + (pred_cy - gt_cy)**2)
     result = {'deviation_px': dev_px}

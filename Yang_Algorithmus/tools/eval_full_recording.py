@@ -2,22 +2,22 @@
 eval_full_recording.py – Full-Recording Inferenz fuer Orbit-Visualisierungen
 
 Problem: Die bestehenden Test-Eval-CSVs (mittelpunkt_csv.py --eval_frame_set
-@test_split/@target_test_split, run_yang_eval.py) decken nur den jeweiligen
-Test-Split ab (~250 Frames). Fuer qualitative Kaefigorbit-Visualisierungen
-(stabil/Rasseln/Tickling, Validierung/plot_orbit.py) werden dagegen ALLE
-validen Frames einer Aufnahme benoetigt, unabhaengig vom Train/Val/Test-Split.
+@test_split/@target_test_split) decken nur den jeweiligen Test-Split ab
+(~250 Frames). Fuer qualitative Kaefigorbit-Visualisierungen (stabil/
+Rasseln/Tickling, Validierung/plot_orbit.py) werden dagegen ALLE validen
+Frames einer Aufnahme benoetigt, unabhaengig vom Train/Val/Test-Split.
 
 Dieses Skript laedt daher ALLE Frames mit flag=='OK' aus metadata.csv (kein
 Split) und schreibt reine Vorhersagedaten - KEIN K1-Vergleich, KEIN
-Holland-Join (im Gegensatz zu run_yang_eval.py/evaluate_recording_cross_domain,
-die GT-Masken und Holland-Zentren fuer die Metrik-Berechnung brauchen).
+Holland-Join (im Gegensatz zu evaluate_recording_cross_domain(), das
+GT-Masken und Holland-Zentren fuer die Metrik-Berechnung braucht).
 
 Nutzt dieselbe Inferenz-Infrastruktur wie mittelpunkt_csv.py
 (_load_model_from_checkpoint fuer APMT-Teacher/Supervised-Checkpoints DD#30,
 InferenceDataset, run_inference()) - ausschliesslich die Frame-Auswahl
 (alle flag=='OK' statt Test-Split) und der Ziel-Dateiname (_full-Suffix,
-Pflicht fuer die Kontaminationsschutz-Filterung in aggregate_yang.py) sind
-neu.
+Pflicht fuer die Kontaminationsschutz-Filterung bei einer etwaigen
+Aggregation) sind neu.
 
 Zentroid-Extraktion: run_inference() ruft intern bereits
 centroid.extract_centroid_from_mask() auf (DD#6, groesste RETR_EXTERNAL-
@@ -39,9 +39,8 @@ CSV-Spalten (identisch zu mittelpunkt_csv.py::run_inference()):
     Verstoss gegen die minimale Spalten-Vorgabe)
 
 Dateiname: {Aufnahme}_{method}_run_{run_index}_full.csv (DD#35-Konvention
-plus Pflicht-Suffix '_full', damit aggregate_yang.py diese Dateien aus der
-K1-Aggregation ausschliessen kann, siehe offenes TODO "aggregate_yang.py
-Kontaminationsschutz").
+plus Pflicht-Suffix '_full', damit eine K1-Aggregation diese Dateien anhand
+des Suffixes zuverlaessig ausschliessen kann).
 """
 
 from __future__ import annotations

@@ -1,0 +1,65 @@
+  Crop: Global Default  cx=527 cy=488  966x966 px
+  GPU: NVIDIA GeForce RTX 3060
+
+  [T-APMT-12] Voraussetzungen pruefen ...
+  [OK]   Source .mat: GMNS_6_5k_127N_noAir_norattle_001_20260530_1509.mat
+  [OK]   Source-Masken: 1273 PNG(s) in masks/
+  [OK]   Target .mat gefunden (GMNL_127N_6-5k_noAir_001_20260530_1851.mat) -> quantitative Auswertung aktiviert (K1/K3-Vergleich moeglich)
+  eval_mode = 'quantitative'
+
+  config.json: D:\Masterthesis\almahalli_thesis\Yang_Algorithmus\experiments\sam_unet_apmt_yang_repro\B_nach_A\run2_seed2\config.json
+
+=======================================================
+  APMT Training  (Modus: apmt)
+  Source: D:\Masterthesis\Ausgewertete_Bilder\GMNS_mit ZhouWerten\GMNS_6_5k_127N_noAir_norattle_001_OK
+  Target: D:\Masterthesis\Ausgewertete_Bilder\GMNS_mit ZhouWerten\GMNL_127N_6-5k_noAir_001_OK
+  use_sam=True  epochs=600  n_iter=225
+=======================================================
+[EXCLUDE] 16 Frames mit flag!='OK' ausgeschlossen (TIF auf Disk: 16/16, Masken-PNG auf Disk: 16/16) -> werden nicht geladen.
+[EXCLUDE] 16 Frames mit flag!='OK' ausgeschlossen (TIF auf Disk: 16/16, Masken-PNG auf Disk: 16/16) -> werden nicht geladen.
+[EXCLUDE] 6 Frames mit flag!='OK' ausgeschlossen (TIF auf Disk: 6/6, Masken-PNG auf Disk: 6/6) -> werden nicht geladen.
+
+────────────────────────────────────────────────────────────
+  APMT Training | Modus=apmt | use_sam=True
+  600 Ep | Batch=2 | lr=0.05
+  Source: D:\Masterthesis\Ausgewertete_Bilder\GMNS_mit ZhouWerten\GMNS_6_5k_127N_noAir_norattle_001_OK
+  Target: D:\Masterthesis\Ausgewertete_Bilder\GMNS_mit ZhouWerten\GMNL_127N_6-5k_noAir_001_OK
+  n_source_frames=60 | n_target_val_frames=30 | frame_selection_seed=42 (T5)
+────────────────────────────────────────────────────────────
+
+  Ep    1/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=1.6002(seg=1.232+ada=0.368) | tau=0.536 | lr=0.05000 | 73.5s
+  Ep    2/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=1.2877(seg=0.927+ada=0.361) | tau=0.572 | lr=0.05000 | 72.7s
+  Ep    3/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=1.2035(seg=0.842+ada=0.361) | tau=0.602 | lr=0.05000 | 72.5s
+  Ep    4/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.9686(seg=0.612+ada=0.357) | tau=0.625 | lr=0.05000 | 72.4s
+  Ep    5/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.5761(seg=0.225+ada=0.351) | tau=0.641 | lr=0.05000 | 72.3s
+  Ep    6/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.4676(seg=0.118+ada=0.350) | tau=0.655 | lr=0.05000 | 74.0s
+  Ep    7/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.4369(seg=0.091+ada=0.346) | tau=0.666 | lr=0.05000 | 72.3s
+  Ep    8/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.4082(seg=0.079+ada=0.329) | tau=0.675 | lr=0.04999 | 72.3s
+  Ep    9/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3927(seg=0.073+ada=0.320) | tau=0.681 | lr=0.04999 | 72.2s
+  Ep   10/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3871(seg=0.071+ada=0.316) | tau=0.686 | lr=0.04999 | 72.4s
+  Ep   11/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3831(seg=0.068+ada=0.315) | tau=0.690 | lr=0.04999 | 72.5s
+  Ep   12/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3805(seg=0.066+ada=0.315) | tau=0.694 | lr=0.04998 | 72.2s
+  Ep   13/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3776(seg=0.063+ada=0.314) | tau=0.696 | lr=0.04998 | 72.3s
+  Ep   14/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3760(seg=0.062+ada=0.314) | tau=0.698 | lr=0.04998 | 72.2s
+  Ep   15/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3728(seg=0.059+ada=0.314) | tau=0.700 | lr=0.04997 | 72.2s
+  Ep   16/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3721(seg=0.058+ada=0.314) | tau=0.701 | lr=0.04997 | 72.2s
+  Ep   17/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3695(seg=0.056+ada=0.314) | tau=0.702 | lr=0.04997 | 72.4s
+  Ep   18/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3675(seg=0.054+ada=0.314) | tau=0.703 | lr=0.04996 | 72.3s
+  Ep   19/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3664(seg=0.053+ada=0.314) | tau=0.704 | lr=0.04996 | 72.4s
+  Ep   20/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3661(seg=0.052+ada=0.314) | tau=0.704 | lr=0.04995 | 72.4s
+  Ep   21/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3648(seg=0.051+ada=0.314) | tau=0.704 | lr=0.04995 | 72.5s
+  Ep   22/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3623(seg=0.049+ada=0.314) | tau=0.705 | lr=0.04994 | 72.4s
+  Ep   23/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3600(seg=0.046+ada=0.314) | tau=0.705 | lr=0.04994 | 72.6s
+  Ep   24/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3594(seg=0.046+ada=0.314) | tau=0.705 | lr=0.04993 | 72.2s
+  Ep   25/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3572(seg=0.044+ada=0.314) | tau=0.705 | lr=0.04992 | 72.4s
+  Ep   26/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3580(seg=0.044+ada=0.314) | tau=0.705 | lr=0.04992 | 72.2s
+  Ep   27/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3559(seg=0.042+ada=0.314) | tau=0.705 | lr=0.04991 | 72.6s
+  Ep   28/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3532(seg=0.040+ada=0.314) | tau=0.705 | lr=0.04990 | 72.4s
+  Ep   29/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3510(seg=0.037+ada=0.314) | tau=0.706 | lr=0.04990 | 72.9s
+  Ep   30/600 | T_iou=0.0000 S_iou=0.0000 | L_tot=0.3499(seg=0.036+ada=0.314) | tau=0.706 | lr=0.04989 | 72.4s
+    Early Stopping: keine Verbesserung > 0.0001 seit 30 Epochen (Ep 30/600, bester Teacher-IoU=0.0000) – Training abgebrochen.
+
+────────────────────────────────────────────────────────────
+  APMT Training abgeschlossen.
+  Checkpoint: D:\Masterthesis\almahalli_thesis\Yang_Algorithmus\experiments\sam_unet_apmt_yang_repro\B_nach_A\run2_seed2\checkpoints\best_model.pt
+────────────────────────────────────────────────────────────

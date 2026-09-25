@@ -1,97 +1,24 @@
+"""Geometrische Käfig-Ringmasken aus Holland-Zhou-Ellipsenparametern.
+
+Holland ist der validierte Benchmark (Ground Truth). Die Maske wird rein
+geometrisch aus den gefitteten Ellipsenparametern (Innenkante + Außenkante,
+Zhou-Operator) erzeugt: Außenellipse weiß gefüllt, Innenellipse schwarz
+ausgestanzt.
+
+Reine Utility-Bibliothek (kein Standalone-Entry-Point mehr) — enthält die
+Datenstrukturen (EllipseFit, HollandResult, MaskQuality) und die
+Masken-/Qualitätsfunktionen (generate_ring_mask, generate_mask,
+check_quality), die die Mixed-Ansatz-Pipeline für die Frisch-Generierung
+von GT-Masken aus Holland-Daten braucht. Importiert von datensplit.py
+(generate_mask, EllipseFit, HollandResult, DEFAULT_IMAGE_SHAPE) und
+run_apmt_eval.py (generate_ring_mask, DEFAULT_IMAGE_SHAPE).
+
+Author: Danil Almahalli
+Date: September 2026
 """
-mask_generator.py – Geometrische Käfig-Ringmasken
-=========================================================================
-
-Methodische Entscheidung:
-    Holland ist der validierte Benchmark (Ground Truth). Die Maske wird
-    rein geometrisch aus den gefitteten Ellipsenparametern (Innenkante +
-    Außenkante, Zhou-Operator) erzeugt.
-
-─────────────────────────────────────────────────────────────────────────
-ABLAUF
-─────────────────────────────────────────────────────────────────────────
-
-Schritt 1 – Aufnahme-Ordner auswählen (einziger Dialog)
-    Ordner mit .tif-Bildern wählen.
-    evalParam.mat wird automatisch aus <ordner>/Evaluation/Data/*.mat geladen.
-
-Schritt 2 – Parameter laden (intern)
-    mat_loader lädt cageZhouInner und cageZhouOuter aus der .mat.
-    Bildnamen werden direkt aus .tif-Dateinamen abgeleitet (keine CSV nötig).
-
-Schritt 3 – Masken erzeugen
-    Alle Bilder werden maskiert (kein Subset).
-    Pro Bild: binäre Ringmaske (uint8, {0, 255}).
-        Außenellipse weiß gefüllt, Innenellipse schwarz ausgestanzt.
-
-Schritt 6 – metadata.csv + Debug-Overlays
-    Eine einzige CSV mit allen Spalten für dataset.py und Qualitätsbericht.
-
-─────────────────────────────────────────────────────────────────────────
-AUSGABE  (MASK_DIR / <tif-ordner-name> /)
-─────────────────────────────────────────────────────────────────────────
-
-    MASK_DIR/<aufnahme>/
-    ├── masks/
-    │   ├── <filename>_mask.png     ← binäre Ringmaske {0, 255}
-    │   └── ...
-    ├── debug/                      ← nur wenn Debug-Overlays aktiv
-    │   └── ...
-    └── metadata.csv                ← eine CSV für alles
-
-metadata.csv – Spalten:
-    filename        Bildname ohne Extension
-    frame_nr        vorzeichenbehafteter Frame-Index (Join-Key)
-    cx_inner        Ellipsen-Mittelpunkt Innenkante x [px]
-    cy_inner        Ellipsen-Mittelpunkt Innenkante y [px]
-    a_inner         große Halbachse Innenkante [px]
-    b_inner         kleine Halbachse Innenkante [px]
-    alpha_inner     Rotationswinkel Innenkante [rad]
-    cx_outer        Ellipsen-Mittelpunkt Außenkante x [px]
-    cy_outer        Ellipsen-Mittelpunkt Außenkante y [px]
-    a_outer         große Halbachse Außenkante [px]
-    b_outer         kleine Halbachse Außenkante [px]
-    alpha_outer     Rotationswinkel Außenkante [rad]
-    flag            OK | CHECK
-    problem         Leer, oder kommaseparierte Codes:
-                    1 = min(a_outer-a_inner, b_outer-b_inner) < MIN_RING_WIDTH_PX
-                    2 = Mittelpunkt-Offset > MAX_CENTER_OFFSET_PX
-                    3 = Leere Maske
-
-─────────────────────────────────────────────────────────────────────────
-ABHÄNGIGKEIT
-─────────────────────────────────────────────────────────────────────────
-
-    paths.py muss MASK_DIR definieren:
-        from pathlib import Path
-        MASK_DIR = Path("/Users/.../almahalli_thesis/data/Yang_Algorithmus")
-
-─────────────────────────────────────────────────────────────────────────
-VERWENDUNG
-─────────────────────────────────────────────────────────────────────────
-
-    Interaktiv (GUI):
-        python mask_generator.py
-
-    Programmatisch:
-        from mask_generator import load_from_mat, process_batch
-        data = load_from_mat(Path("/pfad/zur/aufnahme"))
-        process_batch(data, tif_dir=Path("/pfad/zur/aufnahme"))
-"""
-import csv
-import tkinter as tk
-from tkinter import messagebox
-from pathlib import Path
 from dataclasses import dataclass, field
 import numpy as np
 import cv2
-import matplotlib
-matplotlib.use('Agg')
-import matplotlib.patches
-import matplotlib.pyplot as plt
-
-from paths import MASK_DIR, get_recording_dir, load_mat_from_data_subfolder
-from mat_loader.frame_alignment import build_frame_alignment, get_valid_frames
 
 # ===========================================================================
 # KONFIGURATION
@@ -101,10 +28,6 @@ MAX_CENTER_OFFSET_PX = 10.0   # maximaler Mittelpunkt-Offset Innen/Außen [px]
 MIN_RING_WIDTH_PX    = 5.0    # minimale Ringbreite [px]
 
 DEFAULT_IMAGE_SHAPE  = (1024, 1024)
-
-MASKS_SUBDIR      = "masks"
-DEBUG_SUBDIR      = "debug"
-METADATA_FILENAME = "metadata.csv"
 
 
 # ===========================================================================
@@ -141,111 +64,6 @@ class MaskQuality:
     mask_coverage:     float  # Käfig-Pixel / Gesamt-Pixel [%]
     problems: list[int] = field(default_factory=list)
     # Problem-Codes: 1=Ringbreite, 2=Offset, 3=Leer
-
-
-# ===========================================================================
-# DATEN LADEN – aus .mat (Hauptweg)
-# ===========================================================================
-
-def load_from_mat(recording_dir: Path) -> list[HollandResult]:
-    """
-    Lädt Holland-Parameter aus <recording_dir>/Evaluation/Data/*.mat.
-    Filenames werden direkt aus den .tif-Dateien in recording_dir abgeleitet.
-
-    Eingang
-    -------
-    recording_dir : Path – Aufnahme-Ordner (enthält .tif-Dateien + Evaluation/Data/*.mat)
-
-    Ausgang
-    -------
-    list[HollandResult]
-        Eine HollandResult-Instanz pro validen Frame.
-    """
-    params = load_mat_from_data_subfolder(recording_dir)
-    alignment = build_frame_alignment(params, recording_dir)
-    valid = get_valid_frames(alignment)
-
-    print(f"  TIF-Dateien:           {len(alignment)}")
-    print(f"  Valide Holland-Frames: {len(valid)}")
-
-    results = []
-    for fnr, entry in valid.items():
-        co = entry["cage_outer"]
-        ci = entry["cage_inner"]
-        results.append(HollandResult(
-            filename=entry["tif_stem"],
-            frame_nr=fnr,
-            inner_ellipse=EllipseFit(
-                cx=ci["cx"]    if ci is not None else 0.0,
-                cy=ci["cy"]    if ci is not None else 0.0,
-                a=ci["a"]      if ci is not None else 0.0,
-                b=ci["b"]      if ci is not None else 0.0,
-                alpha=ci["alpha"] if ci is not None else 0.0,
-            ),
-            outer_ellipse=EllipseFit(
-                cx=co["cx"],
-                cy=co["cy"],
-                a=co["a"],
-                b=co["b"],
-                alpha=co["alpha"],
-            ),
-        ))
-
-    params.close()
-    return results
-
-
-# ===========================================================================
-# CSV-AUSGABE
-# ===========================================================================
-
-def _write_metadata_csv(
-        holland_data: list[HollandResult],
-        quality_reports: list[MaskQuality],
-        path: Path,
-):
-    """
-    Schreibt metadata.csv.
-
-    Spalten:
-        filename, frame_nr,
-        cx_inner, cy_inner, a_inner, b_inner, alpha_inner,
-        cx_outer, cy_outer, a_outer, b_outer, alpha_outer,
-        flag, problem
-
-    dataset.py liest: filename, cx_inner, cy_inner, cx_outer, cy_outer, flag.
-    alpha_* wird in rad gespeichert (Konsistenz mit eval_params).
-    """
-    holland_by_fn = {h.filename: h for h in holland_data}
-
-    with open(path, "w", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow([
-            "filename", "frame_nr",
-            "cx_inner", "cy_inner", "a_inner", "b_inner", "alpha_inner",
-            "cx_outer", "cy_outer", "a_outer", "b_outer", "alpha_outer",
-            "flag", "problem",
-        ])
-        for q in quality_reports:
-            h = holland_by_fn[q.filename]
-            problem_str = ",".join(str(p) for p in q.problems)
-            writer.writerow([
-                q.filename,
-                h.frame_nr,
-                f"{h.inner_ellipse.cx:.4f}",
-                f"{h.inner_ellipse.cy:.4f}",
-                f"{h.inner_ellipse.a:.4f}",
-                f"{h.inner_ellipse.b:.4f}",
-                f"{h.inner_ellipse.alpha:.6f}",
-                f"{h.outer_ellipse.cx:.4f}",
-                f"{h.outer_ellipse.cy:.4f}",
-                f"{h.outer_ellipse.a:.4f}",
-                f"{h.outer_ellipse.b:.4f}",
-                f"{h.outer_ellipse.alpha:.6f}",
-                q.flag,
-                problem_str,
-            ])
-    print(f"  Metadata CSV:  {path}")
 
 
 # ===========================================================================
@@ -355,191 +173,3 @@ def check_quality(
         mask_coverage=coverage,
         problems=problems,
     )
-
-
-# ===========================================================================
-# BATCH-VERARBEITUNG
-# ===========================================================================
-
-def process_batch(
-        holland_data: list[HollandResult],
-        tif_dir: Path,
-        image_shape: tuple = DEFAULT_IMAGE_SHAPE,
-        save_debug_overlays: bool = False,
-) -> list[MaskQuality]:
-    """
-    Batch: alle Bilder maskieren → masks/ + metadata.csv.
-
-    Ausgabepfad wird automatisch aus tif_dir.name abgeleitet:
-        MASK_DIR / tif_dir.name /
-
-    Eingang
-    -------
-    holland_data        : list[HollandResult]
-    tif_dir             : Path – TIF-Bildverzeichnis (Eingabe)
-    image_shape         : (H, W), Standard (1024, 1024)
-    save_debug_overlays : Debug-Bilder erzeugen?
-
-    Ausgang
-    -------
-    list[MaskQuality]
-    """
-    output_dir = MASK_DIR / tif_dir.name
-    mask_dir   = output_dir / MASKS_SUBDIR
-    mask_dir.mkdir(parents=True, exist_ok=True)
-
-    debug_dir = None
-    if save_debug_overlays:
-        debug_dir = output_dir / DEBUG_SUBDIR
-        debug_dir.mkdir(exist_ok=True)
-
-    print(f"\n  Aufnahme:  {tif_dir.name}")
-    print(f"  Ausgabe:   {output_dir}")
-    print(f"\nMasken erzeugen ({len(holland_data)} Bilder)...")
-
-    quality_reports = []
-    stats = {"OK": 0, "CHECK": 0}
-
-    for holland in holland_data:
-        mask, quality = generate_mask(image_shape, holland)
-        quality_reports.append(quality)
-        stats[quality.flag] += 1
-
-        cv2.imwrite(str(mask_dir / f"{holland.filename}_mask.png"), mask)
-
-        if debug_dir:
-            _try_save_debug(tif_dir, holland, mask, quality, debug_dir)
-
-        icon = "✓" if quality.flag == "OK" else "?"
-        problem_str = f"Problem {','.join(str(p) for p in quality.problems)}" if quality.problems else ""
-        print(
-            f"  {icon} {holland.filename:30s} | "
-            f"Ring={quality.min_ring_width_px:.1f}px | "
-            f"Offset={quality.center_offset_px:.2f}px | "
-            f"{quality.flag:5s} {problem_str}"
-        )
-
-    _write_metadata_csv(holland_data, quality_reports, output_dir / METADATA_FILENAME)
-
-    n = len(quality_reports)
-    print(f"\n{'─' * 55}")
-    print(f"  Gesamt:  {n} Masken")
-    print(f"  ✓ OK:    {stats['OK']:4d}  ({100 * stats['OK'] / max(n, 1):.1f}%)")
-    print(f"  ? CHECK: {stats['CHECK']:4d}  ({100 * stats['CHECK'] / max(n, 1):.1f}%)")
-    print(f"  Masken:  {mask_dir}")
-    print(f"{'─' * 55}")
-
-    return quality_reports
-
-
-# ===========================================================================
-# DEBUG-OVERLAY
-# ===========================================================================
-
-def _try_save_debug(
-        tif_dir: Path,
-        holland: HollandResult,
-        mask: np.ndarray,
-        quality: MaskQuality,
-        debug_dir: Path,
-):
-    """Dreispaltiges Debug-Overlay. Robust bei fehlenden Bildern."""
-    img = None
-    for ext in [".tif", ".tiff", ".png", ".bmp", ".jpg"]:
-        p = tif_dir / f"{holland.filename}{ext}"
-        if p.exists():
-            img = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
-            break
-    if img is None:
-        return
-
-    problem_str = f"Problem {','.join(str(p) for p in quality.problems)}" if quality.problems else ""
-    fig, axes = plt.subplots(1, 3, figsize=(15, 5))
-    fig.suptitle(
-        f"{holland.filename} | {quality.flag} {problem_str} | "
-        f"Ring={quality.min_ring_width_px:.1f}px",
-        fontsize=11,
-    )
-
-    axes[0].imshow(img, cmap="gray")
-    for ell, color, label in [
-        (holland.inner_ellipse, "cyan",   "Innen"),
-        (holland.outer_ellipse, "yellow", "Außen"),
-    ]:
-        axes[0].add_patch(matplotlib.patches.Ellipse(
-            (ell.cx, ell.cy), 2 * ell.a, 2 * ell.b,
-            angle=np.degrees(ell.alpha),
-            fill=False, color=color, lw=1.5, label=label,
-        ))
-    cx = (holland.inner_ellipse.cx + holland.outer_ellipse.cx) / 2
-    cy = (holland.inner_ellipse.cy + holland.outer_ellipse.cy) / 2
-    axes[0].plot(cx, cy, "r+", ms=12, mew=2)
-    axes[0].legend(fontsize=7, loc="upper right")
-    axes[0].set_title("Rohbild + Ellipsenfit")
-    axes[0].axis("off")
-
-    axes[1].imshow(mask, cmap="gray")
-    axes[1].set_title("Ringmaske")
-    axes[1].axis("off")
-
-    overlay = cv2.cvtColor(img, cv2.COLOR_GRAY2RGB)
-    green = np.zeros_like(overlay)
-    green[mask > 0] = [0, 180, 0]
-    blended = cv2.addWeighted(overlay, 0.65, green, 0.35, 0)
-    axes[2].imshow(blended)
-    axes[2].set_title("Overlay")
-    axes[2].axis("off")
-
-    plt.tight_layout()
-    plt.savefig(debug_dir / f"{holland.filename}_debug.png", dpi=100, bbox_inches="tight")
-    plt.close()
-
-
-# ===========================================================================
-# GUI
-# ===========================================================================
-
-def main():
-    # Einziger Dialog: Aufnahme-Ordner auswählen (.mat wird automatisch gefunden)
-    recording_dir = get_recording_dir()
-
-    output_dir = MASK_DIR / recording_dir.name
-
-    root = tk.Tk()
-    root.withdraw()
-    try:
-        confirm = messagebox.askyesno(
-            "Ausgabepfad bestätigen",
-            f"Masken werden gespeichert in:\n\n{output_dir}\n\nFortfahren?",
-        )
-        if not confirm:
-            return
-
-        holland_data = load_from_mat(recording_dir)
-
-        debug = messagebox.askyesno(
-            "Debug-Overlays",
-            "Debug-Overlays erzeugen?\n\n"
-            "Benötigt die TIF-Bilder und ist langsamer.",
-        )
-
-        process_batch(
-            holland_data,
-            tif_dir=recording_dir,
-            save_debug_overlays=debug,
-        )
-
-        messagebox.showinfo(
-            "Fertig",
-            f"{len(holland_data)} Masken erzeugt.\n\n{output_dir}",
-        )
-
-    except Exception as e:
-        messagebox.showerror("Fehler", str(e))
-        raise
-    finally:
-        root.destroy()
-
-
-if __name__ == "__main__":
-    main()

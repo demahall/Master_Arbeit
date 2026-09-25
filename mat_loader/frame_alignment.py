@@ -1,10 +1,12 @@
-"""
-frame_alignment.py – Zentrales Frame-Matching: Holland .mat ↔ TIF-Dateien
-==========================================================================
+"""Zentrales Frame-Matching: Holland .mat ↔ TIF-Dateien.
 
-Einzige öffentliche Schnittstelle:
-    build_frame_alignment(eval_params, tif_dir, strict=False)
-    get_valid_frames(alignment)
+Baut das positionelle Mapping zwischen Holland-.mat-Array-Indizes und
+TIF-Dateien (oder einer sortierten frame_nr-Liste ohne TIF-Verzeichnis) auf.
+Einzige öffentliche Schnittstelle für dieses Mapping: kein Downstream-Skript
+sortiert TIF-Dateien selbst oder baut einen eigenen Holland-Index-Lookup.
+
+Importiert von mask_generator.py, datensplit.py, visualisierung_komplett.py
+sowie beiden Validierung-Skripten.
 
 Mapping-Regel (verbindlich):
     Holland .mat-Array-Index i entspricht dem i-ten TIF-Bild in aufsteigend
@@ -19,6 +21,9 @@ Usage
     alignment = build_frame_alignment(eval_params, Path("D:/Aufnahme/"))
     for fnr, entry in get_valid_frames(alignment).items():
         print(fnr, entry["cage_outer"]["cx"])
+
+Author: Danil Almahalli
+Date: September 2026
 """
 
 from __future__ import annotations
@@ -45,8 +50,7 @@ def build_frame_alignment(
     tif_dir: Path,
     strict: bool = False,
 ) -> dict[int, dict]:
-    """
-    Baut das positionelle Mapping Holland .mat-Array ↔ TIF-Dateinamen auf.
+    """Baut das positionelle Mapping Holland .mat-Array ↔ TIF-Dateinamen auf.
 
     Mapping rule: Holland .mat array index i corresponds to the i-th TIF
     image when sorted ascending by signed frame number extracted from the
@@ -54,20 +58,20 @@ def build_frame_alignment(
     This is purely positional and independent of absolute frame numbers
     or total frame count.
 
-    Parameter
-    ---------
+    Parameters
+    ----------
     eval_params : EvalParams
         Geladene Holland-Daten. Benötigt: n_frames_raw, valid_frame_indices,
         cage_outer, cage_inner.
     tif_dir : Path
         Ordner mit *.tif-Dateien.
-    strict : bool
+    strict : bool, optional
         True  → ValueError bei Längen-Mismatch (n_frames_raw ≠ n_tif).
-        False → Warning loggen, Verarbeitung fortsetzen.
+        False → Warning loggen, Verarbeitung fortsetzen (Default False).
 
-    Rückgabe
-    --------
-    dict[int, dict]
+    Returns
+    -------
+    alignment : dict of int to dict
         frame_nr (signed int aus Dateiname) → {
             "tif_path":        Path,
             "tif_stem":        str,
@@ -161,9 +165,7 @@ def build_alignment_from_frame_nrs(
     frame_nrs_sorted: "list[int] | np.ndarray",
     strict: bool = False,
 ) -> dict[int, dict]:
-    """
-    Wie build_frame_alignment(), aber nimmt sortierte frame_nrs aus einer CSV
-    statt TIF-Dateien zu scannen.
+    """Wie build_frame_alignment(), aber nimmt sortierte frame_nrs aus einer CSV.
 
     Mapping rule: frame_nrs_sorted[i] entspricht Holland raw index i —
     dieselbe positionelle Regel wie build_frame_alignment().
@@ -172,10 +174,22 @@ def build_alignment_from_frame_nrs(
     Gedacht für Validierungsskripte, die kein TIF-Verzeichnis haben, aber eine
     CSV mit frame_nr-Spalte (sortiert nach frame_nr ascending).
 
-    Rückgabe
-    --------
-    dict[int, dict] – gleiche Struktur wie build_frame_alignment(),
-                      tif_path und tif_stem sind None.
+    Parameters
+    ----------
+    eval_params : EvalParams
+        Geladene Holland-Daten.
+    frame_nrs_sorted : list of int or np.ndarray
+        Aufsteigend sortierte frame_nr-Werte, Länge muss n_frames_raw
+        entsprechen.
+    strict : bool, optional
+        True → ValueError bei Längen-Mismatch; False → Warning loggen
+        (Default False).
+
+    Returns
+    -------
+    alignment : dict of int to dict
+        Gleiche Struktur wie build_frame_alignment(), tif_path und tif_stem
+        sind None.
     """
     frame_nrs_list = [int(f) for f in frame_nrs_sorted]
     n_csv = len(frame_nrs_list)
@@ -241,17 +255,18 @@ def build_alignment_from_frame_nrs(
 
 
 def get_valid_frames(alignment: dict[int, dict]) -> dict[int, dict]:
-    """
-    Gibt nur die Einträge mit is_valid=True aus dem Alignment-Dict zurück.
+    """Gibt nur die Einträge mit is_valid=True aus dem Alignment-Dict zurück.
 
-    Parameter
-    ---------
-    alignment : dict
-        Ausgabe von build_frame_alignment().
+    Parameters
+    ----------
+    alignment : dict of int to dict
+        Ausgabe von build_frame_alignment() oder
+        build_alignment_from_frame_nrs().
 
-    Rückgabe
-    --------
-    dict[int, dict]
-        Teilmenge von alignment, gefiltert auf is_valid=True, nach frame_nr geordnet.
+    Returns
+    -------
+    valid : dict of int to dict
+        Teilmenge von alignment, gefiltert auf is_valid=True, nach frame_nr
+        geordnet.
     """
     return {fnr: entry for fnr, entry in alignment.items() if entry["is_valid"]}
