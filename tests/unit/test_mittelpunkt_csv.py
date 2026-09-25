@@ -15,11 +15,11 @@ from pathlib import Path
 import torch
 import numpy as np
 
-from Yang_Algorithmus.tools.mittelpunkt_csv import _load_model_from_checkpoint
-from Yang_Algorithmus.pipeline.model import SAMUNet, MeanTeacherWrapper
+from kaefigdynamik.inference.mittelpunkt_csv import _load_model_from_checkpoint
+from kaefigdynamik.model.sam_unet import SAMUNet, MeanTeacherWrapper
 
 # Stub GUI-abhaengige Module (OpenCV-Fenster beim Crop-Confirm)
-for _name in ('Yang_Algorithmus.tools.crop_selector',):
+for _name in ('kaefigdynamik.data.crop',):
     if _name not in sys.modules:
         m = types.ModuleType(_name)
         m.confirm_crop            = lambda *a, **kw: True

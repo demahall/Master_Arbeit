@@ -21,11 +21,11 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from Yang_Algorithmus.tools.eval_full_recording import (
+from kaefigdynamik.inference.eval_full_recording import (
     _get_all_valid_frames,
     _full_output_csv_path,
 )
-from Yang_Algorithmus.tools.mittelpunkt_csv import InferenceDataset
+from kaefigdynamik.inference.mittelpunkt_csv import InferenceDataset
 
 
 def _write_metadata_csv(path: Path, flags: dict) -> None:

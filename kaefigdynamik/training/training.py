@@ -32,7 +32,7 @@ from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Optional
 
-from .model import SAMUNet
+from kaefigdynamik.model.sam_unet import SAMUNet
 from .training_utils import compute_seg_loss, cosine_lr, save_checkpoint, load_checkpoint, make_writer
 
 
@@ -110,7 +110,7 @@ def train_one_epoch(model, loader, optimizer, device):
 @torch.no_grad()
 def validate_one_epoch(model, loader, device):
     """Algorithm 1, Zeilen 5–7."""
-    from .evaluate import batch_centroid_deviation
+    from kaefigdynamik.evaluation.metrics import batch_centroid_deviation
 
     model.eval()
     tot_loss = tot_bce = tot_dice = tot_iou = 0.0
@@ -194,7 +194,7 @@ def train(tif_dir=None, cfg=None, device=None, resume_from=None, crop_config=Non
     use_split = split_dir is not None
     if use_split:
         # ── T17: materialisierter Split (Mixed-Ansatz, Ablation-Fairness) ────
-        from .dataset import MaterializedSplitDataset
+        from kaefigdynamik.data.dataset import MaterializedSplitDataset
         from torch.utils.data import DataLoader
 
         split_dir = Path(split_dir)
@@ -223,7 +223,7 @@ def train(tif_dir=None, cfg=None, device=None, resume_from=None, crop_config=Non
         if tif_dir is None:
             raise ValueError("train() benötigt entweder split_dir ODER tif_dir.")
         # Daten – split_seed ist fix (DD#3: identisches Testset über alle Läufe)
-        from .dataset import get_dataloaders
+        from kaefigdynamik.data.dataset import get_dataloaders
         train_dl, val_dl, _ = get_dataloaders(
             tif_dir=tif_dir, image_size=512,
             batch_size=cfg.batch_size, num_workers=cfg.num_workers, seed=cfg.split_seed,

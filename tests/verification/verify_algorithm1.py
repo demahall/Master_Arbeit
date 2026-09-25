@@ -8,7 +8,7 @@ Keine echten TIF-Bilder oder Masken benoetigt - laeuft vollstaendig
 auf synthetischen Zufallsdaten auf der CPU.
 
 Aufruf:
-    python Yang_Algorithmus/verify_algorithm1.py
+    python -m tests.verification.verify_algorithm1
 
 Exit-Code: 0 wenn alle Checks bestanden, 1 bei mindestens einem FAIL.
 """
@@ -19,11 +19,11 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 
-from Yang_Algorithmus.pipeline.model import SAMUNet, MeanTeacherWrapper
-from Yang_Algorithmus.config import TrainConfig
-from Yang_Algorithmus.pipeline.training_apmt import (APMTTrainer, strong_augment,
+from kaefigdynamik.model.sam_unet import SAMUNet, MeanTeacherWrapper
+from kaefigdynamik.config import TrainConfig
+from kaefigdynamik.training.training_apmt import (APMTTrainer, strong_augment,
                                                       weak_augment, inverse_transform)
-from Yang_Algorithmus.pipeline.training_utils import compute_seg_loss
+from kaefigdynamik.training.training_utils import compute_seg_loss
 
 # ── Konstanten ───────────────────────────────────────────────────────────────
 

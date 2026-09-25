@@ -5,7 +5,7 @@ Testet den erweiterten TrainConfig (mode, use_sam, APMT-Hyperparameter,
 Aufnahme-Felder, Validierungslogik).
 """
 
-from Yang_Algorithmus.config import TrainConfig
+from kaefigdynamik.config import TrainConfig
 
 
 # ===========================================================================

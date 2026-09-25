@@ -43,11 +43,11 @@ es gibt keine Divergenz zu training_apmt.py zu schliessen.
 
 Reine Analyse/Diagnostik – kein Unit-Test, keine Assertions. Laeuft auf
 echten Checkpoints + echten Aufnahmen (nicht Teil von `python -m pytest
-Yang_Algorithmus/tests/`).
+tests/`).
 
 Aufruf aus Projektwurzel (almahalli_thesis/):
-    python -m Yang_Algorithmus.tools.diagnose_teacher \
-        --run_dir Yang_Algorithmus/experiments/sam_unet_apmt/B_nach_A/run1_seed1 \
+    python -m diagnostics.diagnose_teacher \
+        --run_dir kaefigdynamik/experiments/sam_unet_apmt_mixed/run1_seed1 \
         --target_tif_dir "D:/Masterthesis/Ausgewertete_Bilder/GMNL_127N_6-5k_noAir_001_OK"
 
     Optionale Flags:
@@ -91,11 +91,11 @@ from types import SimpleNamespace
 import torch
 from torch.utils.data import DataLoader, Subset
 
-from Yang_Algorithmus.pipeline.dataset import CageBearingDataset
-from Yang_Algorithmus.pipeline.model import SAMUNet
-from Yang_Algorithmus.pipeline.training_apmt import APMTTrainer, select_target_split
-from Yang_Algorithmus.tools.crop_selector import load_crop_for_recording
-from paths import BASE_TIF_DIR, get_output_dir
+from kaefigdynamik.data.dataset import CageBearingDataset
+from kaefigdynamik.model.sam_unet import SAMUNet
+from kaefigdynamik.training.training_apmt import APMTTrainer, select_target_split
+from kaefigdynamik.data.crop import load_crop_for_recording
+from kaefigdynamik.paths import BASE_TIF_DIR, get_output_dir
 
 
 # ===========================================================================
@@ -589,7 +589,7 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument('--run_dir', type=Path, required=True,
                    help="Pfad zum APMT-Run-Ordner (enthaelt checkpoints/ + config.json), "
-                        "z.B. Yang_Algorithmus/experiments/sam_unet_apmt/B_nach_A/run1_seed1")
+                        "z.B. kaefigdynamik/experiments/sam_unet_apmt_mixed/run1_seed1")
     p.add_argument('--epochs', type=int, nargs='+', default=[10, 100, 300, 600],
                    help="Checkpoint-Epochen, die geladen werden (default: 10 100 300 600, "
                         "T9 – angepasst an checkpoint_every=10 ueber 600 Epochen)")

@@ -19,7 +19,7 @@ Reine Analyse/Diagnostik – kein Unit-Test, keine Assertions. Ellipsenfit
 läuft über centroid.fit_ellipse_direct() (keine eigene Reimplementierung
 mehr, 23.08.2026 entduplifiziert) – dieses Skript ergänzt nur die
 Residuen-Diagnostik (RMS/Max) obendrauf. Nicht Teil von
-`python -m pytest Yang_Algorithmus/tests/`.
+`python -m pytest tests/`.
 
 Plot (1×2, EIN Frame, zwei Pipeline-Schritte nebeneinander, TEXTLOS für
 Inkscape-Weiterverarbeitung in der Ausarbeitung – kein Titel, keine
@@ -48,8 +48,8 @@ Anzahl Konturpunkte n (Größenordnung Hunderte/Tausende) + 1/sqrt(n) –
 Kennzahl für ein 1/√N-Genauigkeitsargument des Ellipsenfits.
 
 Aufruf:
-    python -m Yang_Algorithmus.tools.analyze_inference_ellipsefit
-    python -m Yang_Algorithmus.tools.analyze_inference_ellipsefit --polar
+    python -m diagnostics.analyze_inference_ellipsefit
+    python -m diagnostics.analyze_inference_ellipsefit --polar
 
 T-PLOT-10 (--polar, Kap. 5.3, additiv, 25.08.2026): main_polar() vergleicht
 Supervised- vs. APMT-Checkpoint (2 Checkpoint-Dialoge statt einem) für
@@ -80,14 +80,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from tkinter import Tk, filedialog
 
-from Yang_Algorithmus.tools.mittelpunkt_csv import (
+from kaefigdynamik.inference.mittelpunkt_csv import (
     _load_model_from_checkpoint,
     _get_test_split_frames,
     _get_target_test_split_frames,
 )
-from Yang_Algorithmus.pipeline.centroid import extract_ring_contour, fit_ellipse_direct
-from Yang_Algorithmus.pipeline.evaluate import fill_outer_contour
-from paths import BASE_TIF_DIR, MASK_DIR, RECORDINGS_BY_NAME
+from kaefigdynamik.inference.centroid import extract_ring_contour, fit_ellipse_direct
+from kaefigdynamik.evaluation.metrics import fill_outer_contour
+from kaefigdynamik.paths import BASE_TIF_DIR, MASK_DIR, RECORDINGS_BY_NAME
 
 PRED_FIT_COLOR    = "#1100FF"   # Blau  – Prädiktions-Ellipse + Mittelpunkt
 HOLLAND_COLOR     = "#FF0000"   # Rot   – Holland-Referenzellipse

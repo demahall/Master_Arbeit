@@ -71,8 +71,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from mat_loader.eval_params import EvalParams
-from paths import RECORDINGS
+from kaefigdynamik.io.eval_params import EvalParams
+from kaefigdynamik.paths import RECORDINGS
 
 # Farbverlauf Teacher-Punkte: fixer Bereich (nicht datenabhängig), damit
 # mehrere Orbit-Plots verschiedener Aufnahmen dieselbe Farbskala teilen.
@@ -327,7 +327,7 @@ def plot_orbit_test_mode(
 def _pick_file(title: str, filetypes: list[tuple[str, str]]) -> Path:
     """
     Öffnet einen Datei-Öffnen-Dialog (Tkinter), Muster identisch zu
-    Yang_Algorithmus/tools/analyze_inference_ellipsefit.py::_pick_file().
+    diagnostics/analyze_inference_ellipsefit.py::_pick_file().
     Bricht das Skript ab, wenn keine Datei ausgewählt wird.
     """
     root = Tk()

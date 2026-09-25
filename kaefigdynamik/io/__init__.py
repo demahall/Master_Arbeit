@@ -2,7 +2,7 @@
 
 Re-exportiert die öffentlichen Namen aus eval_params.py (EvalParams-Dataclass
 + Loader) und frame_alignment.py (Holland .mat ↔ TIF-Frame-Mapping), damit
-Konsumenten `from mat_loader import EvalParams, build_frame_alignment, ...`
+Konsumenten `from kaefigdynamik.io import EvalParams, build_frame_alignment, ...`
 statt der Submodul-Pfade verwenden können.
 
 Author: Danil Almahalli

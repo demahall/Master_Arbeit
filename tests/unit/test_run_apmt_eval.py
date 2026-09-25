@@ -7,7 +7,7 @@ Deckt die drei Testkriterien aus CLAUDE.md-Task T19 ab:
     (b) --recording (main()) wertet exakt die angegebene(n) kurz_id(s) aus;
         eine unbekannte kurz_id bricht mit Fehlermeldung ab.
     (c) Der Schema-Guard von append_summary_row() wird bereits in
-        Yang_Algorithmus/tests/test_evaluate_summary_schema.py abgedeckt.
+        tests/unit/test_evaluate_summary_schema.py abgedeckt.
 
 Für (a) werden die I/O-lastigen Abhängigkeiten von eval_recording_mixed()
 (Checkpoint-Laden, TIF-Inferenz-Dataset, Holland-.mat-Laden) gemockt - nur
@@ -27,9 +27,9 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import run_apmt_eval as rae
-from Yang_Algorithmus.pipeline.evaluate import boundary_iou
-from Yang_Algorithmus.pipeline.mask_generator import EllipseFit, HollandResult
-from mat_loader.eval_params import EvalParams
+from kaefigdynamik.evaluation.metrics import boundary_iou
+from kaefigdynamik.data.masks import EllipseFit, HollandResult
+from kaefigdynamik.io.eval_params import EvalParams
 
 
 def _disc_mask(size: int, center: tuple, radius: float) -> np.ndarray:

@@ -28,9 +28,9 @@ noetig: fill_outer_contour() (DD#70) dient der Boundary-IoU-Berechnung
 gegen eine GT-Maske, die es hier nicht gibt (kein Holland-Join, s.u.).
 
 Verwendung (aus Projektstamm):
-    python -m Yang_Algorithmus.tools.eval_full_recording \\
-        --checkpoint Yang_Algorithmus/experiments/sam_unet_apmt_yang_repro/A_nach_B/run1_seed1/checkpoints/best_model.pt \\
-        --recording B --method apmt --run_index 1 --skip-crop-confirm
+    python -m kaefigdynamik.inference.eval_full_recording \\
+        --checkpoint kaefigdynamik/experiments/sam_unet_apmt_mixed/run1_seed1/checkpoints/best_model.pt \\
+        --recording A --method apmt --run_index 1 --skip-crop-confirm
 
 CSV-Spalten (identisch zu mittelpunkt_csv.py::run_inference()):
     filename, frame_nr, x_center, y_center, a, b, angle_deg, inference_ms
@@ -50,9 +50,9 @@ import csv
 import sys
 from pathlib import Path
 
-from Yang_Algorithmus.tools.crop_selector import confirm_crop, load_crop_for_recording
-from Yang_Algorithmus.tools.mittelpunkt_csv import run_inference
-from paths import RECORDINGS, get_output_dir
+from kaefigdynamik.data.crop import confirm_crop, load_crop_for_recording
+from kaefigdynamik.inference.mittelpunkt_csv import run_inference
+from kaefigdynamik.paths import RECORDINGS, get_output_dir
 
 
 # ===========================================================================
@@ -71,7 +71,7 @@ def _get_all_valid_frames(output_dir: Path) -> set[int]:
     if not meta_csv.exists():
         raise FileNotFoundError(
             f"metadata.csv nicht gefunden: {meta_csv}\n"
-            f"Zuerst Masken generieren: python -m Yang_Algorithmus.pipeline.mask_generator"
+            f"Zuerst Masken generieren (siehe kaefigdynamik.data.masks)"
         )
 
     valid_fnrs: set[int] = set()

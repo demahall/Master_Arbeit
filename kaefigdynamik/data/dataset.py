@@ -59,7 +59,7 @@ from torch.utils.data import Dataset, DataLoader, Subset
 from pathlib import Path
 from typing import Optional
 
-from paths import BASE_TIF_DIR, MASK_DIR
+from kaefigdynamik.paths import BASE_TIF_DIR, MASK_DIR
 
 # ===========================================================================
 # DATASET

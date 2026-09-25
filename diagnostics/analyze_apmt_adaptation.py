@@ -12,11 +12,11 @@ auf der Target Domain:
 
 Reine Analyse/Diagnostik – kein Unit-Test, keine Assertions. Laeuft auf
 echten Checkpoints + echten Aufnahmen (nicht Teil von `python -m pytest
-Yang_Algorithmus/tests/`).
+tests/`).
 
 Aufruf aus Projektwurzel (almahalli_thesis/):
-  python -m Yang_Algorithmus.tools.analyze_apmt_adaptation \
-      --checkpoint experiments/sam_unet_apmt/A_nach_B/run1_seed42/checkpoints/best_model.pt \
+  python -m diagnostics.analyze_apmt_adaptation \
+      --checkpoint kaefigdynamik/experiments/sam_unet_apmt_mixed/run1_seed1/checkpoints/best_model.pt \
       --target_recording GMNS_6_5k_127N_noAir_norattle_001_OK \
       --batch_size 4 \
       --max_batches 50 \
@@ -35,19 +35,19 @@ from torch.utils.data import DataLoader
 
 # ── Imports aus der Pipeline ──────────────────────────────────────────
 try:
-    from Yang_Algorithmus.pipeline.model import SAMUNet
-    from Yang_Algorithmus.pipeline.dataset import UnlabeledCageDataset
-    from Yang_Algorithmus.pipeline.training_apmt import strong_augment, weak_augment, inverse_transform
-    from Yang_Algorithmus.tools.crop_selector import load_crop_for_recording
-    from paths import BASE_TIF_DIR, get_output_dir
+    from kaefigdynamik.model.sam_unet import SAMUNet
+    from kaefigdynamik.data.dataset import UnlabeledCageDataset
+    from kaefigdynamik.training.training_apmt import strong_augment, weak_augment, inverse_transform
+    from kaefigdynamik.data.crop import load_crop_for_recording
+    from kaefigdynamik.paths import BASE_TIF_DIR, get_output_dir
 except ImportError:
     _root = Path(__file__).resolve().parent.parent.parent
     sys.path.insert(0, str(_root))
-    from Yang_Algorithmus.pipeline.model import SAMUNet
-    from Yang_Algorithmus.pipeline.dataset import UnlabeledCageDataset
-    from Yang_Algorithmus.pipeline.training_apmt import strong_augment, weak_augment, inverse_transform
-    from Yang_Algorithmus.tools.crop_selector import load_crop_for_recording
-    from paths import BASE_TIF_DIR, get_output_dir
+    from kaefigdynamik.model.sam_unet import SAMUNet
+    from kaefigdynamik.data.dataset import UnlabeledCageDataset
+    from kaefigdynamik.training.training_apmt import strong_augment, weak_augment, inverse_transform
+    from kaefigdynamik.data.crop import load_crop_for_recording
+    from kaefigdynamik.paths import BASE_TIF_DIR, get_output_dir
 
 
 def load_apmt_checkpoint(checkpoint_path: Path, device: torch.device):

@@ -3,9 +3,9 @@ import numpy as np
 import matplotlib.pyplot as plt
 from pathlib import Path
 
-from Yang_Algorithmus.pipeline.dataset import get_dataloaders
-from Yang_Algorithmus.pipeline.model import SAMUNet
-from Yang_Algorithmus.pipeline.training import TrainConfig
+from kaefigdynamik.data.dataset import get_dataloaders
+from kaefigdynamik.model.sam_unet import SAMUNet
+from kaefigdynamik.training.training import TrainConfig
 
 
 def _load_model(checkpoint_path: Path, device: torch.device):
@@ -38,7 +38,7 @@ def _load_model(checkpoint_path: Path, device: torch.device):
 
 
 if __name__ == '__main__':
-    from paths import get_recording_dir, CHECK_POINT_PATH
+    from kaefigdynamik.paths import get_recording_dir, CHECK_POINT_PATH
 
     TIF_DIR    = get_recording_dir()
     CHECKPOINT = CHECK_POINT_PATH

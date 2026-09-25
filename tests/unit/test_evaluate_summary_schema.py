@@ -11,7 +11,7 @@ muss ein klarer ValueError geworfen werden, ohne die Datei zu verändern.
 import csv
 from pathlib import Path
 
-from Yang_Algorithmus.pipeline.evaluate import SUMMARY_COLS, append_summary_row
+from kaefigdynamik.evaluation.metrics import SUMMARY_COLS, append_summary_row
 
 _OLD_SUMMARY_COLS = [
     "run_index", "recording", "eval_split", "n_frames",

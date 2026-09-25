@@ -25,7 +25,7 @@ Verwendung:
     )
 
     # CSV exportieren (via mittelpunkt_csv.py):
-    #   python -m Yang_Algorithmus.tools.mittelpunkt_csv --checkpoint <ckpt>
+    #   python -m kaefigdynamik.inference.mittelpunkt_csv --checkpoint <ckpt>
     #           --recording <name> --method sup --run_index <k> --eval_frame_set @test_split
 
 Author: Danil Almahalli
@@ -44,7 +44,7 @@ from pathlib import Path
 from dataclasses import dataclass
 from typing import Optional
 
-from .centroid import extract_centroid_from_mask
+from kaefigdynamik.inference.centroid import extract_centroid_from_mask
 
 # ===========================================================================
 # MASKE -> MITTELPUNKT (einzige Austauschstelle fuer Postprocessing)
@@ -784,9 +784,9 @@ def evaluate_recording_cross_domain(
         Wenn summary_csv gesetzt ist, aber run_index oder eval_split fehlt.
     """
     # Lazy imports – Abhängigkeiten nur für diese Funktion
-    from paths import load_mat_from_data_subfolder, MASK_DIR as _DEFAULT_MASK_DIR
-    from mat_loader.frame_alignment import build_frame_alignment, get_valid_frames
-    from .model import SAMUNet
+    from kaefigdynamik.paths import load_mat_from_data_subfolder, MASK_DIR as _DEFAULT_MASK_DIR
+    from kaefigdynamik.io.frame_alignment import build_frame_alignment, get_valid_frames
+    from kaefigdynamik.model.sam_unet import SAMUNet
 
     recording_dir   = Path(recording_dir)
     mask_root       = Path(mask_root)
@@ -822,7 +822,7 @@ def evaluate_recording_cross_domain(
         model.load_state_dict(ckpt['teacher_state_dict'])
         print(f"  Checkpoint: APMT Teacher  Epoche={ckpt.get('epoch', '?')}")
     else:
-        from .training import TrainConfig as _TC
+        from kaefigdynamik.training.training import TrainConfig as _TC
         _tc = _TC()
         model = SAMUNet(_tc.in_channels, _tc.n_classes, _tc.base_channels).to(device)
         state_key = 'model' if 'model' in ckpt else 'student_state_dict'

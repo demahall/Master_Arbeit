@@ -22,7 +22,7 @@ Zugriff in diesem Unit-Test nötig).
 import numpy as np
 import cv2
 
-from Yang_Algorithmus.pipeline.evaluate import (
+from kaefigdynamik.evaluation.metrics import (
     fill_outer_contour,
     boundary_iou,
     _boundary_band,

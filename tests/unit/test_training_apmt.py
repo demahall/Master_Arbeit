@@ -10,14 +10,14 @@ import torch.nn as nn
 from pathlib import Path
 from torch.utils.data import DataLoader, TensorDataset
 
-import Yang_Algorithmus.pipeline.training_apmt as training_apmt_mod
-from Yang_Algorithmus.pipeline.training_apmt import (
+import kaefigdynamik.training.training_apmt as training_apmt_mod
+from kaefigdynamik.training.training_apmt import (
     strong_augment, weak_augment, inverse_transform, APMTTrainer,
     build_target_val_loader, build_source_train_loader,
     select_frames, select_target_split, assert_disjoint_train_val,
 )
-from Yang_Algorithmus.pipeline.dataset import CageBearingDataset
-from Yang_Algorithmus.tests.test_dataset import synthetic_recording, IMG_SIZE
+from kaefigdynamik.data.dataset import CageBearingDataset
+from tests.unit.test_dataset import synthetic_recording, IMG_SIZE
 
 
 # ===========================================================================
@@ -199,7 +199,7 @@ if __name__ == '__main__':
 # T-APMT-07 Tests: APMTTrainer Adaptive Threshold (Gl. 5-7)
 # ===========================================================================
 
-from Yang_Algorithmus.pipeline.training_apmt import APMTTrainer
+from kaefigdynamik.training.training_apmt import APMTTrainer
 
 
 class _MockConfig:
@@ -720,7 +720,7 @@ def test_apmt_checkpoint_contains_5_components():
     print("  T-APMT-09 Test 3: Checkpoint enthaelt alle 5 Keys")
     print("=" * 60)
 
-    from Yang_Algorithmus.pipeline.training_utils import load_checkpoint
+    from kaefigdynamik.training.training_utils import load_checkpoint
 
     with tempfile.TemporaryDirectory() as tmpdir:
         cfg = _SmokeConfig()
@@ -814,8 +814,8 @@ if __name__ == '__main__':
 # T-APMT-10 Tests: Extended Checkpointing
 # ===========================================================================
 
-from Yang_Algorithmus.pipeline.training_apmt import _config_to_dict
-from Yang_Algorithmus.pipeline.training_utils import check_config_compat, load_checkpoint, save_checkpoint
+from kaefigdynamik.training.training_apmt import _config_to_dict
+from kaefigdynamik.training.training_utils import check_config_compat, load_checkpoint, save_checkpoint
 
 
 def test_checkpoint_save_reload_identical_state():
@@ -981,7 +981,7 @@ def test_backward_compat_supervised_checkpoint():
         device = torch.device('cpu')
 
         # Erzeuge einen supervised Checkpoint (training.py Format: key='model')
-        from Yang_Algorithmus.pipeline.model import SAMUNet
+        from kaefigdynamik.model.sam_unet import SAMUNet
         sup_model = SAMUNet(in_channels=3, n_classes=2, base=8, use_sam=False)
         save_checkpoint(
             ckpt_path,
@@ -1268,7 +1268,7 @@ def test_n_target_val_frames_config_default_yields_30_val_frames():
     print("  T4 Test: n_target_val_frames=30 -> genau 30 Frames im val_dl")
     print("=" * 60)
 
-    from Yang_Algorithmus.config import TrainConfig
+    from kaefigdynamik.config import TrainConfig
 
     cfg = TrainConfig(mode="apmt", target_recording="x")
     assert cfg.n_target_val_frames == 30, "TrainConfig-Default muss 30 sein (T4)"

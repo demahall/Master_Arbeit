@@ -16,7 +16,7 @@ Mapping-Regel (verbindlich):
 
 Usage
 -----
-    from mat_loader.frame_alignment import build_frame_alignment, get_valid_frames
+    from kaefigdynamik.io.frame_alignment import build_frame_alignment, get_valid_frames
 
     alignment = build_frame_alignment(eval_params, Path("D:/Aufnahme/"))
     for fnr, entry in get_valid_frames(alignment).items():
@@ -36,7 +36,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from .eval_params import EvalParams
 
-_logger = logging.getLogger("mat_loader")
+_logger = logging.getLogger("kaefigdynamik.io")
 
 
 def _extract_frame_nr(filename: str) -> int | None:

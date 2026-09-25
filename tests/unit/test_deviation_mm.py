@@ -36,7 +36,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from Yang_Algorithmus.pipeline.evaluate import _centroid_512_to_1024
+from kaefigdynamik.evaluation.metrics import _centroid_512_to_1024
 
 # ===========================================================================
 # SYNTHETISCHE KONFIGURATION

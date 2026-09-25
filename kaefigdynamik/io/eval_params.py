@@ -11,7 +11,7 @@ beide Validierung-Skripte.
 
 Usage
 -----
-    from mat_loader.eval_params import EvalParams, explore_mat
+    from kaefigdynamik.io.eval_params import EvalParams, explore_mat
 
     # Ohne Kantenpunkt-Masken (Datei wird intern geschlossen):
     params = EvalParams.from_mat("path/to/evalParam.mat")
@@ -39,7 +39,7 @@ from typing import Any, Optional
 import h5py
 import numpy as np
 
-_logger = logging.getLogger("mat_loader")
+_logger = logging.getLogger("kaefigdynamik.io")
 
 
 # ===========================================================================

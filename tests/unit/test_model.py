@@ -3,7 +3,7 @@ Test des SAM-UNet Modells – Verifizierung gegen Yang et al. (2026).
 """
 
 import torch
-from Yang_Algorithmus.pipeline.model import SAMUNet, MeanTeacherWrapper, count_parameters, model_summary, submodule_parameter_breakdown
+from kaefigdynamik.model.sam_unet import SAMUNet, MeanTeacherWrapper, count_parameters, model_summary, submodule_parameter_breakdown
 
 
 def test_forward_pass():
@@ -62,7 +62,7 @@ def test_sam_components():
     print("  Test 3: SAM-Komponenten (Gl. 1, 2, 3)")
     print("=" * 60)
 
-    from Yang_Algorithmus.pipeline.model import SpatialAttention, ChannelAttention, SAM
+    from kaefigdynamik.model.sam_unet import SpatialAttention, ChannelAttention, SAM
 
     B, F_l, F_g, H, W = 2, 64, 128, 128, 128
     x = torch.randn(B, F_l, H, W)

@@ -5,20 +5,21 @@ Die Selektion lebt hier, nicht im Training (training_apmt.py) - Ablation
 braucht beweisbar identische Daten.
 
 compute_target_test_manifest() bleibt zusätzlich erhalten (Legacy-Transfer-
-Pfad, RECORDING_LETTERS A-G) - wird noch von
-Yang_Algorithmus/tools/build_target_test_manifests.py gebraucht (siehe U3,
-CLAUDE.md: RECORDINGS/RECORDING_LETTERS erst dort abgelöst). Die volle
-split_transfer()-Funktion (Source+Target-Selektion fürs Transfer-Training)
-wurde beim Repo-Umbau (U1) entfernt - sie hatte keine aktiven Aufrufer mehr,
-nachdem Yang_Algorithmus/run.py bereits vorher gelöscht wurde.
+Pfad, RECORDING_LETTERS A-G) - wird noch von build_target_test_manifests()
+(unten, frueher eigenes Skript Yang_Algorithmus/tools/
+build_target_test_manifests.py, seit U2 hier zusammengefuehrt) gebraucht
+(siehe U3, CLAUDE.md: RECORDINGS/RECORDING_LETTERS erst dort abgelöst). Die
+volle split_transfer()-Funktion (Source+Target-Selektion fürs Transfer-
+Training) wurde beim Repo-Umbau (U1) entfernt - sie hatte keine aktiven
+Aufrufer mehr, nachdem Yang_Algorithmus/run.py bereits vorher gelöscht wurde.
 
-Wird importiert von run_mixed_apmt.py (materialize/train/train-supervised),
-run_apmt_eval.py und Yang_Algorithmus/tools/build_target_test_manifests.py.
+Wird importiert von run_mixed_apmt.py (materialize/train/train-supervised)
+und run_apmt_eval.py.
 
 Einheitlicher Selektions-Mechanismus
 -------------------------------------
 Ausschließlich select_frames()/select_target_split() (choice-basiert,
-Yang_Algorithmus.pipeline.training_apmt) - kein dritter RNG-Mechanismus.
+kaefigdynamik.training.training_apmt) - kein dritter RNG-Mechanismus.
 dataset.split_dataset() ist für neue Splits DEPRECATED (Kommentar dort):
 rng.permutation() liefert bei identischem Seed eine ANDERE Permutation als
 rng.choice(n, n, replace=False) (empirisch verifiziert) - beide Ansätze
@@ -81,13 +82,13 @@ from typing import Optional
 import cv2
 import numpy as np
 
-import paths
-from mat_loader.eval_params import EvalParams
-from mat_loader.frame_alignment import build_frame_alignment, get_valid_frames
-from Yang_Algorithmus.pipeline.mask_generator import (
+import kaefigdynamik.paths as paths
+from kaefigdynamik.io.eval_params import EvalParams
+from kaefigdynamik.io.frame_alignment import build_frame_alignment, get_valid_frames
+from kaefigdynamik.data.masks import (
     DEFAULT_IMAGE_SHAPE, EllipseFit, HollandResult, generate_mask,
 )
-from Yang_Algorithmus.pipeline.training_apmt import select_target_split
+from kaefigdynamik.training.training_apmt import select_target_split
 
 DEFAULT_FRAME_SELECTION_SEED = 42
 
@@ -177,8 +178,9 @@ def _load_holland_data(frames_dir: Path, mat_path: Path) -> list[HollandResult]:
 
     mat_path kommt direkt aus paths.get_aufnahme() statt aus
     <frames_dir>/Evaluation/Data/ abgeleitet zu werden (DEPRECATED-Pfad,
-    existiert nicht mehr für alle Aufnahmen). Importiert ausschließlich
-    EvalParams.from_mat(), nie mat_loader.py direkt.
+    existiert nicht mehr für alle Aufnahmen). Laedt ausschließlich über
+    EvalParams.from_mat() (kaefigdynamik.io.eval_params), nie über den
+    rohen HDF5/MATLAB-Reader direkt.
 
     Parameters
     ----------
@@ -375,7 +377,7 @@ def compute_target_test_manifest(
     entries : list of SplitEntry
         Nur Test-Rollen-Frames (rolle='test').
     """
-    from Yang_Algorithmus.pipeline.dataset import CageBearingDataset
+    from kaefigdynamik.data.dataset import CageBearingDataset
 
     target_dir, _ = paths.get_aufnahme(target_id)
     target_ds = CageBearingDataset(tif_dir=target_dir, image_size=512, augment=False)
@@ -484,7 +486,7 @@ def split_mixed(
     if not valid_rows:
         raise RuntimeError(
             "Kein valider Aufnahme-Ordner in aufnahmen_registry.csv "
-            "(valide==True). Zuerst validate_mat.py ausfuehren."
+            "(valide==True). Zuerst kaefigdynamik.data.registry (validate) ausfuehren."
         )
 
     entries: list[SplitEntry] = []
@@ -602,3 +604,40 @@ def materialize(entries: list[SplitEntry], out_dir: Path) -> Path:
         writer.writerows(manifest_rows)
 
     return manifest_path
+
+
+# ===========================================================================
+# TARGET-TEST-MANIFESTS FUER ALLE RECORDING_LETTERS (T15, frueher
+# Yang_Algorithmus/tools/build_target_test_manifests.py, zusammengefuehrt in
+# U2)
+# ===========================================================================
+
+def build_target_test_manifests() -> None:
+    """Erzeugt target_test_manifest.csv fuer alle Aufnahmen in RECORDING_LETTERS (A-G).
+
+    Schreibt je Aufnahme eine target_test_manifest.csv unter MASK_DIR/<name>/
+    (via compute_target_test_manifest() + write_manifest(), NUR Test-Rolle,
+    keine Bildkopien - siehe T15/DD#58-Migration).
+
+    select_target_split() haengt nur von der Ziel-Aufnahme selbst ab (Frame-
+    Anzahl + seed), nicht vom gepaarten Source - ein Manifest pro Aufnahme
+    deckt daher JEDES Source/Target-Pairing ab, in dem diese Aufnahme als
+    Target auftritt (z.B. A_nach_B und B_nach_A brauchen je das Manifest der
+    jeweiligen TARGET-Aufnahme, nicht des Paares).
+
+    Wird fuer alle 7 RECORDINGS erzeugt (nicht nur B-G), weil B_nach_A (T10,
+    Yang-Reproduktion) A als Target verwendet.
+
+    Usage
+    -----
+        python -m kaefigdynamik.data.split
+    """
+    for letter, info in paths.RECORDINGS.items():
+        out_path = paths.MASK_DIR / info['name'] / 'target_test_manifest.csv'
+        entries = compute_target_test_manifest(letter, seed=42, train_count=1000, val_count=30)
+        write_manifest(entries, out_path)
+        print(f"  {letter} ({info['name']}): {len(entries)} Test-Frames -> {out_path}")
+
+
+if __name__ == '__main__':
+    build_target_test_manifests()

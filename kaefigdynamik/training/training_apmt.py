@@ -321,7 +321,7 @@ def build_source_train_loader(
     --------
     train_loader : DataLoader auf den (augmentierten) Source-Train-Frames
     """
-    from .dataset import get_dataloaders, CageBearingDataset
+    from kaefigdynamik.data.dataset import get_dataloaders, CageBearingDataset
 
     if n_source_frames is None:
         train_loader, _, _ = get_dataloaders(
@@ -461,7 +461,7 @@ class APMTTrainer:
         Speichert Ergebnis als self.mt, self.optimizer, self.scheduler.
         Muss vor _run_loop() aufgerufen werden.
         """
-        from .model import SAMUNet, MeanTeacherWrapper
+        from kaefigdynamik.model.sam_unet import SAMUNet, MeanTeacherWrapper
         from .training_utils import cosine_lr
 
         cfg = self.config
@@ -502,7 +502,7 @@ class APMTTrainer:
         ausschließlich Teacher-IoU-basiert, DD#51/56).
         """
         from .training_utils import compute_seg_loss
-        from .evaluate import batch_centroid_deviation
+        from kaefigdynamik.evaluation.metrics import batch_centroid_deviation
 
         model.eval()
         tot_loss = tot_iou = 0.0
@@ -764,7 +764,7 @@ class APMTTrainer:
         self.target_test_image_ids wird nicht gesetzt (kein Aequivalent
         im Split-Kontrakt - Test-Frames leben nur im split_manifest.csv).
         """
-        from .dataset import MaterializedSplitDataset, UnlabeledCageDataset
+        from kaefigdynamik.data.dataset import MaterializedSplitDataset, UnlabeledCageDataset
 
         cfg = self.config
 
@@ -827,7 +827,7 @@ class APMTTrainer:
         resume_from : Pfad zu bestehendem APMT-Checkpoint oder None
         crop_config : Crop-Parameter dict (aus crop_selector) oder None
         """
-        from .model import SAMUNet, MeanTeacherWrapper
+        from kaefigdynamik.model.sam_unet import SAMUNet, MeanTeacherWrapper
         from .training_utils import load_checkpoint, make_writer
 
         cfg    = self.config
@@ -847,7 +847,7 @@ class APMTTrainer:
                     "train() benoetigt entweder split_dir ODER "
                     "source_tif_dir+target_tif_dir."
                 )
-            from .dataset import CageBearingDataset, UnlabeledCageDataset
+            from kaefigdynamik.data.dataset import CageBearingDataset, UnlabeledCageDataset
 
             # ── Source-DataLoader (nur Train, T3) ───────────────────────────────
             # split_seed bleibt FIX (DD#3) – init_seed variiert nur Gewichts-Init/Shuffle.

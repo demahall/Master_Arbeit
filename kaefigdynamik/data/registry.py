@@ -22,7 +22,7 @@ validate_entry()/validate_registry()/main_validate()
     Prueft fuer jeden Eintrag in aufnahmen_registry.csv, ob die zugeordnete
     mat-Datei fuer die Mixed-Ansatz-Pipeline nutzbar ist, und schreibt das
     Ergebnis in die Spalte 'valide' ("True"/"False") zurueck. Importiert
-    ausschliesslich EvalParams.from_mat(), nie kaefigdynamik.io.mat_loader
+    ausschliesslich EvalParams.from_mat(), nie den rohen HDF5/MATLAB-Reader
     direkt.
 
     Drei Kriterien pro Eintrag:

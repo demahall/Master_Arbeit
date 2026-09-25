@@ -25,7 +25,7 @@ import numpy as np
 import cv2
 import pytest
 
-from Yang_Algorithmus.pipeline.centroid import (
+from kaefigdynamik.inference.centroid import (
     extract_ring_contour,
     fit_ellipse_direct,
     extract_centroid_from_mask,

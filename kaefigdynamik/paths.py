@@ -7,9 +7,9 @@ registry-basierte flache Konvention (aufnahmen_registry.csv, kurz_id A-O,
 get_aufnahme()) für den Mixed-Ansatz.
 
 Wird von praktisch allen Modulen des Projekts importiert, u.a.
-build_registry.py, validate_mat.py, datensplit.py, run_mixed_apmt.py,
-run_apmt_eval.py, Yang_Algorithmus/pipeline/*, Yang_Algorithmus/tools/*
-und Validierung/*.
+kaefigdynamik.data.registry, run_mixed_apmt.py, run_apmt_eval.py sowie
+kaefigdynamik/data/*, kaefigdynamik/training/*, kaefigdynamik/inference/*,
+kaefigdynamik/evaluation/*, kaefigdynamik/visualization/* und diagnostics/*.
 
 Author: Danil Almahalli
 Date: September 2026
@@ -19,7 +19,11 @@ from pathlib import Path
 from typing import Optional
 
 # ── Projektverzeichnis ───────────────────────────────────────────────────────
-PROJECT_DIR = Path(__file__).parent.resolve()
+# paths.py liegt seit U2 unter kaefigdynamik/ (ein Verzeichnis tiefer als vor
+# dem Repo-Umbau) - PROJECT_DIR bleibt bewusst die Repo-Wurzel (.parent.parent),
+# nicht kaefigdynamik/ selbst, da CHECK_POINT_PATH relativ zur Repo-Wurzel
+# gedacht ist.
+PROJECT_DIR = Path(__file__).resolve().parent.parent
 
 # ── Rohdaten ─────────────────────────────────────────────────────────────────
 BASE_DIR     = Path("D:/Masterthesis")
@@ -206,7 +210,7 @@ def load_mat_from_data_subfolder(recording_dir: Path) -> "EvalParams":
     FileNotFoundError
         Wenn keine .mat-Datei gefunden wurde.
     """
-    from mat_loader.eval_params import EvalParams
+    from kaefigdynamik.io.eval_params import EvalParams
     mat_path = find_mat_file(recording_dir)
     if mat_path is None:
         raise FileNotFoundError(
@@ -352,8 +356,13 @@ def letter_to_path(letter: str) -> Path:
     return RECORDINGS[letter]["path"]
 
 
-# ── Yang Algorithmus ──────────────────────────────────────────────────────────
-CHECK_POINT_PATH = PROJECT_DIR / "Yang_Algorithmus" / "checkpoints" / "best_model.pt"
+# ── Legacy Fallback-Default ───────────────────────────────────────────────────
+# Zeigt seit dem Legacy-Cleanup (Sept. 2026) auf keinen existierenden Ordner
+# mehr (unveraendert vom Vor-Umbau-Zustand) - echte Checkpoints liegen unter
+# kaefigdynamik/experiments/. Nur als CLI-Default-Fallback in
+# mittelpunkt_csv.py/visualisierung.py referenziert, wird in der Praxis immer
+# per --checkpoint explizit ueberschrieben.
+CHECK_POINT_PATH = PROJECT_DIR / "kaefigdynamik" / "checkpoints" / "best_model.pt"
 
 
 def get_recording_dir() -> Path:

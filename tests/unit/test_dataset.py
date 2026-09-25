@@ -17,8 +17,8 @@ import matplotlib.pyplot as plt
 from pathlib import Path
 
 # Eigene Module
-import Yang_Algorithmus.pipeline.dataset as dataset_mod
-from Yang_Algorithmus.pipeline.dataset import CageBearingDataset, UnlabeledCageDataset, split_dataset, get_dataloaders
+import kaefigdynamik.data.dataset as dataset_mod
+from kaefigdynamik.data.dataset import CageBearingDataset, UnlabeledCageDataset, split_dataset, get_dataloaders
 
 IMG_SIZE = 64   # klein fuer Testgeschwindigkeit (reale Pipeline nutzt 512)
 

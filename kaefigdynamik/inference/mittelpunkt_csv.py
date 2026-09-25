@@ -1,5 +1,5 @@
 """
-mittelpunkt_csv.py – Allgemeine Inferenz-Pipeline (Yang_Algorithmus)
+mittelpunkt_csv.py – Allgemeine Inferenz-Pipeline (kaefigdynamik)
 =====================================================================
 Führt das trainierte SAM-UNet-Modell auf ALLEN .tif-Bildern eines
 beliebigen Aufnahme-Ordners aus und schreibt die vorhergesagten
@@ -12,8 +12,8 @@ Koordinaten im CSV: Original-Bildkoordinaten [px] (0–1024),
 direkt vergleichbar mit Holland's outer_xCenter / outer_yCenter.
 
 Verwendung (aus Projektstamm):
-    python Yang_Algorithmus/mittelpunkt_csv.py
-    python Yang_Algorithmus/mittelpunkt_csv.py --checkpoint <pfad>
+    python -m kaefigdynamik.inference.mittelpunkt_csv
+    python -m kaefigdynamik.inference.mittelpunkt_csv --checkpoint <pfad>
 
 CSV-Spalten:
     filename      Echter Dateiname (z.B. 'Y Camera-000001.tif')
@@ -39,10 +39,10 @@ import torch
 from torch.utils.data import Dataset, DataLoader
 from tqdm import tqdm
 
-from Yang_Algorithmus.pipeline.centroid import extract_centroid_from_mask
-from Yang_Algorithmus.pipeline.model import SAMUNet
-from Yang_Algorithmus.tools.crop_selector import confirm_crop, load_crop_for_recording
-from paths import (CHECK_POINT_PATH, BASE_TIF_DIR, LETTER_BY_NAME,
+from kaefigdynamik.inference.centroid import extract_centroid_from_mask
+from kaefigdynamik.model.sam_unet import SAMUNet
+from kaefigdynamik.data.crop import confirm_crop, load_crop_for_recording
+from kaefigdynamik.paths import (CHECK_POINT_PATH, BASE_TIF_DIR, LETTER_BY_NAME,
                    get_recording_dir, get_output_dir, get_transfer_output_dir)
 
 
@@ -175,7 +175,7 @@ def _load_model_from_checkpoint(
                  f"best_teacher_iou={iou:.4f}  use_sam={use_sam}")
     else:
         # ── Supervised-Checkpoint: bisheriges Format ──────────────────────
-        from Yang_Algorithmus.pipeline.training import TrainConfig as SupervisedTrainConfig
+        from kaefigdynamik.training.training import TrainConfig as SupervisedTrainConfig
         cfg = SupervisedTrainConfig()
 
         model = SAMUNet(
@@ -358,8 +358,8 @@ def _get_test_split_frames(recording_dir: Path, output_dir: Path,
     Algorithmus seit T5).
     """
     import csv as _csv
-    from Yang_Algorithmus.pipeline.dataset import CageBearingDataset, split_dataset
-    from Yang_Algorithmus.tools.crop_selector import load_crop_for_recording
+    from kaefigdynamik.data.dataset import CageBearingDataset, split_dataset
+    from kaefigdynamik.data.crop import load_crop_for_recording
 
     meta_csv = output_dir / "metadata.csv"
     if not meta_csv.exists():
@@ -407,7 +407,7 @@ def _get_target_test_split_frames(recording_dir: Path, output_dir: Path,
     fünf Stellen synchron treffen müssen (DD#58-Merksatz). Seit T15 gibt es
     stattdessen EINE materialisierte Wahrheitsquelle auf Platte:
     target_test_manifest.csv (erzeugt von
-    Yang_Algorithmus.tools.build_target_test_manifests, nutzt intern
+    kaefigdynamik.data.split.build_target_test_manifests(), nutzt intern
     ebenfalls select_target_split() — aber nur an dieser einen Stelle).
 
     select_target_split() hängt nur von der Ziel-Aufnahme selbst ab (Frame-
@@ -424,7 +424,8 @@ def _get_target_test_split_frames(recording_dir: Path, output_dir: Path,
     if not manifest_path.exists():
         raise FileNotFoundError(
             f"target_test_manifest.csv nicht gefunden: {manifest_path}\n"
-            f"Zuerst erzeugen: python -m Yang_Algorithmus.tools.build_target_test_manifests "
+            f"Zuerst erzeugen: python -c \"from kaefigdynamik.data.split import "
+            f"build_target_test_manifests; build_target_test_manifests()\" "
             f"(nutzt intern select_target_split(seed={frame_selection_seed}, "
             f"train_count={train_count}, val_count={val_count}))."
         )
@@ -569,7 +570,7 @@ def main(args_list=None) -> None:
             ok = confirm_crop(recording_dir, crop_config)
             if not ok:
                 print("\n  Crop nicht bestätigt. Abbruch.")
-                print("  → Crop neu definieren: python Yang_Algorithmus/crop_selector.py")
+                print("  → Crop neu definieren: python -m kaefigdynamik.data.crop single")
                 sys.exit(0)
     else:
         print("  [INFO] Keine crop_config.json – Vollbild-Resize wird verwendet.")
