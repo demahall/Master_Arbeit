@@ -11,7 +11,7 @@ Masken-/Qualitätsfunktionen (generate_ring_mask, generate_mask,
 check_quality), die die Mixed-Ansatz-Pipeline für die Frisch-Generierung
 von GT-Masken aus Holland-Daten braucht. Importiert von datensplit.py
 (generate_mask, EllipseFit, HollandResult, DEFAULT_IMAGE_SHAPE) und
-run_apmt_eval.py (generate_ring_mask, DEFAULT_IMAGE_SHAPE).
+scripts/train/evaluate.py (generate_ring_mask, DEFAULT_IMAGE_SHAPE).
 
 Author: Danil Almahalli
 Date: September 2026

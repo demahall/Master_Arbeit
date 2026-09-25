@@ -5,7 +5,7 @@ mode-Flag ("supervised" | "wsmt" | "apmt"). __post_init__() validiert
 mode/eval_mode und leitet checkpoint_dir/log_dir automatisch aus
 experiment_name/run_index/init_seed ab, falls nicht explizit gesetzt.
 
-Importiert von run.py, training_apmt.py, run_mixed_apmt.py sowie den
+Importiert von training_apmt.py, scripts/train/train.py sowie den
 zugehörigen Tests.
 
 Author: Danil Almahalli

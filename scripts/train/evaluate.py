@@ -51,15 +51,15 @@ Pipeline step 8/8 (--method sup): wertet den Supervised-Checkpoint aus.
 
 Usage
 -----
-    python run_apmt_eval.py --method apmt --checkpoint <ckpt.pt> \
+    python -m scripts.train.evaluate --method apmt --checkpoint <ckpt.pt> \
         --split_dir <materialisierter Split-Ordner> --run_index 1
 
-    python run_apmt_eval.py --method sup --checkpoint <ckpt.pt> \
+    python -m scripts.train.evaluate --method sup --checkpoint <ckpt.pt> \
         --split_dir <materialisierter Split-Ordner> --run_index 1
 
     # --recording (wiederholbar): nur die angegebenen kurz_ids auswerten,
     # statt aller kurz_ids mit Test-Rollen-Frames im Manifest:
-    python run_apmt_eval.py --method apmt --checkpoint <ckpt.pt> \
+    python -m scripts.train.evaluate --method apmt --checkpoint <ckpt.pt> \
         --split_dir <split_dir> --run_index 1 --recording C --recording F
 
 Ausgabe (unter --out_dir, Default: split_dir):

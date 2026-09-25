@@ -1,10 +1,10 @@
 """Delta Supervised vs. APMT pro Aufnahme.
 
-Liest zwei von run_apmt_eval.py erzeugte Summary-CSVs (ein --method sup-Lauf,
+Liest zwei von scripts/train/evaluate.py erzeugte Summary-CSVs (ein --method sup-Lauf,
 ein --method apmt-Lauf DESSELBEN materialisierten Split-Ordners) und
 berechnet pro kurz_id das Delta (APMT - Supervised) für IoU und
 Centroid-Abweichung [px/mm]. Bewusst als separates Skript (nicht Teil von
-run_apmt_eval.py): das Delta ist nur berechenbar, wenn beide Läufe bereits
+scripts/train/evaluate.py): das Delta ist nur berechenbar, wenn beide Läufe bereits
 existieren - kein Zwang, bei jeder Einzelauswertung beide Checkpoints
 griffbereit zu haben.
 

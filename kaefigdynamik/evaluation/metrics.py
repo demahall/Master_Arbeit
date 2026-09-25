@@ -11,7 +11,7 @@ Zwei Auswertungspfade: evaluate_model() (einfacher Test-Set-Loop, Val-
 Monitoring in training.py/training_apmt.py nutzt mask_to_center()/
 batch_centroid_deviation() direkt) und evaluate_recording_cross_domain()
 (vollständige Aufnahme-Auswertung inkl. Boundary-IoU, Per-Frame-CSV und
-Summary-Zeile). Importiert von run_apmt_eval.py, training.py und
+Summary-Zeile). Importiert von scripts/train/evaluate.py, training.py und
 training_apmt.py.
 
 Verwendung:
@@ -559,7 +559,7 @@ def save_results_csv(results: dict, path: Path):
 # kompatibel bleiben.
 # 'boundary_iou_avg' - Mittel der per-Frame boundary_iou-Werte einer
 # Aufnahme, NaN-Frames ignoriert. Nur vom Split-Kontrakt-Pfad
-# (run_apmt_eval.py) tatsächlich befüllt; evaluate_recording_cross_domain()s
+# (scripts/train/evaluate.py) tatsächlich befüllt; evaluate_recording_cross_domain()s
 # eigener Rückgabewert (Transfer-Task-Pfad) berechnet dieses Aggregat NICHT -
 # append_summary_row() schreibt dort einfach "" für diese Spalte
 # (row.get(c, "")-Fallback), kein Fehler.
@@ -567,7 +567,7 @@ def save_results_csv(results: dict, path: Path):
 # mit genau EINER RETR_EXTERNAL-Kontur (single_contour==True) als
 # Qualitätsindikator je Aufnahme (bei guter Segmentierung nahe 100). Ersetzt
 # die frühere per-Frame single_contour-Spalte (deren Einzelwerte kaum
-# interpretierbar waren). BEIDE Pfade befüllen diese Spalte: run_apmt_eval.py
+# interpretierbar waren). BEIDE Pfade befüllen diese Spalte: scripts/train/evaluate.py
 # und evaluate_recording_cross_domain() berechnen den Prozentsatz intern.
 SUMMARY_COLS = [
     "run_index", "recording", "eval_split", "n_frames",

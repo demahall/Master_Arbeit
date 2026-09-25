@@ -18,8 +18,8 @@ deutsche Fehlermeldung.
 
 Wird von praktisch allen trainingsbezogenen Modulen des Projekts importiert,
 u.a. kaefigdynamik.data.registry, kaefigdynamik.data.split,
-kaefigdynamik.data.crop, kaefigdynamik.data.dataset, run_mixed_apmt.py,
-run_apmt_eval.py. kaefigdynamik/inference/* ist bewusst NICHT darunter
+kaefigdynamik.data.crop, kaefigdynamik.data.dataset, scripts/train/make_split.py, scripts/train/train.py,
+scripts/train/evaluate.py. kaefigdynamik/inference/* ist bewusst NICHT darunter
 (braucht keine trainingsbezogenen Pfade, siehe oben).
 
 Author: Danil Almahalli

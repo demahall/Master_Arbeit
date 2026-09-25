@@ -1,5 +1,5 @@
 """
-test_run_apmt_eval.py – Unit-Test: Boundary IoU + --recording-Filter (T19, DD#75)
+test_evaluate.py – Unit-Test: Boundary IoU + --recording-Filter (T19, DD#75)
 
 Deckt die drei Testkriterien aus CLAUDE.md-Task T19 ab:
     (a) eval_recording_mixed() liefert Boundary-IoU-Werte, die mit einem
@@ -17,16 +17,13 @@ manuellen Aufruf aussagekräftig ist.
 """
 
 import csv
-import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 import torch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-import run_apmt_eval as rae
+import scripts.train.evaluate as rae
 from kaefigdynamik.evaluation.metrics import boundary_iou
 from kaefigdynamik.data.masks import EllipseFit, HollandResult
 from kaefigdynamik.io.eval_params import EvalParams

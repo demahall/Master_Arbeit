@@ -11,11 +11,14 @@ Zwei Modi (--mode, Default "full"):
 
     full (Default) - unverändertes DD#74-Verhalten: EINE Methode
         (--yang-csv, i.d.R. der APMT-Teacher) vs. Holland, ALLE validen
-        Frames (eval_full_recording.py, DD#72 - _full.csv, kein Split).
-        Farbverlauf über frame_nr (viridis) für die Vorhersage-Punkte.
+        Frames (seit U5 aus scripts/apply/predict_centroids.py, davor
+        eval_full_recording.py/DD#72 mit "_full.csv"-Namenskonvention -
+        das Namensschema ist reine Konvention, load_teacher_points() liest
+        jeden CSV-Pfad unabhängig vom Dateinamen). Farbverlauf über
+        frame_nr (viridis) für die Vorhersage-Punkte.
 
     test - Supervised UND APMT vs. Holland, NUR Test-Split-Frames je
-        Aufnahme (Mixed-Ansatz Split-Kontrakt, run_apmt_eval.py --method
+        Aufnahme (Mixed-Ansatz Split-Kontrakt, scripts/train/evaluate.py --method
         sup/apmt, T18/T19 - {kurz_id}_{method}_run{k}_perframe.csv, bereits
         auf rolle=='test' aus split_manifest.csv beschränkt + Bad-Frame-
         gefiltert). 2 Subplots nebeneinander statt einer überlagerten
@@ -27,7 +30,8 @@ Zwei Modi (--mode, Default "full"):
         nachträglich in Inkscape ergänzt) - Ticks/Gitterlinien bleiben.
 
 Koordinatenraum: Original-Bildkoordinaten [px] (0-1024) in beiden Modi -
-sowohl eval_full_recording.py (DD#72) als auch run_apmt_eval.py (T18,
+sowohl predict_centroids.py (U5, vormals eval_full_recording.py/DD#72) als
+auch scripts/train/evaluate.py (T18,
 _centroid_512_to_1024()) skalieren Zentroide bereits von 512-Netzwerk-
 auflösung auf Original-px zurück, identisch zum Koordinatenraum von Holland
 cage_outer.x_center/y_center und x_bearing_center/y_bearing_center - alle
@@ -41,9 +45,9 @@ Holland einheitlich grau dargestellt wird (keine Farbcodierung nach
 frame_nr nötig).
 
 Verwendung (aus Projektstamm):
-    # full (Default) - wie DD#74
+    # full (Default) - wie DD#74; CSV aus scripts/apply/predict_centroids.py
     python -m kaefigdynamik.visualization.plot_orbit --recording B \\
-        --yang-csv D:/Masterthesis/Output_Data/Yang_Algorithmus/GMNS_.../GMNS..._apmt_run_1_full.csv \\
+        --yang-csv D:/Masterthesis/Ergebnisse/GMNS_.../GMNS..._centroids.csv \\
         --mat-file D:/Masterthesis/Ausgewertete_Bilder/GMNS_.../Evaluation/Data/....mat \\
         --output D:/Masterthesis/Output_Data/Ergebnisse/orbit_B.svg
 
@@ -96,9 +100,11 @@ _COLOR_APMT = "#B90F22"   # APMT
 
 def load_teacher_points(csv_path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """
-    Liest frame_nr/x_center/y_center aus einer _full.csv
-    (eval_full_recording.py, DD#72). Zeilen ohne Mittelpunkt (leere
-    Vorhersage-Maske -> x_center=='') werden übersprungen.
+    Liest frame_nr/x_center/y_center aus einer Vorhersage-CSV
+    (scripts/apply/predict_centroids.py, U5; vormals eval_full_recording.py/
+    DD#72 mit "_full.csv"-Namenskonvention - unerheblich, da hier jeder
+    CSV-Pfad unabhängig vom Dateinamen gelesen wird). Zeilen ohne
+    Mittelpunkt (leere Vorhersage-Maske -> x_center=='') werden übersprungen.
 
     Rückgabe: (frame_nr, x, y) - Original-Bildkoordinaten [px].
     """
@@ -269,7 +275,7 @@ def plot_orbit_test_mode(
     vs. Holland, rechts APMT (fest #B90F22) vs. Holland (grau, ALLE validen
     Frames als Kontext) - je + Lagerzentrum-Marker. sup_x/sup_y bzw.
     apmt_x/apmt_y sind bereits auf die Test-Split-Frames der jeweiligen
-    Aufnahme beschränkt (T18/T19, run_apmt_eval.py-Per-Frame-CSVs) - Holland
+    Aufnahme beschränkt (T18/T19, scripts/train/evaluate.py-Per-Frame-CSVs) - Holland
     bleibt bewusst unbeschränkt (räumlicher Kontext der Gesamtbahn,
     User-Entscheidung).
 
@@ -368,7 +374,7 @@ def main(args_list=None) -> None:
     )
     parser.add_argument(
         "--yang-csv", type=str, dest="yang_csv", default=None,
-        help="[--mode full] Pfad zur Yang-CSV (perframe.csv, run_apmt_eval.py, "
+        help="[--mode full] Pfad zur Yang-CSV (perframe.csv, scripts/train/evaluate.py, "
              "T18/T19). Optional - ohne Flag öffnet sich ein Datei-Dialog.",
     )
     # ── --mode test ─────────────────────────────────────────────────────────
@@ -380,12 +386,12 @@ def main(args_list=None) -> None:
     parser.add_argument(
         "--sup-csv", type=str, dest="sup_csv", default=None,
         help="[--mode test] Pfad zur Supervised Per-Frame-Test-CSV "
-             "({kurz_id}_sup_run{k}_perframe.csv, run_apmt_eval.py, T18)",
+             "({kurz_id}_sup_run{k}_perframe.csv, scripts/train/evaluate.py, T18)",
     )
     parser.add_argument(
         "--apmt-csv", type=str, dest="apmt_csv", default=None,
         help="[--mode test] Pfad zur APMT Per-Frame-Test-CSV "
-             "({kurz_id}_apmt_run{k}_perframe.csv, run_apmt_eval.py, T18)",
+             "({kurz_id}_apmt_run{k}_perframe.csv, scripts/train/evaluate.py, T18)",
     )
     # ── gemeinsam ────────────────────────────────────────────────────────────
     parser.add_argument(
@@ -424,7 +430,7 @@ def main(args_list=None) -> None:
             parser.error("--mode full benötigt --recording.")
 
         yang_csv = Path(args.yang_csv) if args.yang_csv else _pick_file(
-            "Yang-CSV auswählen (perframe.csv, run_apmt_eval.py)", _CSV_FILETYPES,
+            "Yang-CSV auswählen (perframe.csv, scripts/train/evaluate.py)", _CSV_FILETYPES,
         )
         if not yang_csv.exists():
             raise FileNotFoundError(f"Yang-CSV nicht gefunden: {yang_csv}")
@@ -466,7 +472,7 @@ def main(args_list=None) -> None:
         print(f"  Holland .mat:   {mat_file}")
 
         # load_teacher_points() ist formatgenerisch (frame_nr/x_center/y_center) -
-        # identisches Schema in run_apmt_eval.py's Per-Frame-CSVs (T18/T19).
+        # identisches Schema in scripts/train/evaluate.py's Per-Frame-CSVs (T18/T19).
         _, sup_x, sup_y = load_teacher_points(sup_csv)
         print(f"  Supervised: {len(sup_x)} Test-Frames mit Mittelpunkt")
 

@@ -12,8 +12,8 @@ compute_target_test_manifest()/write_manifest()/build_target_test_manifests()
 ebenfalls entfernt - ihr einziger Konsument (mittelpunkt_csv.py's
 @target_test_split) wurde dort geloescht.
 
-Wird importiert von run_mixed_apmt.py (materialize/train/train-supervised)
-und run_apmt_eval.py.
+Wird importiert von scripts/train/make_split.py (materialize), scripts/train/train.py (train/train-supervised)
+und scripts/train/evaluate.py.
 
 Einheitlicher Selektions-Mechanismus
 -------------------------------------

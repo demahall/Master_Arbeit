@@ -6,7 +6,7 @@ evalParam.mat. Enthält außerdem explore_mat() (Debug-Ausgabe der
 .mat-Struktur) und LazyEdgeMasks (On-demand-Loader für Kantenpunkt-Masken).
 
 Importiert von praktisch allen Modulen, die Holland-Referenzdaten laden,
-u.a. mask_generator.py, evaluate.py, datensplit.py, run_apmt_eval.py sowie
+u.a. mask_generator.py, evaluate.py, datensplit.py, scripts/train/evaluate.py sowie
 beide Validierung-Skripte.
 
 Usage

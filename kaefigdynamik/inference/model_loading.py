@@ -2,7 +2,7 @@
 
 Extrahiert aus mittelpunkt_csv.py (Repo-Umbau U3, unveraendert) - der
 einzige Konsument von Checkpoint-Dateien im Inferenz-Pfad, sowohl fuer
-run_apmt_eval.py als auch fuer kaefigdynamik.inference.predict.run_inference().
+scripts/train/evaluate.py als auch fuer kaefigdynamik.inference.predict.run_inference().
 
 Author: Danil Almahalli
 Date: September 2026
