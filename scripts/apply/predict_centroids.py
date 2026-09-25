@@ -145,7 +145,9 @@ def main(args_list: list[str] | None = None) -> None:
     )
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(args.crop_config, args.out.parent / "crop_config.json")
+    crop_config_copy = args.out.parent / "crop_config.json"
+    if args.crop_config.resolve() != crop_config_copy.resolve():
+        shutil.copyfile(args.crop_config, crop_config_copy)
 
     n_total = n_ok + n_empty
     print(f"\n{'=' * 60}")
