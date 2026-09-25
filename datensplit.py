@@ -1,8 +1,16 @@
-"""Strategy-Pattern Split-Erzeugung für zwei Experimente (Transfer, Mixed).
+"""Split-Erzeugung für den Mixed-Ansatz.
 
-Zwei Experimente (Transfer, Mixed) mit identischem Trainingssetup, aber
-unterschiedlicher Dateiselektion. Die Selektion lebt hier, nicht im Training
-(training_apmt.py) - Ablation braucht beweisbar identische Daten.
+split_mixed()/materialize() sind der aktive Split-Kontrakt (Mixed-Ansatz).
+Die Selektion lebt hier, nicht im Training (training_apmt.py) - Ablation
+braucht beweisbar identische Daten.
+
+compute_target_test_manifest() bleibt zusätzlich erhalten (Legacy-Transfer-
+Pfad, RECORDING_LETTERS A-G) - wird noch von
+Yang_Algorithmus/tools/build_target_test_manifests.py gebraucht (siehe U3,
+CLAUDE.md: RECORDINGS/RECORDING_LETTERS erst dort abgelöst). Die volle
+split_transfer()-Funktion (Source+Target-Selektion fürs Transfer-Training)
+wurde beim Repo-Umbau (U1) entfernt - sie hatte keine aktiven Aufrufer mehr,
+nachdem Yang_Algorithmus/run.py bereits vorher gelöscht wurde.
 
 Wird importiert von run_mixed_apmt.py (materialize/train/train-supervised),
 run_apmt_eval.py und Yang_Algorithmus/tools/build_target_test_manifests.py.
@@ -15,19 +23,6 @@ dataset.split_dataset() ist für neue Splits DEPRECATED (Kommentar dort):
 rng.permutation() liefert bei identischem Seed eine ANDERE Permutation als
 rng.choice(n, n, replace=False) (empirisch verifiziert) - beide Ansätze
 sind NICHT austauschbar.
-
-split_transfer(source_id, target_id, seed)
--------------------------------------------
-Reproduziert bit-identisch die Trainings-Selektion aus training_apmt.py
-(Yang-Reproduktion): n_source_frames=60 Source-Frames via select_frames(),
-Target 1000 Train / 30 Val / Rest Test via select_target_split().
-source_id/target_id sind Buchstaben aus RECORDING_LETTERS (A-G). Auflösung
-über paths.get_aufnahme() statt der aktuell defekten
-BASE_TIF_DIR/RECORDINGS-Pfadkette - identische zugrunde liegende TIF-Dateien
-und metadata.csv, nur über den neuen Registry-Resolver aufgelöst. Nutzt
-CageBearingDataset (bestehende flag=='OK'-Filterung + Sortierung nach
-frame_nr) - genau dieselbe "Bad-Frame-Filterung", die das Training real
-durchläuft.
 
 split_mixed(seed)
 ------------------
@@ -92,9 +87,7 @@ from mat_loader.frame_alignment import build_frame_alignment, get_valid_frames
 from Yang_Algorithmus.pipeline.mask_generator import (
     DEFAULT_IMAGE_SHAPE, EllipseFit, HollandResult, generate_mask,
 )
-from Yang_Algorithmus.pipeline.training_apmt import (
-    select_frames, select_target_split, assert_disjoint_train_val,
-)
+from Yang_Algorithmus.pipeline.training_apmt import select_target_split
 
 DEFAULT_FRAME_SELECTION_SEED = 42
 
@@ -342,88 +335,6 @@ def assert_disjoint_roles(roles: dict[str, list[int]]) -> None:
                 f"Data Leakage: {a} und {b} ueberlappen in {len(overlap)} "
                 f"Frame(s): {sorted(overlap)[:10]}{'...' if len(overlap) > 10 else ''}"
             )
-
-
-# ===========================================================================
-# STRATEGIE 1: TRANSFER (bit-identisch zur Yang-Reproduktion)
-# ===========================================================================
-
-def split_transfer(
-    source_id: str,
-    target_id: str,
-    seed: int = DEFAULT_FRAME_SELECTION_SEED,
-    n_source_frames: int = 60,
-    target_train_count: int = 1000,
-    n_target_val_frames: int = 30,
-) -> list[SplitEntry]:
-    """Transfer-Split: identische Parameter/Funktionen wie training_apmt.py.
-
-    Bit-identisch zu den Yang-Reproduktions-Läufen, sofern metadata.csv/masks
-    der Aufnahmen seither unverändert sind.
-
-    Parameters
-    ----------
-    source_id : str
-        Buchstabe aus RECORDING_LETTERS (A-G) für die Source-Aufnahme -
-        identisch zur kurz_id aus aufnahmen_registry.csv, aber Auflösung
-        hier bewusst über paths.get_aufnahme() statt RECORDINGS[...]['path']
-        (BASE_TIF_DIR aktuell defekt) - identische TIF-Dateien, nur über den
-        neuen Registry-Resolver aufgelöst.
-    target_id : str
-        Buchstabe aus RECORDING_LETTERS (A-G) für die Target-Aufnahme,
-        Auflösung analog source_id.
-    seed : int, optional
-        frame_selection_seed (Default 42).
-    n_source_frames : int, optional
-        Anzahl Source-Frames (Default 60).
-    target_train_count : int, optional
-        Anzahl Target-Train-Frames (Default 1000).
-    n_target_val_frames : int, optional
-        Anzahl Target-Val-Frames (Default 30).
-
-    Returns
-    -------
-    entries : list of SplitEntry
-        Source-Frames (rolle='source') + Target-Frames (rolle='target'/
-        'val'/'test').
-    """
-    from Yang_Algorithmus.pipeline.dataset import CageBearingDataset
-
-    source_dir, _ = paths.get_aufnahme(source_id)
-    target_dir, _ = paths.get_aufnahme(target_id)
-
-    source_ds = CageBearingDataset(tif_dir=source_dir)
-    source_idx = select_frames(len(source_ds), n_source_frames, seed)
-
-    target_ds = CageBearingDataset(tif_dir=target_dir)
-    target_train_idx, target_val_idx, target_test_idx = select_target_split(
-        len(target_ds), target_train_count, n_target_val_frames, seed,
-    )
-    assert_disjoint_train_val(target_train_idx, target_val_idx)
-
-    entries: list[SplitEntry] = []
-
-    for i in source_idx:
-        s = source_ds.samples[i]
-        entries.append(SplitEntry(
-            original_pfad=s['tif_path'], kurz_id=source_id, rolle='source',
-            frame_nr=_extract_frame_nr(s['image_id']), seed=seed,
-            strategie='transfer', mask_source=s['mask_path'],
-        ))
-
-    for rolle, idx_list in (
-        ('target', target_train_idx), ('val', target_val_idx), ('test', target_test_idx),
-    ):
-        for i in idx_list:
-            s = target_ds.samples[i]
-            entries.append(SplitEntry(
-                original_pfad=s['tif_path'], kurz_id=target_id, rolle=rolle,
-                frame_nr=_extract_frame_nr(s['image_id']), seed=seed,
-                strategie='transfer',
-                mask_source=s['mask_path'] if rolle == 'val' else None,
-            ))
-
-    return entries
 
 
 # ===========================================================================
