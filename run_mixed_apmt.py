@@ -69,7 +69,7 @@ def cmd_materialize(args) -> None:
     args : argparse.Namespace
         --split_dir, --frame_selection_seed.
     """
-    import datensplit as ds
+    import kaefigdynamik.data.split as ds
 
     split_dir = Path(args.split_dir)
     print(f"Mixed-Split (frame_selection_seed={args.frame_selection_seed}) wird berechnet ...")
