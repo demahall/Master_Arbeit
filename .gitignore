@@ -9,3 +9,4 @@ __pycache__/
 checkpoints/
 experiments/
 outputs/
+config/paths.yaml

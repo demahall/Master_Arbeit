@@ -1,0 +1,34 @@
+# paths.example.yaml – Vorlage für config/paths.yaml (kaefigdynamik-Paket)
+# ============================================================================
+#
+# Diese Datei nach config/paths.yaml kopieren und base_dir an die lokale
+# Umgebung anpassen. config/paths.yaml selbst ist in .gitignore eingetragen
+# (enthält rechnerspezifische Pfade, gehört nicht ins Repo).
+#
+# Alternativ: die Umgebungsvariable KAEFIGDYNAMIK_CONFIG auf eine andere
+# YAML-Datei setzen, um paths.yaml an einem beliebigen Ort abzulegen.
+#
+# Wichtig: base_dir wird NUR für den Trainingspfad gebraucht (Registry,
+# .mat-Kalibrierungsdateien, Maskengenerierung, Split-Erzeugung, Training,
+# Evaluation). Der Anwendungspfad (scripts/apply/predict_centroids.py, U5)
+# braucht diese Datei NICHT – dort werden Aufnahme-Ordner, Checkpoint und
+# Crop-Konfiguration direkt per Kommandozeilen-Argument übergeben. Wer nur
+# Vorhersagen auf eigenen Aufnahmen erzeugen will, kann diese Datei
+# ignorieren, solange keine trainingsbezogene Funktion (z.B.
+# kaefigdynamik.data.registry, kaefigdynamik.data.split) aufgerufen wird.
+
+# Wurzelverzeichnis der Rohdaten. Erwartete Unterstruktur darunter (wird von
+# kaefigdynamik/paths.py automatisch angehängt, hier NICHT einzeln angeben):
+#
+#   <base_dir>/Ausgewertete_Bilder/                        (BASE_TIF_DIR)
+#       <Aufnahme-Ordner>/*.tif                            (ein Ordner je Aufnahme)
+#       mat/<Aufnahme-Ordner>.mat                           (Holland-Kalibrierung je Aufnahme)
+#       aufnahmen_registry.csv                              (SSOT, von kaefigdynamik.data.registry erzeugt)
+#   <base_dir>/Output_Data/Yang_Algorithmus/                (MASK_DIR)
+#       <Aufnahme-Ordner>/masks/*.png, metadata.csv         (Trainingsmasken je Aufnahme)
+#       crop_config.json                                    (globale Crop-Konfiguration, Default + Overrides)
+#   <base_dir>/Output_Data/Ouellet_Algorithmus/             (OUELLET_DIR, historisch, meist ungenutzt)
+#
+# Beispiel Windows: "D:/Masterthesis"
+# Beispiel Linux/Mac: "/home/christiane/masterthesis_daten"
+base_dir: "D:/Masterthesis"
