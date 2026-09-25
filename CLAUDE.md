@@ -20,86 +20,187 @@ This thesis develops faster alternatives that match or exceed Holland's accuracy
 
 ## Current Phase
 
-Baseline (Holland ground truth vs. Ouellet vs. Yang, as-is) ist validiert und mit Christiane abgestimmt (30.07.2026). Phase 7 (APMT-Domänenadaption) ist freigegeben und bereits umgesetzt — siehe Yang-Reproduktion (T1–T10) und Mixed-Ansatz Stabilitätsexperiment (T11–T18). Aktueller Fokus: reale Mixed-Ansatz-Trainingsläufe (siehe Open TODOs).
+**ToDOs - Übergabe an Christiane (Repo-Umbau, Variante B)**
+- [ ] **U0 – Abgabestand sichern + Referenzen erzeugen** – Git-Tag, Referenz-CSV (apply) und Referenz-Summary (evaluate) vor jeder Änderung
+- [ ] **U1 – Löschliste abarbeiten** – Artefakte, Ouellet, Transfer-/Repro-Legacy, nicht-finale Experimente, verwaiste Tests entfernen
+- [ ] **U2 – Paketstruktur per git mv** – Yang_Algorithmus/ + mat_loader/ + Root-Module → kaefigdynamik/, Imports reparieren, Tests zusammenführen
+- [ ] **U3 – Inferenzkern extrahieren** – Bausteine aus mittelpunkt_csv.py nach kaefigdynamik/inference/, run_apmt_eval umhängen, mittelpunkt_csv/eval_full_recording/RECORDINGS löschen
+- [ ] **U4 – Pfade aus YAML** – paths.py liest config/paths.yaml statt fester D:/-Pfade
+- [ ] **U5 – Einstiegsskripte prepare/apply/train** – predict_centroids mit Ordnerpfad, Crop-Bestätigung als Default, Dateinamen-Prüfung
+- [ ] **U6 – README, environment.yml, Doku** – deutsches README mit Anwenden-Pfad zuerst, Checkpoint-Tabelle, Mapping alt→neu, Hinweise für Nachfolge
+- [ ] **U7 – Regressionstests + Abnahme** – apply-CSV (Schnittmenge) und evaluate-Summary gegen U0-Referenzen
+---
 
-**Open TODOs (priority order):**
-- [ ] **Interpretierbarkeit & Diagnostik – Yang** – Siehe `YANG-ANALYSE.md` für Tasks D-1 bis D-5 (Yang SAM-UNet Diagnostik-Pipeline). ✅ D-1 Fehlerkarte erledigt (01.07.2026) – `diagnostics/error_map.py`.
-- [ ] **K1-Ergebnisse nach ConvexHull-Fix neu evaluieren** (30.07.2026, aus DD#6-Revision) – Die Umstellung von ConvexHull auf Raw Contour in `centroid.extract_ring_contour()` invalidiert ALLE bestehenden K1-Ergebnisse (Supervised + APMT, alle Aufnahmen) — die Zentroid-Extraktion liefert seither andere Werte. Betroffen: alle bereits erzeugten `{aufnahme}_{method}_run_{k}.csv`/`yang_eval_summary*.csv`/`yang_bewertungsmatrix*.csv`. Re-Run via `Validierung/run_yang_eval.py --run_index 1/2/3` (B5-Pfad) und/oder `run_apmt_eval.py` (Mixed-Ansatz-Pfad, T18/T19) für alle bereits trainierten Checkpoints, dann `Validierung/aggregate_yang.py` neu. **Stand 02.08.2026:** ✅ Mixed-Ansatz **run1** neu evaluiert (`run_apmt_eval.py`, `Mixed_Ansatz/split_seed42/yang_eval_summary_apmt_run1.csv`, inkl. korrektem symmetrischem Boundary-IoU nach T20). **Noch offen:** Mixed-Ansatz **run2_seed2** (Checkpoint da, keine Eval-CSV) sowie die Transfer-/Supervised-Läufe A–G (`yang_eval_summary_run{1,2,3}.csv` noch vom 17.07.2026, pre-ConvexHull, ohne `boundary_iou`). **T20-Kopplung:** Der symmetrische Boundary-Streifen (`evaluate._boundary_band()` dilate XOR erode statt inner-only) fließt über denselben Import automatisch in jeden künftigen Re-Run — KEINE Vergleiche alter (inner-only) ↔ neuer (symmetrischer) Boundary-IoU-Werte.
 
-**ToDos - Aufräumen (Fokus nur noch Mixed-Ansatz)**
-- [ ] **Transfer-/Baseline-Code stilllegen** (User-Entscheidung 03.08.2026: nur noch Mixed-Ansatz; Supervised-from-scratch-Baseline B3 **auch weg**; 3-Methoden-Vergleichsplots **behalten**). Analyse in dieser Session, noch NICHTS geändert. **(a) Sicher entfernen (ganze Dateien):** `Yang_Algorithmus/run.py` (+ `Yang_Algorithmus/tests/test_run.py`), `Yang_Algorithmus/tools/{build_target_test_manifests,diagnose_teacher,analyze_apmt_adaptation,analyze_inference_ellipsefit,analyze_apmt_supervised_metrik,debug_teacher_heatmap}.py`, `Yang_Algorithmus/tools/confirm_crop_all.py` (erst NACH final stehendem `crop_config.json` — Mixed liest den globalen Default weiter). **(b) Transfer-only Funktionen ausbauen (Modul bleibt):** `datensplit.{split_transfer,compute_target_test_manifest}`; `paths.get_transfer_output_dir`; `training_apmt.{build_source_train_loader,build_target_val_loader,select_frames,select_target_split,assert_disjoint_train_val}` (nur `split_dir is None`-Zweig; `APMTTrainer`/`_build_loaders_from_split` bleiben); `dataset.{split_dataset,get_dataloaders}` (Source-Legacy-Split; `CageBearingDataset`/`MaterializedSplitDataset`/`UnlabeledCageDataset` bleiben). Ggf. betroffene Tests (`test_training_apmt.py`, `test_dataset.py`) mit ausbauen. **(c) Bleibt nötig wg. „Plots behalten":** `Validierung/validierung_drei_methoden.py` + `Validierung/plot_results.py` und deren Abhängigkeit `Yang_Algorithmus/tools/mittelpunkt_csv.py` (Modul + `_get_test_split_frames`/`_get_target_test_split_frames`, via `get_canonical_test_fnrs`). **(d) NOCH ZU ENTSCHEIDEN:** `Validierung/run_yang_eval.py` + `Validierung/aggregate_yang.py` (+ `Validierung/tests/test_aggregate_yang.py`) sind die EINZIGEN Erzeuger der `plot_results.py`-Eingaben (`yang_bewertungsmatrix.csv`, `yang_eval_run{k}_perframe.csv`) → stilllegen falls Baseline-Bewertungsmatrix eingefroren (CSVs final vorhanden, `plot_results.py` rendert daraus), sonst behalten. **Nicht anfassen:** Ouellet (`Ouellet_Algorithmus/`, `validierung_holland_ouellet.py`, `aggregate_ouellet.py`), Mixed-Kette, Shared (`paths.py`, `mat_loader/*`, `crop_selector.py`, `mask_generator.py`, `model.py`, `evaluate.py`, `centroid.py`, `training_utils.py`, `visualisierung.py`).
+### U0 – Abgabestand sichern + Referenzen erzeugen
 
-**ToDOs - Post Processing**
-- [ ] **Monitoring-Abweichung in 1024-px statt 512** (Cross-Check tex, 02.08.2026) – `batch_centroid_deviation()` (DD#66) vergleicht Pred-/GT-Centroid aktuell beide im 512-Space. **Soll:** Pred-Centroid@512 via `_centroid_512_to_1024()` (crop-Faktor) auf 1024 hochskalieren und mit Holland `cage_outer`@1024 (DD#34, direkt aus .mat, NICHT auf 512 runterskaliert) vergleichen; `CentroidDev_val` in **1024-px** loggen (KEINE mm-Umrechnung – Mixed-Val mischt Aufnahmen mit unterschiedlichem `UmrechenfaktorPx2mm`; mm-Umrechnung erfolgt manuell nachgelagert). Plumbing: einmalig beim Val-Loader-Aufbau ein `{(kurz_id, frame_nr) → (cx_1024, cy_1024)}`-Dict aus den .mat vorberechnen (eine Ladung je Aufnahme, nicht pro Batch); `crop_config` ist im Val-Loop bereits vorhanden. Betroffen: `evaluate.batch_centroid_deviation`, `training.validate_one_epoch`, `training_apmt._validate_model`. Nutzen: Monitoring-GT dann identisch zur berichteten Eval-Metrik (Holland `cage_outer`@1024) → konsistente Zahlen Training-Monitoring ↔ Endauswertung.
+**Problem:** Der Umbau verschiebt, löscht und refaktoriert Inferenz- und Eval-Code. Ohne eingefrorenen Ausgangsstand und ohne Referenzergebnisse lässt sich weder die Arbeit reproduzieren noch nachweisen, dass der Umbau keine Mittelpunkte verändert.
 
-**ToDOs - Ouellet Abbildung**
+**Task:**
+- Git-Tag `abgabe-2026-08-31` auf den Commit setzen, der den Abgabestand abbildet; Tag pushen
+- Aktuellen Working Tree committen (uncommitted CLAUDE_bereinigung.md etc.), damit der Umbau auf sauberem Stand startet
+- Referenz A (apply): mit dem ALTEN `eval_full_recording.py` für eine Aufnahme (eine valide kurz_id) und einen finalen APMT-Checkpoint die Vorhersage-CSV erzeugen → `referenz/apply_ref.csv` (außerhalb des Repos ablegen)
+- Referenz B (evaluate): mit dem ALTEN `run_apmt_eval.py` für denselben Split und denselben Checkpoint die Summary-CSV erzeugen (oder vorhandene `yang_eval_summary_apmt_run1.csv` als Referenz festhalten) → `referenz/eval_ref.csv`
+- Verwendete Aufnahme, Checkpoint-Pfad und CLI-Aufrufe in `referenz/README.txt` notieren
 
-- [ ] Neues Skript plot_ouellet_abbildungen.py anlegen mit Grundstruktur (Imports, Pfade, Aufnahmen-Auswahl)
-- [ ] Abbildung 1: Boxplot der Per-Frame-Centroid-Abweichung pro Aufnahme — Berechnungslogik aus plot_results.py übernehmen
-- [ ] Abbildung 2: 2×2-Panel (Gradient-Heatmap + Residuum, beste vs. schlechteste Aufnahme) — Berechnungslogik aus Visualisierung.visualisierung_test extrahieren, Wrapper-Ansatz
-- [ ] Abbildung 3: Orbit-Plot Holland vs. Ouellet für schlechteste Aufnahme — Logik aus plot_results.py übernehmen, auf zwei Methoden reduzieren
-Alle drei Abbildungen als SVG unter _ERGEBNISSE_DIR speichern
+**Affected files:** keine Codeänderung; Git-Tag, externer Ordner `referenz/`
+
+**Test:** `git tag -l` zeigt den Tag; beide Referenz-CSVs existieren und sind nicht leer.
 
 ---
-### Problem
-Kapitel 4.4 benötigt drei Abbildungen zur Ouellet-Evaluierung.
-Daten und Berechnungslogik existieren verteilt in plot_results.py,
-aggregate_ouellet.py und Visualisierung.visualisierung_test.
-Es fehlt ein dediziertes Skript, das die drei Thesis-Abbildungen
-reproduzierbar erzeugt.
 
-### Task 1 — Grundstruktur
-- Neues Skript plot_ouellet_abbildungen.py anlegen
-- Imports: matplotlib, numpy, pandas, pathlib, scipy.io (für .mat)
-- Pfade: _ERGEBNISSE_DIR = BASE_DIR / "Output_Data" / "Ergebnisse"
-- Hilfsfunktion: beste/schlechteste Aufnahme aus
-  ouellet_bewertungsmatrix.csv ermitteln (Kriterium: centroid_dev_mm_avg,
-  niedrigster = beste, höchster = schlechteste)
+### U1 – Löschliste abarbeiten
 
-### Task 2 — Abbildung 1: Boxplot Centroid-Abweichung
-- Berechnungslogik aus plot_results.py übernehmen:
-  Per-Frame-Centroid-Abweichung in mm berechnen aus
-  {aufnahme}_ergebnisse.csv + Holland .mat (evalParam)
-- Boxplot: ein Box pro Aufnahme, horizontale Achse = Aufnahmen,
-  vertikale Achse = Centroid-Abweichung [mm]
-- Speichern als Ouellet_Abbildung_1.svg
+**Problem:** Das Repo enthält Arbeitsartefakte, gelöschte Methoden (leeres Ouellet_Algorithmus/), Transfer-/Yang-Repro-Legacy und nicht-finale Trainingsläufe. Für Christiane und eine Nachfolgerin ist nicht erkennbar, was relevant ist.
 
-### Task 3 — Abbildung 2: 2×2-Panel Gradient + Residuum
-- Wrapper-Ansatz: Berechnungslogik aus
-  Visualisierung.visualisierung_test extrahieren
-  (show_gradient, show_residuals), NICHT die Funktionen
-  direkt aufrufen, sondern die Zwischenberechnungen
-  (Gradientenmagnitude-Array, Residuen-Array) nachbauen
-- Layout: fig, axes = plt.subplots(2, 2)
-  - axes[0,0]: Gradient-Heatmap, beste Aufnahme, Frame 1
-  - axes[0,1]: Residuum, beste Aufnahme, Frame 1
-  - axes[1,0]: Gradient-Heatmap, schlechteste Aufnahme, Frame 1
-  - axes[1,1]: Residuum, schlechteste Aufnahme, Frame 1
-- Colorbars, Beschriftungen, Titel wissenschaftlich gestalten
-- Speichern als Ouellet_Abbildung_2.svg
+**Task:**
+- Löschen: `sss`, `YANG-ANALYSE.md`, `Yang_Algorithmus/Yang_Algorithmus.tex`, `run_yang_repro_chain.sh`, `Ouellet_Algorithmus/`, Legacy-Ordner `checkpoints/`
+- `CLAUDE_bereinigung.md` erst in U6 löschen (wird für Doku noch gebraucht)
+- Löschen: `tools/debug_teacher_heatmap.py`, `tools/analyze_apmt_supervised_metrik.py`
+- `datensplit.split_transfer()` inkl. zugehöriger Hilfsfunktionen löschen; prüfen, dass `split_mixed()`/`materialize()` nichts davon importieren
+- WSMT: prüfen, ob in `config.py`/`training_apmt.py` noch WSMT-Zweige existieren, die im Mixed-Ansatz nie liefen → entfernen
+- `dataset.py`: Legacy `split_dataset()`/`get_dataloaders()` (Source-Legacy-Split) nur löschen, wenn kein Import mehr darauf verweist (`MaterializedSplitDataset`, `UnlabeledCageDataset` bleiben)
+- experiments/: nur die 10 finalen Mixed-Läufe behalten (5 Seeds × `sam_unet_supervised_mixed` + `sam_unet_apmt_mixed`, je `checkpoints/` + `config.json`); diese nach außerhalb des Repos kopieren (Übergabe-Ordner). Alles andere löschen (Smoketests, `sam_unet_apmt`, `sam_unet_apmt_yang_repro`, `sam_unet_supervised`)
+- Tests löschen, die gelöschte Funktionen testen
+- NICHT in U1 löschen: `mittelpunkt_csv.py`, `eval_full_recording.py`, `RECORDINGS`/`RECORDING_LETTERS` (erst U3, da noch importiert)
+- Prüf-Grep dokumentieren: `grep -rn "\['config'\]" --include=*.py .` → sicherstellen, dass kein Skript Pfade (`split_dir`, `checkpoint_dir`, `log_dir`) aus `ckpt['config']` liest
 
-### Task 4 — Abbildung 3: Orbit-Vergleich
-- Orbit-Logik aus plot_results.py übernehmen, reduziert auf
-  Ouellet vs. Holland (Yang entfernen)
-- Aufnahme: schlechteste (identisch mit Abbildung 2 unten)
-- Daten: x_center, y_center aus {aufnahme}_ergebnisse.csv (Ouellet)
-  und evalParam.mat (Holland), alle Frames
-- Holland blau, Ouellet rot
-- Speichern als Ouellet_Abbildung_3.svg
+**Affected files:** Root, `datensplit.py`, `Yang_Algorithmus/config.py`, `training_apmt.py`, `pipeline/dataset.py`, `tools/`, `experiments/`, `tests/`
 
-### Affected files
-- NEU: plot_ouellet_abbildungen.py
-- LESEN (nicht ändern): plot_results.py, aggregate_ouellet.py,
-  Visualisierung/visualisierung_test.py, ouellet_bewertungsmatrix.csv,
-  {aufnahme}_ergebnisse.csv, evalParam.mat
+**Test:** `pytest` grün; `python -m ... run_mixed_apmt --help` und `run_apmt_eval.py --help` laufen ohne ImportError.
 
-### Test
-- Skript läuft ohne Fehler durch
-- Drei SVG-Dateien werden unter _ERGEBNISSE_DIR erzeugt
-- Boxplot zeigt eine Box pro Aufnahme mit sinnvollen Werten
-- 2×2-Panel zeigt vier unterscheidbare Subplots mit Colorbars
-- Orbit-Plot zeigt zwei Bahnkurven (blau/rot) mit erkennbarem
-  Unterschied
+---
+
+### U2 – Paketstruktur per git mv
+
+**Problem:** Die Struktur folgt der Entstehungsgeschichte (Yang_Algorithmus/ nach Paper benannt, Bibliothekslogik im Root, zwei Test-Orte, Output im Quellbaum).
+
+**Task:**
+- Alle Verschiebungen mit `git mv` (History bleibt erhalten); Bezeichner/Dateinamen englisch
+- Zielstruktur:
+  - `kaefigdynamik/config.py` ← `Yang_Algorithmus/config.py` (TrainConfig); `paths.py` → `kaefigdynamik/paths.py`
+  - `kaefigdynamik/io/` ← `mat_loader/` (mat_loader, eval_params, frame_alignment)
+  - `kaefigdynamik/data/registry.py` ← `build_registry.py` + `validate_mat.py`
+  - `kaefigdynamik/data/split.py` ← `datensplit.py` + Logik aus `tools/build_target_test_manifests.py`
+  - `kaefigdynamik/data/masks.py` ← `pipeline/mask_generator.py`
+  - `kaefigdynamik/data/crop.py` ← Logik aus `tools/crop_selector.py` + `tools/confirm_crop_all.py`
+  - `kaefigdynamik/data/dataset.py` ← `pipeline/dataset.py`
+  - `kaefigdynamik/model/sam_unet.py` ← `pipeline/model.py`
+  - `kaefigdynamik/training/` ← `training.py`, `training_apmt.py`, `training_utils.py`
+  - `kaefigdynamik/inference/centroid.py` ← `pipeline/centroid.py`
+  - `kaefigdynamik/evaluation/metrics.py` ← `pipeline/evaluate.py`
+  - `kaefigdynamik/evaluation/compare.py` ← `Validierung/validierung.py`
+  - `kaefigdynamik/visualization/` ← `tools/visualisierung.py`, `Validierung/plot_orbit.py`
+  - `diagnostics/` ← `tools/diagnose_teacher.py`, `tools/analyze_apmt_adaptation.py`
+  - `tests/unit/` ← `Yang_Algorithmus/tests/*` + `tests/test_run_apmt_eval.py`
+  - `tests/verification/` ← `Yang_Algorithmus/verification/*`
+- `tools/analyze_contour_profile.py` bleibt vorerst liegen (wird in U5 zu `scripts/apply/check_contour.py`)
+- Alle Imports auf `kaefigdynamik.*` umstellen; `outputs/` anlegen und in `.gitignore` aufnehmen (inkl. `experiments/`)
+- Verhalten NICHT ändern — reine Verschiebung
+
+**Affected files:** alle `.py`-Dateien (Imports), `.gitignore`
+
+**Test:** `pytest tests/` grün; `grep -rn "Yang_Algorithmus\|mat_loader\|from datensplit\|import paths" --include=*.py .` liefert keine Treffer mehr.
+
+---
+
+### U3 – Inferenzkern extrahieren
+
+**Problem:** `mittelpunkt_csv.py` und `eval_full_recording.py` sind nahezu identisch (gleiche Bausteine, andere Frame-Auswahl) und hängen an `RECORDINGS` (A–G, Transfer-Legacy). Die Frame-Auswahl über `metadata.csv`/`flag=='OK'` setzt eine `.mat` voraus und ist für neue Aufnahmen unbrauchbar. `run_apmt_eval.py` importiert `InferenceDataset`, `_load_model_from_checkpoint`, `_parse_frame_nr` direkt aus `mittelpunkt_csv.py`.
+
+**Task:**
+- Neue Module:
+  - `kaefigdynamik/inference/model_loading.py` ← `_load_model_from_checkpoint` (unverändert)
+  - `kaefigdynamik/inference/dataset.py` ← `InferenceDataset`, `_parse_frame_nr` (unverändert)
+  - `kaefigdynamik/inference/predict.py` ← `run_inference()` (unverändert; `eval_frame_set` optional, `None` = alle TIFs im Ordner)
+- `run_apmt_eval.py` (→ wird in U5 `scripts/train/evaluate.py`) auf die neuen Imports umstellen; Eval-Loop NICHT anfassen (Entscheidung: Option (i), Duplikat Forward-Pass/Ellipsenfit bleibt bewusst bestehen)
+- Danach löschen: `tools/mittelpunkt_csv.py`, `tools/eval_full_recording.py`, `@test_split`/`@target_test_split`-Logik, `_full`-Suffix/Kontaminationsschutz, `RECORDINGS`/`RECORDING_LETTERS`/`RECORDINGS_BY_NAME`/`letter_to_path` aus `paths.py`
+- Kommentar in `model_loading.py` (Deutsch): Supervised-Zweig rekonstruiert die Architektur aus aktuellen `TrainConfig()`-Defaults, nicht aus dem Checkpoint → Änderung dieser Defaults macht bestehende Supervised-Checkpoints unladbar (strict-Load bricht mit Size-Mismatch ab)
+- Tests für die verschobenen Funktionen nach `tests/unit/` mitziehen/anpassen
+
+**Affected files:** `kaefigdynamik/inference/*`, `run_apmt_eval.py`, `kaefigdynamik/paths.py`, `tests/unit/test_mittelpunkt_csv.py` (→ umbenennen), `tests/unit/test_run_apmt_eval.py`, `tests/unit/test_eval_full_recording.py` (löschen oder überführen)
+
+**Test:** `pytest` grün; `grep -rn "RECORDINGS\|RECORDING_LETTERS\|mittelpunkt_csv\|eval_full_recording" --include=*.py .` ohne Treffer.
+
+---
+
+### U4 – Pfade aus YAML
+
+**Problem:** `paths.py` enthält feste Pfade (`D:/Masterthesis/...`). Auf Christianes Rechner läuft der Code nicht ohne Codeänderung.
+
+**Task:**
+- `kaefigdynamik/paths.py` liest Basispfade aus `config/paths.yaml` (Pfad zur YAML optional über Umgebungsvariable `KAEFIGDYNAMIK_CONFIG` überschreibbar)
+- `config/paths.example.yaml` mit allen Schlüsseln und deutschen Kommentaren ins Repo; `config/paths.yaml` in `.gitignore`
+- Klare Fehlermeldung (Deutsch), wenn `paths.yaml` fehlt: Hinweis auf `paths.example.yaml`
+- Pfade, die nur der Trainingspfad braucht (`.mat`, Registry, Masken, Splits), dürfen beim Anwendungspfad nicht erforderlich sein → erst bei Zugriff prüfen, nicht beim Import
+- Alle Funktionen (`get_aufnahme()`, `list_tif_frames()`, `load_aufnahmen_registry()`) bleiben mit gleicher Signatur
+
+**Affected files:** `kaefigdynamik/paths.py`, `config/paths.example.yaml`, `.gitignore`
+
+**Test:** Unit-Test: fehlende YAML → verständliche Fehlermeldung; YAML nur mit Anwendungs-Schlüsseln → Import von `kaefigdynamik.inference` funktioniert.
+
+---
+
+### U5 – Einstiegsskripte prepare/apply/train
+
+**Problem:** Es gibt keinen erkennbaren Einstieg. Für neue Aufnahmen existiert kein Skript, das nur mit Ordnerpfad, Crop und Checkpoint arbeitet.
+
+**Task:**
+- `scripts/prepare/select_crop.py`, `scripts/prepare/confirm_crop.py` ← aus `kaefigdynamik/data/crop.py`; zeigen ersten Frame + Crop-Overlay zur Prüfung (beide Pfade)
+- `scripts/apply/predict_centroids.py --tif_dir --checkpoint --crop_config --out`:
+  - `InferenceDataset(tif_dir, crop_config, eval_frame_set=None)` → `run_inference()`
+  - Crop-Bestätigung standardmäßig aktiv, `--skip-crop-confirm` optional
+  - Abbruch mit deutscher Fehlermeldung, wenn Dateinamen nicht der Frame-Nummer-Konvention (DD#15, `_parse_frame_nr`) entsprechen — kein stilles Überspringen
+  - Ausgabe px in Originalbild-Koordinaten (Rückrechnung Crop + Resize wie bisher); Spaltennamen wie bisher in `eval_full_recording.py`; keine mm-Ausgabe
+  - Verwendete `crop_config.json` neben die Ergebnis-CSV kopieren
+- `scripts/apply/plot_orbit.py` ← liest die CSV aus `predict_centroids.py` (Dateinamens-Erwartung `_full` anpassen)
+- `scripts/apply/check_contour.py` ← `tools/analyze_contour_profile.py` (visuelle Qualitätsprüfung ohne GT)
+- `scripts/train/`: `build_registry.py`, `generate_masks.py`, `make_split.py` (materialize), `train.py --method sup|apmt` (← `run_mixed_apmt.py`), `evaluate.py` (← `run_apmt_eval.py`), `compare.py` (← evaluation/compare)
+- Jedes Skript: `argparse` mit deutscher Hilfe, nur dünner Wrapper um Paketfunktionen
+
+**Affected files:** `scripts/**`, `run_mixed_apmt.py`, `run_apmt_eval.py` (verschoben), `tools/` (danach leer → löschen)
+
+**Test:** `--help` aller Skripte läuft; `predict_centroids.py` auf einem TIF-Ordner OHNE `.mat`/`metadata.csv` erzeugt CSV + kopierte `crop_config.json`; Ordner mit falsch benannten Dateien → Abbruch mit Fehlermeldung.
+
+---
+
+### U6 – README, environment.yml, Doku
+
+**Problem:** Ohne README und Umgebungsdefinition kann Christiane nicht starten; eine Nachfolgerin kennt die bekannten Fallstricke nicht.
+
+**Task:**
+- `README.md` (Deutsch), Reihenfolge:
+  1. Zweck + Verweis auf die Masterarbeit und Git-Tag `abgabe-2026-08-31`
+  2. Installation (`environment.yml`), `paths.yaml` anlegen
+  3. **Pfad „Anwenden"** (zuerst): Crop → `predict_centroids` → `plot_orbit`/`check_contour`; Dateinamen-Konvention der TIFs; Ausgabe in px (Originalbild-Koordinaten), mm-Umrechnung erfolgt nachgelagert
+  4. Checkpoints: Tabelle der 10 finalen Läufe (Methode, Seed, IoU, Mittelpunktabweichung aus der Arbeit); Platzhalter Ablageort + Größe; Modellwahl manuell nach visueller Prüfung
+  5. Pfad „Trainieren" (braucht `.mat`): Registry → Masken → Split → Training → Evaluation; `flag=='OK'` als Qualitätsfilter der Trainingslabels erklären
+  6. Gültigkeitsbereich: gleicher Prüfstand + Kameraeinstellung; bei Änderungen Rücksprache, ggf. Nachtraining (APMT)
+  7. Hinweise für Nachfolge: SAM = Spatial Attention Module (Yang et al.), nicht Segment Anything; Supervised-Loader nutzt `TrainConfig()`-Defaults; doppelter Forward-Pass in `evaluate.py` und `inference/predict.py` (bewusst, TODO Vereinheitlichung); TODO Qualitätsmerkmal je Frame in der apply-CSV; TODO Metrik-Auswertung ganzer Aufnahmen per kurz_id
+  8. Mapping-Tabelle alte → neue Dateipfade (Bezug zur Arbeit)
+- `environment.yml` aus der Trainingsumgebung exportieren und auf direkte Abhängigkeiten reduzieren
+- Docstrings/Kommentare/CLI-Hilfe in allen verschobenen und neuen Dateien auf Deutsch prüfen bzw. ergänzen (NumPy-Stil)
+- `CLAUDE_bereinigung.md` löschen
+
+**Affected files:** `README.md`, `environment.yml`, alle `.py`-Dateien (Doku), `CLAUDE_bereinigung.md`
+
+**Test:** Frische Umgebung aus `environment.yml` + nur README-Anleitung → `predict_centroids.py` läuft durch (idealerweise auf zweitem Rechner oder in neuem Env).
+
+---
+
+### U7 – Regressionstests + Abnahme
+
+**Problem:** U3 refaktoriert die Inferenz; ohne Vergleich mit dem Abgabestand ist nicht belegt, dass Christiane dieselben Mittelpunkte erhält wie in der Arbeit.
+
+**Task:**
+- Apply-Regression: `predict_centroids.py` mit derselben Aufnahme + Checkpoint wie U0 → Vergleich mit `referenz/apply_ref.csv` auf der **Schnittmenge der Frames** (neu = alle TIFs, alt = nur `flag=='OK'`); Mittelpunkte identisch (Toleranz 1e-6 px); zusätzliche Frames nur in der neuen CSV sind erwartet
+- Eval-Regression: `scripts/train/evaluate.py` mit demselben Split + Checkpoint → Vergleich mit `referenz/eval_ref.csv` (IoU, Boundary-IoU, Mittelpunktabweichung identisch)
+- Vergleich als Skript `tests/verification/verify_handover_regression.py` festhalten
+- Abschluss: Tag `uebergabe-v1.0` setzen
+
+**Affected files:** `tests/verification/verify_handover_regression.py`
+
+**Test:** Beide Vergleiche ohne Abweichung. Bei Abweichung: NICHT übergeben, Ursache in U2/U3 suchen.
 
 ---
 
