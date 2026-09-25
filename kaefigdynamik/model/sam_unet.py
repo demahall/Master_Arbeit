@@ -23,7 +23,7 @@ Referenz-Kennzahlen (Table 5, Inferenz):
 Enthält außerdem MeanTeacherWrapper (Student/Teacher-EMA für APMT) und
 Diagnose-Hilfsfunktionen (count_parameters, submodule_parameter_breakdown,
 model_summary). Importiert von training.py, training_apmt.py sowie allen
-Inferenz-Tools (mittelpunkt_csv.py, eval_full_recording.py, u.a.).
+Inferenz-Tools (predict.py, model_loading.py, u.a.).
 
 Author: Danil Almahalli
 Date: September 2026

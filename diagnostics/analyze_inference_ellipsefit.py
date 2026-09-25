@@ -1,19 +1,18 @@
 """
 analyze_inference_ellipsefit.py – Wie erstellt das APMT-Teacher-Modell die Segmentierungsmaske?
 ===========================================================================
-Wählt Checkpoint + Aufnahme per Dialog, ermittelt automatisch die Rolle der
-Aufnahme (Source/Target, via paths.RECORDINGS_BY_NAME) und lässt den Frame
-in einem DRITTEN Dialog manuell aus allen TIFs des Aufnahme-Ordners wählen
-(kein Zufalls-Pick mehr). Zur Einordnung wird geprüft und ausgegeben, ob der
-gewählte Frame Teil des jeweiligen Test-Splits ist:
-    Source  -> @test_split         (DD#3: Rest nach train_count=900 + 15% Val)
-    Target  -> @target_test_split  (T5/T9: Rest nach train_count=1000 + 30 Val)
-Ist die Aufnahme nicht in RECORDINGS (paths.py) hinterlegt, wird auf den
-Source-Split zurückgefallen (mit Warnung). Fehlt eine GT-Maske
-(MASK_DIR/.../masks/) oder eine Holland-Referenz (metadata.csv) für den
-gewählten Frame, fällt das Skript graceful zurück (TP/FP/FN- bzw.
-Referenzellipsen-Darstellung entfällt dann, mit Konsolen-Warnung) statt
-abzubrechen.
+Wählt Checkpoint + Aufnahme per Dialog und lässt den Frame in einem DRITTEN
+Dialog manuell aus allen TIFs des Aufnahme-Ordners wählen (kein Zufalls-Pick).
+Vereinfacht beim Repo-Umbau (U3): die automatische Source/Target-Rollen-
+erkennung (vormals paths.RECORDINGS_BY_NAME) und die informative Test-Split-
+Zugehörigkeitsprüfung (@test_split/@target_test_split) wurden entfernt, da
+sie an der Legacy-Transfer-Konvention (RECORDINGS A-G) hingen, die U3
+aufgelöst hat - die Frame-Auswahl selbst war bereits immer manuell und
+funktioniert dadurch unverändert für JEDE Aufnahme (auch Mixed-Ansatz A-O).
+Fehlt eine GT-Maske (MASK_DIR/.../masks/) oder eine Holland-Referenz
+(metadata.csv) für den gewählten Frame, fällt das Skript graceful zurück
+(TP/FP/FN- bzw. Referenzellipsen-Darstellung entfällt dann, mit
+Konsolen-Warnung) statt abzubrechen.
 
 Reine Analyse/Diagnostik – kein Unit-Test, keine Assertions. Ellipsenfit
 läuft über centroid.fit_ellipse_direct() (keine eigene Reimplementierung
@@ -80,14 +79,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from tkinter import Tk, filedialog
 
-from kaefigdynamik.inference.mittelpunkt_csv import (
-    _load_model_from_checkpoint,
-    _get_test_split_frames,
-    _get_target_test_split_frames,
-)
+from kaefigdynamik.inference.model_loading import _load_model_from_checkpoint
 from kaefigdynamik.inference.centroid import extract_ring_contour, fit_ellipse_direct
 from kaefigdynamik.evaluation.metrics import fill_outer_contour
-from kaefigdynamik.paths import BASE_TIF_DIR, MASK_DIR, RECORDINGS_BY_NAME
+from kaefigdynamik.paths import BASE_TIF_DIR, MASK_DIR
 
 PRED_FIT_COLOR    = "#1100FF"   # Blau  – Prädiktions-Ellipse + Mittelpunkt
 HOLLAND_COLOR     = "#FF0000"   # Rot   – Holland-Referenzellipse
@@ -522,22 +517,7 @@ def main() -> None:
     out_dir = MASK_DIR / recording_dir.name
     print("Crop:       keiner – direktes Resize auf 512×512")
 
-    # ── 3. Rolle (Source/Target) bestimmen → passenden Test-Split wählen ────
-    # DD#38: Source = @test_split (900/10%, split_seed).
-    # Target = @target_test_split (1000 Train + 30 Val, frame_selection_seed) —
-    # liest seit T15 aus target_test_manifest.csv (DD#58-strukturelle Migration,
-    # siehe mittelpunkt_csv._get_target_test_split_frames()-Docstring) statt
-    # den Split live neu zu berechnen.
-    info = RECORDINGS_BY_NAME.get(recording_dir.name)
-    role = info['role'] if info is not None else None
-    is_target = (role == 'target')
-    split_label = '@target_test_split' if is_target else '@test_split'
-    if role is None:
-        print(f"[WARN] '{recording_dir.name}' nicht in RECORDINGS (paths.py) – "
-              f"verwende Source-Default-Split.")
-    print(f"Rolle:      {role or 'unbekannt (Source-Default)'}")
-
-    # ── 4. Frame manuell auswählen (dritter Dialog, alle TIFs im Ordner) ─────
+    # ── 3. Frame manuell auswählen (dritter Dialog, alle TIFs im Ordner) ─────
     tif_path = _pick_file(
         title=f"Frame auswählen – Aufnahme: {recording_dir.name}",
         filetypes=[("TIF Bilder", "*.tif"), ("Alle Dateien", "*.*")],
@@ -546,27 +526,12 @@ def main() -> None:
     frame_nr = int(re.search(r'(-?\d+)\.tif$', tif_path.name).group(1))
     print(f"Frame:      {frame_nr}  ({tif_path.name})")
 
-    # Informativ: gehört der gewählte Frame zum Test-Split? (keine Filterung,
-    # nur Einordnung – DD#38: Source=@test_split, Target=@target_test_split.)
-    meta_csv = out_dir / "metadata.csv"
-    if meta_csv.exists():
-        try:
-            if is_target:
-                split_frames = _get_target_test_split_frames(recording_dir, out_dir)
-            else:
-                split_frames = _get_test_split_frames(recording_dir, out_dir, split_seed=42)
-            in_split = frame_nr in split_frames
-            print(f"Test-Split: {split_label}  –  Frame {'IST' if in_split else 'ist NICHT'} Teil davon "
-                  f"({len(split_frames)} Frames, seed=42)")
-        except Exception as e:
-            print(f"Test-Split nicht prüfbar ({e})")
-
-    # ── 5. Modell laden ───────────────────────────────────────────────────────
+    # ── 4. Modell laden ───────────────────────────────────────────────────────
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model, ckpt_info = _load_model_from_checkpoint(ckpt_path, device)
     print(f"Modell:     {ckpt_info}")
 
-    # ── 6. Inferenz + Ellipsenfit + TP/FP/FN für den gewählten Frame ─────────
+    # ── 5. Inferenz + Ellipsenfit + TP/FP/FN für den gewählten Frame ─────────
     gt_mask = _load_gt_mask(tif_path, recording_dir)
     if gt_mask is None:
         print(f"[WARN] Keine GT-Maske für frame_nr={frame_nr} gefunden – "
@@ -595,7 +560,7 @@ def main() -> None:
 
     base_img, stats = _panel_base_image(pred_mask, gt_mask)
 
-    # ── 7. Konsolen-Report ────────────────────────────────────────────────────
+    # ── 6. Konsolen-Report ────────────────────────────────────────────────────
     print(f"\n=== Teacher-Masken-Debug  |  Aufnahme: {recording_dir.name} ({role or '?'})  |  "
           f"Checkpoint: {ckpt_path.name} ===")
     header = (f"{'frame_nr':>10}{'n':>6}{'cx_px':>9}{'cy_px':>9}{'a_px':>8}{'b_px':>8}"
@@ -633,7 +598,7 @@ def main() -> None:
     print(f"\nKonturpunkte (Ellipsenfit-Input): n = {n_points}  (Größenordnung: {magnitude})")
     print(f"1/sqrt(n) = {inv_sqrt_n:.4f}")
 
-    # ── 8. Plot: 2 Panels für DENSELBEN Frame, textlos (Inkscape-Weiterverarbeitung) ──
+    # ── 7. Plot: 2 Panels für DENSELBEN Frame, textlos (Inkscape-Weiterverarbeitung) ──
     # Nur Legenden (Farbschlüssel) bleiben – kein Titel, keine Schritt-Beschreibung,
     # keine Achsenbeschriftung.
     tp_patch = mpatches.Patch(facecolor=COLOR_TP / 255.0, edgecolor="none", label="TP (True Positive)")
@@ -695,15 +660,6 @@ def main_polar() -> None:
     print(f"Aufnahme:     {recording_dir.name}")
     out_dir = MASK_DIR / recording_dir.name
 
-    info = RECORDINGS_BY_NAME.get(recording_dir.name)
-    role = info['role'] if info is not None else None
-    is_target = (role == 'target')
-    split_label = '@target_test_split' if is_target else '@test_split'
-    if role is None:
-        print(f"[WARN] '{recording_dir.name}' nicht in RECORDINGS (paths.py) – "
-              f"verwende Source-Default-Split.")
-    print(f"Rolle:        {role or 'unbekannt (Source-Default)'}")
-
     # ── 2./3. Supervised- + APMT-Checkpoint auswählen ────────────────────────
     ckpt_sup = _pick_file(
         title="Supervised-Checkpoint auswählen (.pt) – z.B. experiments/sam_unet_supervised/",
@@ -725,19 +681,6 @@ def main_polar() -> None:
     )
     frame_nr = int(re.search(r'(-?\d+)\.tif$', tif_path.name).group(1))
     print(f"Frame:        {frame_nr}  ({tif_path.name})")
-
-    meta_csv = out_dir / "metadata.csv"
-    if meta_csv.exists():
-        try:
-            if is_target:
-                split_frames = _get_target_test_split_frames(recording_dir, out_dir)
-            else:
-                split_frames = _get_test_split_frames(recording_dir, out_dir, split_seed=42)
-            in_split = frame_nr in split_frames
-            print(f"Test-Split:   {split_label}  –  Frame {'IST' if in_split else 'ist NICHT'} Teil davon "
-                  f"({len(split_frames)} Frames, seed=42)")
-        except Exception as e:
-            print(f"Test-Split nicht prüfbar ({e})")
 
     # ── 5. Holland-Referenz + Ursprung (Task 3) ──────────────────────────────
     holland_by_frame = _load_all_holland_reference(out_dir)

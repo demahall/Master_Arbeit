@@ -1,10 +1,11 @@
 """Zentrale Pfadverwaltung – einzige Quelle für alle Projekt- und Aufnahmepfade.
 
-Definiert BASE_DIR/BASE_TIF_DIR/MASK_DIR/OUELLET_DIR sowie zwei parallele
-Aufnahme-Konventionen: die ältere RECORDINGS/RECORDING_LETTERS-Struktur
-(Buchstaben A-G, Yang-Reproduktion/APMT-Transfer-Tasks) und die neuere,
-registry-basierte flache Konvention (aufnahmen_registry.csv, kurz_id A-O,
-get_aufnahme()) für den Mixed-Ansatz.
+Definiert BASE_DIR/BASE_TIF_DIR/MASK_DIR/OUELLET_DIR sowie die registry-
+basierte flache Aufnahme-Konvention (aufnahmen_registry.csv, kurz_id A-O,
+get_aufnahme()) für den Mixed-Ansatz. Die aeltere RECORDINGS/
+RECORDING_LETTERS-Struktur (Buchstaben A-G, Yang-Reproduktion/APMT-
+Transfer-Tasks) wurde beim Repo-Umbau (U3) entfernt, nachdem ihr letzter
+Konsument (mittelpunkt_csv.py/eval_full_recording.py) geloescht wurde.
 
 Wird von praktisch allen Modulen des Projekts importiert, u.a.
 kaefigdynamik.data.registry, run_mixed_apmt.py, run_apmt_eval.py sowie
@@ -31,10 +32,6 @@ BASE_DIR     = Path("D:/Masterthesis")
 # 30.07.2026: der vormalige Zwischenordner "GMNS_mit ZhouWerten" existiert
 # nicht mehr - Aufnahme-Ordner + mat/ + aufnahmen_registry.csv liegen seither
 # direkt unter Ausgewertete_Bilder/, identisch zu AUFNAHMEN_DIR unten).
-# RECORDINGS[x]['path'] (A-G, Evaluation/Data-Struktur pro Ordner unveraendert
-# vorhanden) und jeder --mode apmt --source/--target-Aufruf sind davon
-# betroffen und funktionieren mit diesem Fix wieder; .name-only-Nutzung
-# (z.B. get_output_dir()) war nie betroffen.
 BASE_TIF_DIR = BASE_DIR / "Ausgewertete_Bilder"
 
 # ── Ausgabe ───────────────────────────────────────────────────────────────────
@@ -43,16 +40,10 @@ OUELLET_DIR = BASE_DIR / "Output_Data" / "Ouellet_Algorithmus" # NPZ + CSV je Au
 
 # ── Mixed-Ansatz: flache Aufnahme-Konvention ─────────────────────────────────
 # tif direkt im Aufnahme-Ordner, mat unter mat/{aufnahme_name}.mat.
-# aufnahmen_registry.csv (befuellt von build_registry.py/validate_mat.py) ist
-# die SSOT fuer alle 15 Aufnahmen (kurz_id A-O) unter dieser Konvention -
-# unabhaengig von RECORDING_LETTERS/RECORDINGS (A-G, Yang-Reproduktion/
-# APMT-Transfer-Tasks). RECORDING_LETTERS bleibt bewusst unveraendert bei A-G:
-# eine Erweiterung wuerde ALL_RECORDINGS sofort vergroessern und
-# confirm_crop_all.py beim naechsten Lauf auf unvorbereitete Aufnahmen
-# treffen lassen. get_aufnahme()
-# ist der Registry-basierte Pfad-Resolver fuer neuen Mixed-Ansatz-Code
-# (datensplit.py etc.); BASE_TIF_DIR/RECORDINGS bleiben fuer den bestehenden
-# Yang-Reproduktions-Pfad unangetastet.
+# aufnahmen_registry.csv (befuellt von kaefigdynamik.data.registry) ist die
+# SSOT fuer alle 15 Aufnahmen (kurz_id A-O) unter dieser Konvention.
+# get_aufnahme() ist der Registry-basierte Pfad-Resolver fuer den
+# Mixed-Ansatz-Code (kaefigdynamik.data.split etc.).
 # AUFNAHMEN_DIR ist seit dem BASE_TIF_DIR-Fix (30.07.2026) identisch zu
 # BASE_TIF_DIR (beide zeigen auf dieselbe flache Ausgewertete_Bilder/-Ebene) -
 # als Alias uebernommen statt zweiten Literal-Pfad zu pflegen.
@@ -90,8 +81,7 @@ def get_aufnahme(kurz_id: str) -> tuple[Path, Path]:
     """Registry-basierter Pfad-Resolver für die flache Aufnahme-Konvention.
 
     Ersetzt für neuen Mixed-Ansatz-Code die alte find_mat_file()/
-    load_mat_from_data_subfolder()-Logik (DEPRECATED, siehe dort) - keine
-    Rückwirkung auf RECORDINGS/RECORDING_LETTERS (A-G).
+    load_mat_from_data_subfolder()-Logik (DEPRECATED, siehe dort).
 
     Parameters
     ----------
@@ -159,11 +149,10 @@ def find_mat_file(recording_dir: Path) -> Optional[Path]:
     .. deprecated::
         Setzt die alte Aufnahme_Ordner/Evaluation/Data/-Struktur voraus, die
         nicht mehr für alle Aufnahmen existiert. Für neuen Code die flache
-        Konvention via get_aufnahme(kurz_id) verwenden. Bleibt für die
-        bestehende RECORDINGS-Konstruktion (A-G) und ihren einzigen
-        verbleibenden Konsumenten load_mat_from_data_subfolder() (intern
-        aufgerufen von evaluate.py::evaluate_recording_cross_domain())
-        unverändert erhalten.
+        Konvention via get_aufnahme(kurz_id) verwenden. Bleibt für ihren
+        einzigen verbleibenden Konsumenten load_mat_from_data_subfolder()
+        (intern aufgerufen von evaluate.py::evaluate_recording_cross_domain(),
+        derzeit ohne aktive Aufrufer) unverändert erhalten.
 
     Parameters
     ----------
@@ -219,148 +208,11 @@ def load_mat_from_data_subfolder(recording_dir: Path) -> "EvalParams":
     return EvalParams.from_mat(mat_path)
 
 
-def _recording_class(name: str) -> str:
-    """Leitet Führungsspiel-Klasse (S/L) aus dem GMNS/GMNL-Präfix des Aufnahmenamens ab.
-
-    Parameters
-    ----------
-    name : str
-        Voller Aufnahmename (z.B. 'GMNL_127N_6-5k_noAir_001_OK').
-
-    Returns
-    -------
-    klasse : str
-        'S' oder 'L'.
-
-    Raises
-    ------
-    ValueError
-        Wenn der Name mit keinem der beiden Präfixe beginnt.
-    """
-    if name.startswith("GMNS"):
-        return "S"
-    if name.startswith("GMNL"):
-        return "L"
-    raise ValueError(f"Kann Klasse (S/L) nicht aus Namen ableiten: {name!r}")
-
-
-# ── Aufnahme-Konventionen (SSOT, aus aufnahmen_registry.csv abgeleitet) ──────
-# Vollständige Ordnernamen (inkl. _001_OK-Suffix) relativ zu BASE_TIF_DIR.
-# Buchstaben-Mapping: A = Source, B–G = Targets (= Aufnahme_0 bis Aufnahme_6).
-#
-# Die Ordnernamen selbst kommen aus aufnahmen_registry.csv (kurz_id A-G ist
-# per Konstruktion identisch zu diesen Buchstaben) statt hartkodiert zu sein -
-# nur die Buchstaben-Menge {A..G} (welche kurz_ids überhaupt zur
-# Yang-Reproduktion/APMT-Transfer-Task-Konvention gehören) bleibt hier fest
-# verankert; das kann die Registry allein nicht ausdrücken (sie kennt nur
-# "alle 15 Aufnahmen", nicht "diese 7 sind RECORDING_LETTERS"). Warnung statt
-# Absturz bei fehlendem/ungültigem Registry-Eintrag (Fallback analog
-# find_mat_file(): Downstream-Code toleriert bereits fehlende Werte).
-#
-# build_registry.py importiert dies bewusst NICHT (dort: eine lokale, davon
-# unabhängige Kopie dieser 7 Namen, siehe Kommentar dort) - ein Import hier
-# hätte einen Bootstrap-Zirkelbezug erzeugt (Registry lesen, um die Registry
-# zu schreiben).
-_RECORDING_LETTER_KEYS = ["A", "B", "C", "D", "E", "F", "G"]
-
-
-def _build_recording_letters() -> dict[str, str]:
-    """Baut RECORDING_LETTERS (A-G -> Aufnahmename) aus der Registry.
-
-    Liest je Buchstabe in _RECORDING_LETTER_KEYS die Registry-Zeile; fehlt
-    die Registry-Datei komplett, wird ein leeres Dict zurückgegeben (mit
-    Warnung). Fehlt ein einzelner Buchstabe oder ist er laut Registry nicht
-    valide, wird das ebenfalls nur gewarnt statt abzubrechen.
-
-    Returns
-    -------
-    letters : dict of str to str
-        Buchstabe -> original_ordner, nur für tatsächlich in der Registry
-        gefundene Buchstaben.
-    """
-    try:
-        registry = load_aufnahmen_registry()
-    except FileNotFoundError:
-        print(
-            f"  [WARN] {AUFNAHMEN_REGISTRY_CSV} nicht gefunden - RECORDING_LETTERS "
-            f"bleibt leer. Downstream-Code (RECORDINGS, ALL_RECORDINGS, ...) ist "
-            f"davon betroffen. Zuerst build_registry.py ausfuehren."
-        )
-        return {}
-
-    result: dict[str, str] = {}
-    for letter in _RECORDING_LETTER_KEYS:
-        row = registry.get(letter)
-        if row is None:
-            print(f"  [WARN] RECORDING_LETTERS: kurz_id {letter!r} nicht in Registry gefunden.")
-            continue
-        if row.get("valide") != "True":
-            print(
-                f"  [WARN] RECORDING_LETTERS: kurz_id {letter!r} "
-                f"({row['original_ordner']!r}) ist laut Registry nicht valide."
-            )
-        result[letter] = row["original_ordner"]
-    return result
-
-
-RECORDING_LETTERS = _build_recording_letters()
-
-# Zentrales Dict: Buchstabe -> {name, path, class, mat_path, role}.
-# SSOT für Aufnahme-Metadaten. "role": "source" (A) oder "target" (B-G).
-RECORDINGS = {
-    letter: {
-        "name": name,
-        "path": BASE_TIF_DIR / name,
-        "class": _recording_class(name),
-        "mat_path": find_mat_file(BASE_TIF_DIR / name),
-        "role": "source" if letter == "A" else "target",
-    }
-    for letter, name in RECORDING_LETTERS.items()
-}
-
-# Reverse-Lookup: voller Aufnahmename -> RECORDINGS-Eintrag. Für
-# Domain-Erkennung (role) in Downstream-Skripten, die mit Namen statt
-# Buchstaben arbeiten.
-RECORDINGS_BY_NAME = {info["name"]: info for info in RECORDINGS.values()}
-
-# Reverse-Lookup: voller Aufnahmename -> Buchstabe. Für Skripte, die mit
-# einem Aufnahme-Namen arbeiten, aber den kurzen Buchstaben für
-# Transfer-Task-Dateinamen brauchen (z.B. mittelpunkt_csv.py).
-LETTER_BY_NAME = {info["name"]: letter for letter, info in RECORDINGS.items()}
-
-# Aufnahmen-Reihenfolge: Source zuerst, dann Targets (= RECORDINGS-Reihenfolge).
-ALL_RECORDINGS = [info["name"] for info in RECORDINGS.values()]
-
-
-def letter_to_path(letter: str) -> Path:
-    """Löst einen Buchstaben aus RECORDINGS zum vollständigen Aufnahme-Pfad auf.
-
-    Parameters
-    ----------
-    letter : str
-        Buchstabe A-G, case-insensitiv.
-
-    Returns
-    -------
-    path : Path
-        RECORDINGS[letter]['path'].
-
-    Raises
-    ------
-    KeyError
-        Wenn letter nicht in RECORDINGS vorkommt.
-    """
-    letter = letter.upper()
-    if letter not in RECORDINGS:
-        raise KeyError(f"Unbekannter Buchstabe: {letter!r}. Bekannt: {sorted(RECORDINGS)}")
-    return RECORDINGS[letter]["path"]
-
-
 # ── Legacy Fallback-Default ───────────────────────────────────────────────────
 # Zeigt seit dem Legacy-Cleanup (Sept. 2026) auf keinen existierenden Ordner
 # mehr (unveraendert vom Vor-Umbau-Zustand) - echte Checkpoints liegen unter
 # kaefigdynamik/experiments/. Nur als CLI-Default-Fallback in
-# mittelpunkt_csv.py/visualisierung.py referenziert, wird in der Praxis immer
+# visualisierung.py referenziert, wird in der Praxis immer
 # per --checkpoint explizit ueberschrieben.
 CHECK_POINT_PATH = PROJECT_DIR / "kaefigdynamik" / "checkpoints" / "best_model.pt"
 
@@ -430,33 +282,3 @@ def get_output_dir(method: str, recording_dir: Path) -> Path:
     raise ValueError(f"Unbekannte Methode: {method!r}. Erwartet 'yang' oder 'ouellet'.")
 
 
-def get_transfer_output_dir(source_letter: str, target_letter: str) -> Path:
-    """Ausgabeverzeichnis für eine APMT-Transfer-Task.
-
-    MASK_DIR/Transfer_Aufgaben/<source>_nach_<target>/ — enthält Per-Frame-CSVs
-    ({Buchstabe}_{methode}_run_{k}.csv) und eval_summary_{source}_nach_{target}.csv
-    (Format identisch zu evaluate.SUMMARY_COLS).
-
-    Parameters
-    ----------
-    source_letter : str
-        Source-Buchstabe (A-G), case-insensitiv.
-    target_letter : str
-        Target-Buchstabe (A-G), case-insensitiv.
-
-    Returns
-    -------
-    output_dir : Path
-
-    Raises
-    ------
-    KeyError
-        Wenn source_letter oder target_letter nicht in RECORDINGS vorkommt.
-    """
-    source_letter = source_letter.upper()
-    target_letter = target_letter.upper()
-    if source_letter not in RECORDINGS:
-        raise KeyError(f"Unbekannter Source-Buchstabe: {source_letter!r}. Bekannt: {sorted(RECORDINGS)}")
-    if target_letter not in RECORDINGS:
-        raise KeyError(f"Unbekannter Target-Buchstabe: {target_letter!r}. Bekannt: {sorted(RECORDINGS)}")
-    return MASK_DIR / "Transfer_Aufgaben" / f"{source_letter}_nach_{target_letter}"

@@ -18,9 +18,9 @@ Für jeden kurz_id mit Test-Rollen-Frames in split_manifest.csv:
       keine eigene CSV-Spalte).
     - GT-Maske wird aus den Holland-Ellipsen generiert (generate_ring_mask),
       nicht aus einer vorhandenen Datei gelesen.
-    - Inferenz (InferenceDataset + _load_model_from_checkpoint aus
-      mittelpunkt_csv.py) + Ellipsenfit für die Vorhersage; GT-Zentrum =
-      Holland cage_outer.cx/cy.
+    - Inferenz (InferenceDataset aus kaefigdynamik.inference.dataset +
+      _load_model_from_checkpoint aus kaefigdynamik.inference.model_loading)
+      + Ellipsenfit für die Vorhersage; GT-Zentrum = Holland cage_outer.cx/cy.
     - Boundary IoU: boundary_iou() aus evaluate.py importiert (keine Kopie) -
       rechnet auf denselben GT-Masken (_gt_mask_512()), die auch die
       Pixel-IoU im Summary speisen. Bad Frames sind bereits vor der Inferenz
@@ -95,9 +95,8 @@ from kaefigdynamik.evaluation.metrics import (
     boundary_iou,
 )
 from kaefigdynamik.inference.centroid import extract_centroid_from_mask
-from kaefigdynamik.inference.mittelpunkt_csv import (
-    InferenceDataset, _load_model_from_checkpoint, _parse_frame_nr,
-)
+from kaefigdynamik.inference.dataset import InferenceDataset, _parse_frame_nr
+from kaefigdynamik.inference.model_loading import _load_model_from_checkpoint
 from kaefigdynamik.data.crop import load_crop_for_recording
 
 

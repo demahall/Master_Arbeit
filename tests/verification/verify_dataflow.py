@@ -43,7 +43,7 @@ from kaefigdynamik.config import TrainConfig
 from kaefigdynamik.training.training_apmt import (APMTTrainer, strong_augment,
                                                       weak_augment, inverse_transform)
 from kaefigdynamik.training.training_utils import compute_seg_loss, save_checkpoint, load_checkpoint
-from kaefigdynamik.inference.mittelpunkt_csv import _load_model_from_checkpoint
+from kaefigdynamik.inference.model_loading import _load_model_from_checkpoint
 
 # ── Konstanten ────────────────────────────────────────────────────────────────
 IMG_SIZE = 64     # Klein fuer Speed; echte Pipeline nutzt 512
@@ -569,7 +569,7 @@ with tempfile.TemporaryDirectory() as _tmp:
     )
 
     # Vollstaendige run_inference Pipeline (kleines image_size=64)
-    from kaefigdynamik.inference.mittelpunkt_csv import run_inference
+    from kaefigdynamik.inference.predict import run_inference
     out_csv = tmp / 'inference_results.csv'
     n_ok, n_empty = run_inference(
         recording_dir   = inf_tif_dir,

@@ -13,10 +13,10 @@ build_registry()/write_registry()/main_build()
     Evaluation/Data/). Ergebnis: aufnahmen_registry.csv, Spalte 'valide'
     bleibt leer.
 
-    kurz_id A-G ist fest an RECORDING_LETTERS in paths.py gebunden
-    (Cross-Check in _check_consistency); kurz_id H-O wird alphabetisch nach
-    Ordnername neu vergeben. Eine Erweiterung dieser Registry wirkt sich
-    NICHT auf RECORDING_LETTERS/RECORDINGS/ALL_RECORDINGS in paths.py aus.
+    kurz_id A-G ist fest an die urspruenglichen 7 Aufnahmenamen gebunden
+    (_BOOTSTRAP_NAMES unten, Cross-Check in _check_consistency - historisch
+    identisch zum inzwischen entfernten RECORDING_LETTERS aus paths.py, U3);
+    kurz_id H-O wird alphabetisch nach Ordnername neu vergeben.
 
 validate_entry()/validate_registry()/main_validate()
     Prueft fuer jeden Eintrag in aufnahmen_registry.csv, ob die zugeordnete
@@ -83,10 +83,12 @@ FIELDS = [
     "n_frames_tif", "valide", "kommentar",
 ]
 
-# Lokale, unabhaengige Kopie der urspruenglichen 7 Aufnahmenamen statt Import
-# aus paths.RECORDING_LETTERS: RECORDING_LETTERS liest selbst aus
-# aufnahmen_registry.csv, ein Import hier wuerde einen Zirkelbezug erzeugen
-# (Registry lesen, um die Registry zu schreiben).
+# Lokale, unabhaengige Kopie der urspruenglichen 7 Aufnahmenamen (vormals
+# spiegelte dies paths.RECORDING_LETTERS, das seinerseits aus
+# aufnahmen_registry.csv gelesen hat und beim Repo-Umbau U3 entfernt wurde,
+# da sein einziger Konsument (mittelpunkt_csv.py) geloescht wurde). Ein
+# Import wuerde ohnehin einen Zirkelbezug erzeugen (Registry lesen, um die
+# Registry zu schreiben).
 _BOOTSTRAP_NAMES = {
     "A": "GMNL_127N_6-5k_noAir_001_OK",
     "B": "GMNS_6_5k_127N_noAir_norattle_001_OK",
@@ -229,7 +231,7 @@ def build_registry() -> list[dict]:
 
 
 def _check_consistency(rows: list[dict]) -> None:
-    """Prueft die Registry gegen RECORDING_LETTERS (A-G) aus paths.py.
+    """Prueft die Registry gegen die urspruenglichen 7 Aufnahmenamen (_BOOTSTRAP_NAMES).
 
     Wirft eine Exception bei doppelten kurz_id oder falls eine der
     urspruenglichen 7 Aufnahmen (A-G) fehlt oder unter einem anderen
@@ -243,7 +245,7 @@ def _check_consistency(rows: list[dict]) -> None:
     Raises
     ------
     ValueError
-        Bei doppelten kurz_id oder Widerspruch zu RECORDING_LETTERS.
+        Bei doppelten kurz_id oder Widerspruch zu _BOOTSTRAP_NAMES.
     """
     ids = [r["kurz_id"] for r in rows]
     dupes = {i for i in ids if ids.count(i) > 1}
@@ -253,10 +255,10 @@ def _check_consistency(rows: list[dict]) -> None:
     for letter, name in _BOOTSTRAP_NAMES.items():
         matching = [r for r in rows if r["kurz_id"] == letter]
         if not matching:
-            raise ValueError(f"RECORDING_LETTERS[{letter!r}]={name!r} fehlt in Registry")
+            raise ValueError(f"_BOOTSTRAP_NAMES[{letter!r}]={name!r} fehlt in Registry")
         if matching[0]["original_ordner"] != name:
             raise ValueError(
-                f"Widerspruch: RECORDING_LETTERS[{letter!r}]={name!r} != "
+                f"Widerspruch: _BOOTSTRAP_NAMES[{letter!r}]={name!r} != "
                 f"Registry original_ordner={matching[0]['original_ordner']!r}"
             )
 

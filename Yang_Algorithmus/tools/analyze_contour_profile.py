@@ -42,7 +42,7 @@ import cv2
 import torch
 import matplotlib.pyplot as plt
 
-from kaefigdynamik.inference.mittelpunkt_csv import _load_model_from_checkpoint
+from kaefigdynamik.inference.model_loading import _load_model_from_checkpoint
 from diagnostics.analyze_inference_ellipsefit import (
     _pick_file,
     _pick_directory,

@@ -5,7 +5,7 @@ Eine Ellipse wird per cv2.fitEllipseDirect (Fitzgibbon-Pilu-Fisher 1999) auf
 die Konturpunkte gefittet. Der Ellipsenmittelpunkt ist der geschätzte
 Käfig-Mittelpunkt.
 
-Importiert von evaluate.py, mittelpunkt_csv.py, run_apmt_eval.py sowie
+Importiert von evaluate.py, predict.py, run_apmt_eval.py sowie
 weiteren Inferenz-/Diagnose-Tools.
 
 Author: Danil Almahalli

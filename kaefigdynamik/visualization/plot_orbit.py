@@ -42,13 +42,13 @@ frame_nr nötig).
 
 Verwendung (aus Projektstamm):
     # full (Default) - wie DD#74
-    python -m Validierung.plot_orbit --recording B \\
+    python -m kaefigdynamik.visualization.plot_orbit --recording B \\
         --yang-csv D:/Masterthesis/Output_Data/Yang_Algorithmus/GMNS_.../GMNS..._apmt_run_1_full.csv \\
         --mat-file D:/Masterthesis/Ausgewertete_Bilder/GMNS_.../Evaluation/Data/....mat \\
         --output D:/Masterthesis/Output_Data/Ergebnisse/orbit_B.svg
 
     # test - Supervised vs. APMT, nur Test-Split-Frames (T18/T19)
-    python -m Validierung.plot_orbit --mode test --kurz-id C \\
+    python -m kaefigdynamik.visualization.plot_orbit --mode test --kurz-id C \\
         --sup-csv D:/Masterthesis/Output_Data/Yang_Algorithmus/Mixed_Ansatz/split_seed42/C_sup_run1_perframe.csv \\
         --apmt-csv D:/Masterthesis/Output_Data/Yang_Algorithmus/Mixed_Ansatz/split_seed42/C_apmt_run1_perframe.csv \\
         --mat-file D:/Masterthesis/Ausgewertete_Bilder/.../Evaluation/Data/....mat \\
@@ -72,7 +72,6 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from kaefigdynamik.io.eval_params import EvalParams
-from kaefigdynamik.paths import RECORDINGS
 
 # Farbverlauf Teacher-Punkte: fixer Bereich (nicht datenabhängig), damit
 # mehrere Orbit-Plots verschiedener Aufnahmen dieselbe Farbskala teilen.
@@ -363,8 +362,8 @@ def main(args_list=None) -> None:
     )
     # ── --mode full ─────────────────────────────────────────────────────────
     parser.add_argument(
-        "--recording", type=str, choices=sorted(RECORDINGS), default=None,
-        help="[--mode full] Aufnahme-Buchstabe (A-G) - nur für Konsolen-Logging, "
+        "--recording", type=str, default=None,
+        help="[--mode full] Aufnahme-Name/-Kürzel - nur für Konsolen-Logging, "
              "keine Pfadauflösung",
     )
     parser.add_argument(
@@ -431,7 +430,7 @@ def main(args_list=None) -> None:
             raise FileNotFoundError(f"Yang-CSV nicht gefunden: {yang_csv}")
 
         print(f"  Modus:        full (alle validen Frames)")
-        print(f"  Aufnahme:     {args.recording} ({RECORDINGS[args.recording]['name']})")
+        print(f"  Aufnahme:     {args.recording}")
         print(f"  Teacher-CSV:  {yang_csv}")
         print(f"  Holland .mat: {mat_file}")
 

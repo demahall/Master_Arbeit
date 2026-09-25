@@ -18,7 +18,7 @@ delta_centroid_dev_px pro Aufnahme):
 
 Usage
 -----
-    python -m Validierung.validierung \
+    python -m kaefigdynamik.evaluation.compare \
         --sup_summary <split_dir>/yang_eval_summary_sup_run1.csv \
         --apmt_summary <split_dir>/yang_eval_summary_apmt_run1.csv \
         --out <split_dir>/delta_sup_vs_apmt_run1.csv

@@ -4,14 +4,13 @@ split_mixed()/materialize() sind der aktive Split-Kontrakt (Mixed-Ansatz).
 Die Selektion lebt hier, nicht im Training (training_apmt.py) - Ablation
 braucht beweisbar identische Daten.
 
-compute_target_test_manifest() bleibt zusätzlich erhalten (Legacy-Transfer-
-Pfad, RECORDING_LETTERS A-G) - wird noch von build_target_test_manifests()
-(unten, frueher eigenes Skript Yang_Algorithmus/tools/
-build_target_test_manifests.py, seit U2 hier zusammengefuehrt) gebraucht
-(siehe U3, CLAUDE.md: RECORDINGS/RECORDING_LETTERS erst dort abgelöst). Die
-volle split_transfer()-Funktion (Source+Target-Selektion fürs Transfer-
+Die volle split_transfer()-Funktion (Source+Target-Selektion fürs Transfer-
 Training) wurde beim Repo-Umbau (U1) entfernt - sie hatte keine aktiven
 Aufrufer mehr, nachdem Yang_Algorithmus/run.py bereits vorher gelöscht wurde.
+compute_target_test_manifest()/write_manifest()/build_target_test_manifests()
+(Legacy-Transfer-Pfad, target_test_manifest.csv) wurden beim Repo-Umbau (U3)
+ebenfalls entfernt - ihr einziger Konsument (mittelpunkt_csv.py's
+@target_test_split) wurde dort geloescht.
 
 Wird importiert von run_mixed_apmt.py (materialize/train/train-supervised)
 und run_apmt_eval.py.
@@ -138,8 +137,7 @@ class SplitEntry:
     original_pfad : Path
         Pfad zur Original-.tif im Aufnahme-Ordner.
     kurz_id : str
-        Kurz-ID der Aufnahme (aufnahmen_registry.csv) bzw. RECORDING_LETTERS-
-        Buchstabe (Strategie 'transfer').
+        Kurz-ID der Aufnahme (aufnahmen_registry.csv).
     rolle : str
         'source' | 'target' | 'val' | 'test'.
     frame_nr : int
@@ -147,7 +145,9 @@ class SplitEntry:
     seed : int
         frame_selection_seed, mit dem dieser Eintrag erzeugt wurde.
     strategie : str
-        'transfer' | 'transfer_target_test' | 'mixed'.
+        'mixed' (einzige verbleibende Strategie seit U1/U3 - 'transfer'/
+        'transfer_target_test' wurden mit split_transfer()/
+        compute_target_test_manifest() entfernt).
     mask_source : Path or None
         Strategie 'transfer': Pfad zur bereits vorhandenen Maske (wird bei
         materialize() kopiert, nicht neu generiert).
@@ -339,61 +339,6 @@ def assert_disjoint_roles(roles: dict[str, list[int]]) -> None:
             )
 
 
-# ===========================================================================
-# TARGET-TEST-MANIFEST (nur Test-Rolle, Pair-unabhängig)
-# ===========================================================================
-
-def compute_target_test_manifest(
-    target_id: str,
-    seed: int = DEFAULT_FRAME_SELECTION_SEED,
-    train_count: int = 1000,
-    val_count: int = 30,
-) -> list[SplitEntry]:
-    """Berechnet nur die Test-Rolle des Target-Splits.
-
-    select_target_split() hängt ausschließlich von der Ziel-Aufnahme selbst
-    (Frame-Anzahl + seed) ab, NICHT vom gepaarten Source - anders als
-    split_transfer() braucht dieser Split daher keine Source/Target-Paar-
-    Kopplung; ein Manifest pro TARGET-Aufnahme genügt für alle Source-
-    Pairings (A_nach_B und C_nach_B hätten denselben Target-B-Testsplit).
-
-    Nutzt CageBearingDataset (bestehende Masken/metadata.csv) - identisch
-    zur Frame-Zählung, die build_target_val_loader() beim eigentlichen
-    Training verwendet.
-
-    Parameters
-    ----------
-    target_id : str
-        Buchstabe aus RECORDING_LETTERS (A-G) für die Target-Aufnahme.
-    seed : int, optional
-        frame_selection_seed (Default 42).
-    train_count : int, optional
-        Anzahl Target-Train-Frames, wie im Training verwendet (Default 1000).
-    val_count : int, optional
-        Anzahl Target-Val-Frames, wie im Training verwendet (Default 30).
-
-    Returns
-    -------
-    entries : list of SplitEntry
-        Nur Test-Rollen-Frames (rolle='test').
-    """
-    from kaefigdynamik.data.dataset import CageBearingDataset
-
-    target_dir, _ = paths.get_aufnahme(target_id)
-    target_ds = CageBearingDataset(tif_dir=target_dir, image_size=512, augment=False)
-    _, _, test_idx = select_target_split(len(target_ds), train_count, val_count, seed)
-
-    entries = []
-    for i in test_idx:
-        s = target_ds.samples[i]
-        entries.append(SplitEntry(
-            original_pfad=s['tif_path'], kurz_id=target_id, rolle='test',
-            frame_nr=_extract_frame_nr(s['image_id']), seed=seed,
-            strategie='transfer_target_test',
-        ))
-    return entries
-
-
 def _manifest_row(e: SplitEntry) -> dict:
     """Wandelt einen SplitEntry in eine Manifest-CSV-Zeile (dict) um."""
     return {
@@ -404,36 +349,6 @@ def _manifest_row(e: SplitEntry) -> dict:
         'seed':          e.seed,
         'strategie':     e.strategie,
     }
-
-
-def write_manifest(entries: list[SplitEntry], out_path: Path) -> Path:
-    """Schreibt nur die Manifest-CSV (keine Bildkopien).
-
-    Für Konsumenten, die ausschließlich die Rollen-/frame_nr-Zuordnung
-    brauchen, nicht die Bilddateien selbst (z.B. target_test_manifest.csv
-    für mittelpunkt_csv.py/analyze_inference_ellipsefit.py).
-
-    Parameters
-    ----------
-    entries : list of SplitEntry
-        Zu schreibende Einträge.
-    out_path : Path
-        Zielpfad der CSV.
-
-    Returns
-    -------
-    out_path : Path
-        Derselbe Pfad wie das Argument (zur Verkettung).
-    """
-    out_path = Path(out_path)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(out_path, 'w', newline='', encoding='utf-8') as f:
-        writer = csv.DictWriter(f, fieldnames=[
-            'original_pfad', 'kurz_id', 'rolle', 'neuer_name', 'seed', 'strategie',
-        ])
-        writer.writeheader()
-        writer.writerows(_manifest_row(e) for e in entries)
-    return out_path
 
 
 # ===========================================================================
@@ -604,40 +519,3 @@ def materialize(entries: list[SplitEntry], out_dir: Path) -> Path:
         writer.writerows(manifest_rows)
 
     return manifest_path
-
-
-# ===========================================================================
-# TARGET-TEST-MANIFESTS FUER ALLE RECORDING_LETTERS (T15, frueher
-# Yang_Algorithmus/tools/build_target_test_manifests.py, zusammengefuehrt in
-# U2)
-# ===========================================================================
-
-def build_target_test_manifests() -> None:
-    """Erzeugt target_test_manifest.csv fuer alle Aufnahmen in RECORDING_LETTERS (A-G).
-
-    Schreibt je Aufnahme eine target_test_manifest.csv unter MASK_DIR/<name>/
-    (via compute_target_test_manifest() + write_manifest(), NUR Test-Rolle,
-    keine Bildkopien - siehe T15/DD#58-Migration).
-
-    select_target_split() haengt nur von der Ziel-Aufnahme selbst ab (Frame-
-    Anzahl + seed), nicht vom gepaarten Source - ein Manifest pro Aufnahme
-    deckt daher JEDES Source/Target-Pairing ab, in dem diese Aufnahme als
-    Target auftritt (z.B. A_nach_B und B_nach_A brauchen je das Manifest der
-    jeweiligen TARGET-Aufnahme, nicht des Paares).
-
-    Wird fuer alle 7 RECORDINGS erzeugt (nicht nur B-G), weil B_nach_A (T10,
-    Yang-Reproduktion) A als Target verwendet.
-
-    Usage
-    -----
-        python -m kaefigdynamik.data.split
-    """
-    for letter, info in paths.RECORDINGS.items():
-        out_path = paths.MASK_DIR / info['name'] / 'target_test_manifest.csv'
-        entries = compute_target_test_manifest(letter, seed=42, train_count=1000, val_count=30)
-        write_manifest(entries, out_path)
-        print(f"  {letter} ({info['name']}): {len(entries)} Test-Frames -> {out_path}")
-
-
-if __name__ == '__main__':
-    build_target_test_manifests()

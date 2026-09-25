@@ -34,9 +34,11 @@ Gespeichertes Format (crop_config.json):
       "crop_height":   <int, px>
     }
 
-main_all() (frueher confirm_crop_all.py, B1) laeuft alle SOURCE + TARGET-
-Aufnahmen (RECORDING_LETTERS A-G, paths.ALL_RECORDINGS) der Reihe nach durch
-und zeigt fuer jede Aufnahme das erste Frame mit der aktuellen Crop-Box:
+main_all() (frueher confirm_crop_all.py, B1) laeuft alle validen Aufnahmen
+aus aufnahmen_registry.csv (kurz_id A-O, paths.load_aufnahmen_registry(),
+seit U3 statt der entfernten RECORDINGS/ALL_RECORDINGS A-G-Konvention) der
+Reihe nach durch und zeigt fuer jede Aufnahme das erste Frame mit der
+aktuellen Crop-Box:
     Y / Enter  → Crop bestätigt, weiter zur nächsten
     N / ESC    → Crop-Selektor öffnen, neue Box definieren (wird als
                  Override in crop_config.json gespeichert)
@@ -65,7 +67,8 @@ from typing import Optional
 import cv2
 import numpy as np
 
-from kaefigdynamik.paths import get_recording_dir, get_output_dir, BASE_TIF_DIR, ALL_RECORDINGS
+import kaefigdynamik.paths as paths
+from kaefigdynamik.paths import get_recording_dir, get_output_dir
 
 CROP_DEFAULT = 920  # Standard-Cropgröße [px], quadratisch
 
@@ -875,34 +878,38 @@ def run_for_recording(recording_dir: Path) -> str:
 
 def main_all():
     print("=" * 60)
-    print("  B1 – Crop-Bestätigung für alle 7 Aufnahmen")
+    print("  B1 – Crop-Bestätigung für alle validen Aufnahmen (aufnahmen_registry.csv)")
     print("=" * 60)
-    print(f"  crop_config.json: D:/Masterthesis/Output_Data/Yang_Algorithmus/crop_config.json")
+    print(f"  crop_config.json: {paths.MASK_DIR / 'crop_config.json'}")
     print()
 
+    registry = paths.load_aufnahmen_registry()
+    valid_ids = sorted(kid for kid, row in registry.items() if row.get('valide') == 'True')
+
     results = {}
-    for rec in ALL_RECORDINGS:
-        recording_dir = BASE_TIF_DIR / rec
+    for kurz_id in valid_ids:
+        original_ordner = registry[kurz_id]['original_ordner']
+        recording_dir = paths.AUFNAHMEN_DIR / original_ordner
         if not recording_dir.exists():
-            print(f"\n  [FEHLT] {rec}")
-            results[rec] = 'missing'
+            print(f"\n  [FEHLT] {kurz_id} ({original_ordner})")
+            results[kurz_id] = 'missing'
             continue
         try:
-            results[rec] = run_for_recording(recording_dir)
+            results[kurz_id] = run_for_recording(recording_dir)
         except Exception as e:
-            print(f"\n  [FEHLER] {rec}: {e}")
-            results[rec] = 'error'
+            print(f"\n  [FEHLER] {kurz_id} ({original_ordner}): {e}")
+            results[kurz_id] = 'error'
 
     print(f"\n{'='*60}")
     print("  Zusammenfassung:")
     print(f"{'='*60}")
     icons = {'confirmed': '✓', 'overridden': '→ Override', 'skipped': '⏭', 'missing': '✗', 'error': '!'}
-    for rec, status in results.items():
-        print(f"  [{icons.get(status, status)}] {rec}")
+    for kurz_id, status in results.items():
+        print(f"  [{icons.get(status, status)}] {kurz_id}")
 
     n_ok = sum(1 for s in results.values() if s in ('confirmed', 'overridden'))
-    print(f"\n  {n_ok}/{len(ALL_RECORDINGS)} Aufnahmen bestätigt/konfiguriert.")
-    if n_ok == len(ALL_RECORDINGS):
+    print(f"\n  {n_ok}/{len(valid_ids)} Aufnahmen bestätigt/konfiguriert.")
+    if n_ok == len(valid_ids):
         print("  B1 abgeschlossen. crop_config.json ist vollständig.")
     else:
         print("  Fehlende/übersprungene Aufnahmen erneut prüfen.")

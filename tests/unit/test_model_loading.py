@@ -1,30 +1,22 @@
 """
-T-APMT-13: mittelpunkt_csv._load_model_from_checkpoint Tests
+T-APMT-13: model_loading._load_model_from_checkpoint Tests
 =============================================================
 Prueft backward-kompatibles Laden von supervised-Checkpoints
 und korrektes Laden von APMT Teacher-Gewichten.
 
-Keine echten .tif-Bilder oder GUI-Aufrufe noetig.
+Keine echten .tif-Bilder oder GUI-Aufrufe noetig - model_loading.py
+importiert selbst kein GUI-abhaengiges Modul (kein Crop-Stub mehr noetig,
+seit U3 aus mittelpunkt_csv.py extrahiert).
 """
 
-import sys
-import types
 import tempfile
 from pathlib import Path
 
 import torch
 import numpy as np
 
-from kaefigdynamik.inference.mittelpunkt_csv import _load_model_from_checkpoint
+from kaefigdynamik.inference.model_loading import _load_model_from_checkpoint
 from kaefigdynamik.model.sam_unet import SAMUNet, MeanTeacherWrapper
-
-# Stub GUI-abhaengige Module (OpenCV-Fenster beim Crop-Confirm)
-for _name in ('kaefigdynamik.data.crop',):
-    if _name not in sys.modules:
-        m = types.ModuleType(_name)
-        m.confirm_crop            = lambda *a, **kw: True
-        m.load_crop_for_recording = lambda *a, **kw: (None, None)
-        sys.modules[_name] = m
 
 
 # ---------------------------------------------------------------------------
@@ -179,7 +171,7 @@ def test_apmt_checkpoint_use_sam_false():
 
 if __name__ == '__main__':
     print("=" * 60)
-    print("  T-APMT-13: mittelpunkt_csv Checkpoint-Lade Tests")
+    print("  T-APMT-13: model_loading Checkpoint-Lade Tests")
     print("=" * 60)
 
     test_loads_supervised_checkpoint_backward_compat()
