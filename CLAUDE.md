@@ -22,23 +22,6 @@ This thesis develops a faster alternative that matches or exceeds Holland's accu
 ## Current Phase
 
 **ToDOs - Übergabe an Christiane (Repo-Umbau, Variante B)**
-- [ ] **U8 – CLAUDE.md-Altlasten bereinigen** – Project Overview/Directory Structure/Data Flow/Key Configuration/Running the Pipelines/Design Decisions 1–76 beschreiben noch den Vor-Umbau-Stand (Yang_Algorithmus/, mat_loader/, RECORDINGS, Ouellet_Algorithmus/); README.md ist die aktuelle Referenz
----
-
-### U8 – CLAUDE.md-Altlasten bereinigen
-
-**Problem:** Repo-Umbau Variante B (U0–U7) hat Struktur, Pfade und Konventionen fundamental geändert (kaefigdynamik/-Package, config/paths.yaml, kurz_id-Registry statt RECORDINGS, Ouellet_Algorithmus/ gelöscht). CLAUDE.md selbst ist dadurch in weiten Teilen (Project Overview, Directory Structure, Data Flow, Key Configuration, Running the Pipelines, Design Decisions 1–76) auf dem Vor-Umbau-Stand eingefroren und beschreibt teils nicht mehr existierenden Code.
-
-**Task:**
-- Project Overview: Ouellet_Algorithmus als aktive zweite Methode entfernen/als verworfen kennzeichnen (in U1 gelöscht)
-- Directory Structure durch aktuellen kaefigdynamik/-Baum ersetzen oder durch Verweis auf README.md ersetzen
-- Data Flow / Key Configuration / Running the Pipelines auf scripts/{prepare,apply,train}/*-Einstiegspunkte + config/paths.yaml umstellen
-- Design Decisions 1–76 durchgehen: die, die auf gelöschte/verschobene Symbole verweisen (mat_loader.py, RECORDINGS, mittelpunkt_csv.py, Ouellet_Algorithmus/), mit einem Supersession-Hinweis versehen statt sie zu löschen (Historie bleibt nachvollziehbar)
-
-**Affected files:** CLAUDE.md
-
-**Test:** Kein Verweis in CLAUDE.md mehr auf einen von `git log --diff-filter=D` als gelöscht gezeigten Pfad, ohne Supersession-Hinweis.
-
 ---
 
 ## Directory Structure
@@ -700,6 +683,8 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 82. **`tests/verification/verify_handover_regression.py` (U7) prüft zwei unterschiedlich strenge Toleranzen.** Apply-Regression bit-exakt (`1e-6` px — reiner Inferenzpfad bei identischem Checkpoint+Input ist deterministisch). Eval-Regression bewusst weiter gefasst (IoU/Boundary-IoU `1e-3`, Centroid-Abweichung `0.1` px / `0.01` mm) wegen beobachtetem GPU/cuDNN-Nichtdeterminismus auf einzelnen grenzwertigen Frames (kein `torch.use_deterministic_algorithms()`/`cudnn.deterministic` im Projekt, weder vor noch nach dem Umbau — bewusst nicht nachgerüstet). Konkreter Fall, der die Toleranz motiviert: Aufnahme G, `frame_nr=0`, Abweichung reproduzierbar bei zwei unabhängigen Läufen im selben Environment — Modul-Docstring der Testdatei dokumentiert die Fallstudie im Detail, inkl. Abgrenzung „das sähe eine echte Logik-Regression anders aus".
 
 83. **`kaefigdynamik/visualization/plot_orbit.py::plot_orbit()` akzeptiert `holland_x`/`holland_y`/`bearing_center=None` (Erweiterung nach U7).** Für Aufnahmen ohne `.mat` zeigt der Orbit-Plot dann nur die Vorhersage-Punktwolke, ohne graue Holland-Referenz/Lagerzentrum-Marker. `--mode full` löst `--mat-file` seither ohne Dialog-Fallback auf (einfach weglassen = kein Holland-Vergleich); `--mode test` bleibt unverändert zwingend mit `.mat` (dort ist der quantitative Vergleich der Zweck des Aufrufs).
+
+84. **CLAUDE.md-Historie wird bei Struktur-Umbrüchen mit Supersession-Bannern versehen, nicht überschrieben oder gelöscht (U8, 27.09.2026).** Design Decisions, Data-Flow-Diagramme und Konfigurationstabellen, die auf inzwischen gelöschte/verschobene Pfade verweisen, bekommen einen kurzen Hinweisblock (`> **Historisch...**`/`> **Archiviert...**`) direkt nach der jeweiligen Überschrift bzw. als Inline-Pointer vor dem betroffenen Eintrag — mit Verweis auf die aktuelle Referenz (`README.md`, neuere DD-Nummern). Begründung: Die fachliche/algorithmische Rationale (das WARUM einer Entscheidung) bleibt in den alten Einträgen gültig, nur der Dateipfad hat sich geändert — ein Rewrite würde diesen Kontext unnötig zerstören und die Nachvollziehbarkeit für eine Nachfolgerin verschlechtern. **Ausnahme:** Ist ein Eintrag nicht nur veraltet, sondern schlicht falsch (Beispiel: die alte „Do not import mat_loader.py"-Regel ging von einer weiterhin existierenden Datei aus, obwohl deren Logik seit U2 in `eval_params.py` integriert ist), wird er korrigiert statt nur gebannert.
 
 ---
 

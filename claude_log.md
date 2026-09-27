@@ -134,6 +134,7 @@
 | **U5 – Einstiegsskripte prepare/apply/train** | 27.09.2026 | scripts/{prepare,apply,train}/*.py, predict_centroids mit Ordnerpfad, Crop-Bestätigung als Default, Dateinamen-Prüfung |
 | **U6 – README, environment.yml, Doku** | 27.09.2026 | deutsches README (Anwenden-Pfad zuerst, Checkpoint-Tabelle, Mapping alt→neu), environment.yml, requirements.txt korrigiert |
 | **U7 – Regressionstests + Abnahme** | 27.09.2026 | verify_handover_regression.py (apply bit-exakt, evaluate mit dokumentierter GPU-Nichtdeterminismus-Toleranz), Tag `uebergabe-v1.0` gesetzt und gepusht |
+| **U8 – CLAUDE.md-Altlasten bereinigen** | 27.09.2026 | Supersession-Banner in Project Overview/Directory Structure/Data Flow/Shared Dependencies/Key Configuration/Running the Pipelines/Design Decisions ergänzt, statt die Historie zu löschen; Inline-Pointer auf mat_loader.py/mittelpunkt_csv.py/RECORDINGS-Einträgen; Do-NOT-Regel zu mat_loader.py korrigiert |
 
 ---
 
@@ -2473,3 +2474,19 @@ Test: (a) Per-Frame-CSV aus run_apmt_eval.py enthält Spalten
 **Affected files:** `tests/verification/verify_handover_regression.py`
 
 **Test:** Beide Vergleiche ohne Abweichung. Bei Abweichung: NICHT übergeben, Ursache in U2/U3 suchen.
+
+---
+
+### U8 – CLAUDE.md-Altlasten bereinigen — ERLEDIGT 27.09.2026
+
+**Problem:** Repo-Umbau Variante B (U0–U7) hat Struktur, Pfade und Konventionen fundamental geändert (kaefigdynamik/-Package, config/paths.yaml, kurz_id-Registry statt RECORDINGS, Ouellet_Algorithmus/ gelöscht). CLAUDE.md selbst ist dadurch in weiten Teilen (Project Overview, Directory Structure, Data Flow, Key Configuration, Running the Pipelines, Design Decisions 1–76) auf dem Vor-Umbau-Stand eingefroren und beschreibt teils nicht mehr existierenden Code.
+
+**Task:**
+- Project Overview: Ouellet_Algorithmus als aktive zweite Methode entfernen/als verworfen kennzeichnen (in U1 gelöscht)
+- Directory Structure durch aktuellen kaefigdynamik/-Baum ersetzen oder durch Verweis auf README.md ersetzen
+- Data Flow / Key Configuration / Running the Pipelines auf scripts/{prepare,apply,train}/*-Einstiegspunkte + config/paths.yaml umstellen
+- Design Decisions 1–76 durchgehen: die, die auf gelöschte/verschobene Symbole verweisen (mat_loader.py, RECORDINGS, mittelpunkt_csv.py, Ouellet_Algorithmus/), mit einem Supersession-Hinweis versehen statt sie zu löschen (Historie bleibt nachvollziehbar)
+
+**Affected files:** CLAUDE.md
+
+**Test:** Kein Verweis in CLAUDE.md mehr auf einen von `git log --diff-filter=D` als gelöscht gezeigten Pfad, ohne Supersession-Hinweis.
