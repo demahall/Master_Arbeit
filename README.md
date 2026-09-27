@@ -1,4 +1,4 @@
-# kaefigdynamik – Käfigdynamik-Erkennung in Wälzlagern
+# Bildbasierte Auswertung von Käfigmittelpunkt beim Schrägkugellagern in Motorspindeln
 
 ## 1. Zweck
 
