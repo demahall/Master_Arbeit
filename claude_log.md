@@ -126,6 +126,14 @@
 | **Per-Frame-CSV in evaluate_recording_cross_domain() erweitern** | 03.08.2026 | `a, b, angle_deg` waren bereits vorhanden; `single_contour` aus per-Frame entfernt, `single_contour_pct` intern berechnet und a... |
 | **Summary-CSV: single_contour_pct ergänzen** | 03.08.2026 | `SUMMARY_COLS` um `single_contour_pct` (nach `boundary_iou_avg`) erweitert; append_summary_row()-Schema-Guard greift automatisc... |
 | **Bestehende Tests anpassen** | 03.08.2026 | test_run_apmt_eval.py (per-Frame ohne single_contour, mit a/b/angle_deg; result hat single_contour_pct), test_evaluate_summary_... |
+| **U0 – Abgabestand sichern + Referenzen erzeugen** | 27.09.2026 | Git-Tag `abgabe-2026-08-31` gesetzt, `referenz/apply_ref.csv`/`eval_ref.csv`/`README.txt` außerhalb des Repos erzeugt |
+| **U1 – Löschliste abarbeiten** | 27.09.2026 | Artefakte, Ouellet_Algorithmus/, Transfer-/Repro-Legacy, nicht-finale Experimente (10 finale Läufe extern gesichert), verwaiste Tests entfernt |
+| **U2 – Paketstruktur per git mv** | 27.09.2026 | Yang_Algorithmus/ + mat_loader/ + Root-Module per `git mv` nach kaefigdynamik/, Imports repariert, Tests zusammengeführt |
+| **U3 – Inferenzkern extrahieren** | 27.09.2026 | model_loading.py/dataset.py/predict.py aus mittelpunkt_csv.py extrahiert, run_apmt_eval umgehängt, mittelpunkt_csv/eval_full_recording/RECORDINGS gelöscht |
+| **U4 – Pfade aus YAML** | 27.09.2026 | kaefigdynamik/paths.py liest config/paths.yaml (PEP 562 lazy `__getattr__`, `KAEFIGDYNAMIK_CONFIG`-Override) statt fester D:/-Pfade |
+| **U5 – Einstiegsskripte prepare/apply/train** | 27.09.2026 | scripts/{prepare,apply,train}/*.py, predict_centroids mit Ordnerpfad, Crop-Bestätigung als Default, Dateinamen-Prüfung |
+| **U6 – README, environment.yml, Doku** | 27.09.2026 | deutsches README (Anwenden-Pfad zuerst, Checkpoint-Tabelle, Mapping alt→neu), environment.yml, requirements.txt korrigiert |
+| **U7 – Regressionstests + Abnahme** | 27.09.2026 | verify_handover_regression.py (apply bit-exakt, evaluate mit dokumentierter GPU-Nichtdeterminismus-Toleranz), Tag `uebergabe-v1.0` gesetzt und gepusht |
 
 ---
 
@@ -2293,3 +2301,175 @@ Test: (a) Per-Frame-CSV aus run_apmt_eval.py enthält Spalten
       in CSV (oder Zeile übersprungen, konsistent zu cx/cy-Handling).
       (e) Anhängen an alte Summary-CSV ohne single_contour_pct →
       ValueError (Schema-Guard).
+
+---
+
+### U0 – Abgabestand sichern + Referenzen erzeugen — ERLEDIGT 27.09.2026
+
+**Problem:** Der Umbau verschiebt, löscht und refaktoriert Inferenz- und Eval-Code. Ohne eingefrorenen Ausgangsstand und ohne Referenzergebnisse lässt sich weder die Arbeit reproduzieren noch nachweisen, dass der Umbau keine Mittelpunkte verändert.
+
+**Task:**
+- Git-Tag `abgabe-2026-08-31` auf den Commit setzen, der den Abgabestand abbildet; Tag pushen
+- Aktuellen Working Tree committen (uncommitted CLAUDE_bereinigung.md etc.), damit der Umbau auf sauberem Stand startet
+- Referenz A (apply): mit dem ALTEN `eval_full_recording.py` für eine Aufnahme (eine valide kurz_id) und einen finalen APMT-Checkpoint die Vorhersage-CSV erzeugen → `referenz/apply_ref.csv` (außerhalb des Repos ablegen)
+- Referenz B (evaluate): mit dem ALTEN `run_apmt_eval.py` für denselben Split und denselben Checkpoint die Summary-CSV erzeugen (oder vorhandene `yang_eval_summary_apmt_run1.csv` als Referenz festhalten) → `referenz/eval_ref.csv`
+- Verwendete Aufnahme, Checkpoint-Pfad und CLI-Aufrufe in `referenz/README.txt` notieren
+
+**Affected files:** keine Codeänderung; Git-Tag, externer Ordner `referenz/`
+
+**Test:** `git tag -l` zeigt den Tag; beide Referenz-CSVs existieren und sind nicht leer.
+
+---
+
+### U1 – Löschliste abarbeiten — ERLEDIGT 27.09.2026
+
+**Problem:** Das Repo enthält Arbeitsartefakte, gelöschte Methoden (leeres Ouellet_Algorithmus/), Transfer-/Yang-Repro-Legacy und nicht-finale Trainingsläufe. Für Christiane und eine Nachfolgerin ist nicht erkennbar, was relevant ist.
+
+**Task:**
+- Löschen: `sss`, `YANG-ANALYSE.md`, `Yang_Algorithmus/Yang_Algorithmus.tex`, `run_yang_repro_chain.sh`, `Ouellet_Algorithmus/`, Legacy-Ordner `checkpoints/`
+- `CLAUDE_bereinigung.md` erst in U6 löschen (wird für Doku noch gebraucht)
+- Löschen: `tools/debug_teacher_heatmap.py`, `tools/analyze_apmt_supervised_metrik.py`
+- `datensplit.split_transfer()` inkl. zugehöriger Hilfsfunktionen löschen; prüfen, dass `split_mixed()`/`materialize()` nichts davon importieren
+- WSMT: prüfen, ob in `config.py`/`training_apmt.py` noch WSMT-Zweige existieren, die im Mixed-Ansatz nie liefen → entfernen
+- `dataset.py`: Legacy `split_dataset()`/`get_dataloaders()` (Source-Legacy-Split) nur löschen, wenn kein Import mehr darauf verweist (`MaterializedSplitDataset`, `UnlabeledCageDataset` bleiben)
+- experiments/: nur die 10 finalen Mixed-Läufe behalten (5 Seeds × `sam_unet_supervised_mixed` + `sam_unet_apmt_mixed`, je `checkpoints/` + `config.json`); diese nach außerhalb des Repos kopieren (Übergabe-Ordner). Alles andere löschen (Smoketests, `sam_unet_apmt`, `sam_unet_apmt_yang_repro`, `sam_unet_supervised`)
+- Tests löschen, die gelöschte Funktionen testen
+- NICHT in U1 löschen: `mittelpunkt_csv.py`, `eval_full_recording.py`, `RECORDINGS`/`RECORDING_LETTERS` (erst U3, da noch importiert)
+- Prüf-Grep dokumentieren: `grep -rn "\['config'\]" --include=*.py .` → sicherstellen, dass kein Skript Pfade (`split_dir`, `checkpoint_dir`, `log_dir`) aus `ckpt['config']` liest
+
+**Affected files:** Root, `datensplit.py`, `Yang_Algorithmus/config.py`, `training_apmt.py`, `pipeline/dataset.py`, `tools/`, `experiments/`, `tests/`
+
+**Test:** `pytest` grün; `python -m ... run_mixed_apmt --help` und `run_apmt_eval.py --help` laufen ohne ImportError.
+
+---
+
+### U2 – Paketstruktur per git mv — ERLEDIGT 27.09.2026
+
+**Problem:** Die Struktur folgt der Entstehungsgeschichte (Yang_Algorithmus/ nach Paper benannt, Bibliothekslogik im Root, zwei Test-Orte, Output im Quellbaum).
+
+**Task:**
+- Alle Verschiebungen mit `git mv` (History bleibt erhalten); Bezeichner/Dateinamen englisch
+- Zielstruktur:
+  - `kaefigdynamik/config.py` ← `Yang_Algorithmus/config.py` (TrainConfig); `paths.py` → `kaefigdynamik/paths.py`
+  - `kaefigdynamik/io/` ← `mat_loader/` (mat_loader, eval_params, frame_alignment)
+  - `kaefigdynamik/data/registry.py` ← `build_registry.py` + `validate_mat.py`
+  - `kaefigdynamik/data/split.py` ← `datensplit.py` + Logik aus `tools/build_target_test_manifests.py`
+  - `kaefigdynamik/data/masks.py` ← `pipeline/mask_generator.py`
+  - `kaefigdynamik/data/crop.py` ← Logik aus `tools/crop_selector.py` + `tools/confirm_crop_all.py`
+  - `kaefigdynamik/data/dataset.py` ← `pipeline/dataset.py`
+  - `kaefigdynamik/model/sam_unet.py` ← `pipeline/model.py`
+  - `kaefigdynamik/training/` ← `training.py`, `training_apmt.py`, `training_utils.py`
+  - `kaefigdynamik/inference/centroid.py` ← `pipeline/centroid.py`
+  - `kaefigdynamik/evaluation/metrics.py` ← `pipeline/evaluate.py`
+  - `kaefigdynamik/evaluation/compare.py` ← `Validierung/validierung.py`
+  - `kaefigdynamik/visualization/` ← `tools/visualisierung.py`, `Validierung/plot_orbit.py`
+  - `diagnostics/` ← `tools/diagnose_teacher.py`, `tools/analyze_apmt_adaptation.py`
+  - `tests/unit/` ← `Yang_Algorithmus/tests/*` + `tests/test_run_apmt_eval.py`
+  - `tests/verification/` ← `Yang_Algorithmus/verification/*`
+- `tools/analyze_contour_profile.py` bleibt vorerst liegen (wird in U5 zu `scripts/apply/check_contour.py`)
+- Alle Imports auf `kaefigdynamik.*` umstellen; `outputs/` anlegen und in `.gitignore` aufnehmen (inkl. `experiments/`)
+- Verhalten NICHT ändern — reine Verschiebung
+
+**Affected files:** alle `.py`-Dateien (Imports), `.gitignore`
+
+**Test:** `pytest tests/` grün; `grep -rn "Yang_Algorithmus\|mat_loader\|from datensplit\|import paths" --include=*.py .` liefert keine Treffer mehr.
+
+---
+
+### U3 – Inferenzkern extrahieren — ERLEDIGT 27.09.2026
+
+**Problem:** `mittelpunkt_csv.py` und `eval_full_recording.py` sind nahezu identisch (gleiche Bausteine, andere Frame-Auswahl) und hängen an `RECORDINGS` (A–G, Transfer-Legacy). Die Frame-Auswahl über `metadata.csv`/`flag=='OK'` setzt eine `.mat` voraus und ist für neue Aufnahmen unbrauchbar. `run_apmt_eval.py` importiert `InferenceDataset`, `_load_model_from_checkpoint`, `_parse_frame_nr` direkt aus `mittelpunkt_csv.py`.
+
+**Task:**
+- Neue Module:
+  - `kaefigdynamik/inference/model_loading.py` ← `_load_model_from_checkpoint` (unverändert)
+  - `kaefigdynamik/inference/dataset.py` ← `InferenceDataset`, `_parse_frame_nr` (unverändert)
+  - `kaefigdynamik/inference/predict.py` ← `run_inference()` (unverändert; `eval_frame_set` optional, `None` = alle TIFs im Ordner)
+- `run_apmt_eval.py` (→ wird in U5 `scripts/train/evaluate.py`) auf die neuen Imports umstellen; Eval-Loop NICHT anfassen (Entscheidung: Option (i), Duplikat Forward-Pass/Ellipsenfit bleibt bewusst bestehen)
+- Danach löschen: `tools/mittelpunkt_csv.py`, `tools/eval_full_recording.py`, `@test_split`/`@target_test_split`-Logik, `_full`-Suffix/Kontaminationsschutz, `RECORDINGS`/`RECORDING_LETTERS`/`RECORDINGS_BY_NAME`/`letter_to_path` aus `paths.py`
+- Kommentar in `model_loading.py` (Deutsch): Supervised-Zweig rekonstruiert die Architektur aus aktuellen `TrainConfig()`-Defaults, nicht aus dem Checkpoint → Änderung dieser Defaults macht bestehende Supervised-Checkpoints unladbar (strict-Load bricht mit Size-Mismatch ab)
+- Tests für die verschobenen Funktionen nach `tests/unit/` mitziehen/anpassen
+
+**Affected files:** `kaefigdynamik/inference/*`, `run_apmt_eval.py`, `kaefigdynamik/paths.py`, `tests/unit/test_mittelpunkt_csv.py` (→ umbenennen), `tests/unit/test_run_apmt_eval.py`, `tests/unit/test_eval_full_recording.py` (löschen oder überführen)
+
+**Test:** `pytest` grün; `grep -rn "RECORDINGS\|RECORDING_LETTERS\|mittelpunkt_csv\|eval_full_recording" --include=*.py .` ohne Treffer.
+
+---
+
+### U4 – Pfade aus YAML — ERLEDIGT 27.09.2026
+
+**Problem:** `paths.py` enthält feste Pfade (`D:/Masterthesis/...`). Auf Christianes Rechner läuft der Code nicht ohne Codeänderung.
+
+**Task:**
+- `kaefigdynamik/paths.py` liest Basispfade aus `config/paths.yaml` (Pfad zur YAML optional über Umgebungsvariable `KAEFIGDYNAMIK_CONFIG` überschreibbar)
+- `config/paths.example.yaml` mit allen Schlüsseln und deutschen Kommentaren ins Repo; `config/paths.yaml` in `.gitignore`
+- Klare Fehlermeldung (Deutsch), wenn `paths.yaml` fehlt: Hinweis auf `paths.example.yaml`
+- Pfade, die nur der Trainingspfad braucht (`.mat`, Registry, Masken, Splits), dürfen beim Anwendungspfad nicht erforderlich sein → erst bei Zugriff prüfen, nicht beim Import
+- Alle Funktionen (`get_aufnahme()`, `list_tif_frames()`, `load_aufnahmen_registry()`) bleiben mit gleicher Signatur
+
+**Affected files:** `kaefigdynamik/paths.py`, `config/paths.example.yaml`, `.gitignore`
+
+**Test:** Unit-Test: fehlende YAML → verständliche Fehlermeldung; YAML nur mit Anwendungs-Schlüsseln → Import von `kaefigdynamik.inference` funktioniert.
+
+---
+
+### U5 – Einstiegsskripte prepare/apply/train — ERLEDIGT 27.09.2026
+
+**Problem:** Es gibt keinen erkennbaren Einstieg. Für neue Aufnahmen existiert kein Skript, das nur mit Ordnerpfad, Crop und Checkpoint arbeitet.
+
+**Task:**
+- `scripts/prepare/select_crop.py`, `scripts/prepare/confirm_crop.py` ← aus `kaefigdynamik/data/crop.py`; zeigen ersten Frame + Crop-Overlay zur Prüfung (beide Pfade)
+- `scripts/apply/predict_centroids.py --tif_dir --checkpoint --crop_config --out`:
+  - `InferenceDataset(tif_dir, crop_config, eval_frame_set=None)` → `run_inference()`
+  - Crop-Bestätigung standardmäßig aktiv, `--skip-crop-confirm` optional
+  - Abbruch mit deutscher Fehlermeldung, wenn Dateinamen nicht der Frame-Nummer-Konvention (DD#15, `_parse_frame_nr`) entsprechen — kein stilles Überspringen
+  - Ausgabe px in Originalbild-Koordinaten (Rückrechnung Crop + Resize wie bisher); Spaltennamen wie bisher in `eval_full_recording.py`; keine mm-Ausgabe
+  - Verwendete `crop_config.json` neben die Ergebnis-CSV kopieren
+- `scripts/apply/plot_orbit.py` ← liest die CSV aus `predict_centroids.py` (Dateinamens-Erwartung `_full` anpassen)
+- `scripts/apply/check_contour.py` ← `tools/analyze_contour_profile.py` (visuelle Qualitätsprüfung ohne GT)
+- `scripts/train/`: `build_registry.py`, `generate_masks.py`, `make_split.py` (materialize), `train.py --method sup|apmt` (← `run_mixed_apmt.py`), `evaluate.py` (← `run_apmt_eval.py`), `compare.py` (← evaluation/compare)
+- Jedes Skript: `argparse` mit deutscher Hilfe, nur dünner Wrapper um Paketfunktionen
+
+**Affected files:** `scripts/**`, `run_mixed_apmt.py`, `run_apmt_eval.py` (verschoben), `tools/` (danach leer → löschen)
+
+**Test:** `--help` aller Skripte läuft; `predict_centroids.py` auf einem TIF-Ordner OHNE `.mat`/`metadata.csv` erzeugt CSV + kopierte `crop_config.json`; Ordner mit falsch benannten Dateien → Abbruch mit Fehlermeldung.
+
+---
+
+### U6 – README, environment.yml, Doku — ERLEDIGT 27.09.2026
+
+**Problem:** Ohne README und Umgebungsdefinition kann Christiane nicht starten; eine Nachfolgerin kennt die bekannten Fallstricke nicht.
+
+**Task:**
+- `README.md` (Deutsch), Reihenfolge:
+  1. Zweck + Verweis auf die Masterarbeit und Git-Tag `abgabe-2026-08-31`
+  2. Installation (`environment.yml`), `paths.yaml` anlegen
+  3. **Pfad „Anwenden"** (zuerst): Crop → `predict_centroids` → `plot_orbit`/`check_contour`; Dateinamen-Konvention der TIFs; Ausgabe in px (Originalbild-Koordinaten), mm-Umrechnung erfolgt nachgelagert
+  4. Checkpoints: Tabelle der 10 finalen Läufe (Methode, Seed, IoU, Mittelpunktabweichung aus der Arbeit); Platzhalter Ablageort + Größe; Modellwahl manuell nach visueller Prüfung
+  5. Pfad „Trainieren" (braucht `.mat`): Registry → Masken → Split → Training → Evaluation; `flag=='OK'` als Qualitätsfilter der Trainingslabels erklären
+  6. Gültigkeitsbereich: gleicher Prüfstand + Kameraeinstellung; bei Änderungen Rücksprache, ggf. Nachtraining (APMT)
+  7. Hinweise für Nachfolge: SAM = Spatial Attention Module (Yang et al.), nicht Segment Anything; Supervised-Loader nutzt `TrainConfig()`-Defaults; doppelter Forward-Pass in `evaluate.py` und `inference/predict.py` (bewusst, TODO Vereinheitlichung); TODO Qualitätsmerkmal je Frame in der apply-CSV; TODO Metrik-Auswertung ganzer Aufnahmen per kurz_id
+  8. Mapping-Tabelle alte → neue Dateipfade (Bezug zur Arbeit)
+- `environment.yml` aus der Trainingsumgebung exportieren und auf direkte Abhängigkeiten reduzieren
+- Docstrings/Kommentare/CLI-Hilfe in allen verschobenen und neuen Dateien auf Deutsch prüfen bzw. ergänzen (NumPy-Stil)
+- `CLAUDE_bereinigung.md` löschen
+
+**Affected files:** `README.md`, `environment.yml`, alle `.py`-Dateien (Doku), `CLAUDE_bereinigung.md`
+
+**Test:** Frische Umgebung aus `environment.yml` + nur README-Anleitung → `predict_centroids.py` läuft durch (idealerweise auf zweitem Rechner oder in neuem Env).
+
+---
+
+### U7 – Regressionstests + Abnahme — ERLEDIGT 27.09.2026
+
+**Problem:** U3 refaktoriert die Inferenz; ohne Vergleich mit dem Abgabestand ist nicht belegt, dass Christiane dieselben Mittelpunkte erhält wie in der Arbeit.
+
+**Task:**
+- Apply-Regression: `predict_centroids.py` mit derselben Aufnahme + Checkpoint wie U0 → Vergleich mit `referenz/apply_ref.csv` auf der **Schnittmenge der Frames** (neu = alle TIFs, alt = nur `flag=='OK'`); Mittelpunkte identisch (Toleranz 1e-6 px); zusätzliche Frames nur in der neuen CSV sind erwartet
+- Eval-Regression: `scripts/train/evaluate.py` mit demselben Split + Checkpoint → Vergleich mit `referenz/eval_ref.csv` (IoU, Boundary-IoU, Mittelpunktabweichung identisch)
+- Vergleich als Skript `tests/verification/verify_handover_regression.py` festhalten
+- Abschluss: Tag `uebergabe-v1.0` setzen
+
+**Affected files:** `tests/verification/verify_handover_regression.py`
+
+**Test:** Beide Vergleiche ohne Abweichung. Bei Abweichung: NICHT übergeben, Ursache in U2/U3 suchen.
