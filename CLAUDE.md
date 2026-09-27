@@ -4,17 +4,18 @@
 
 **Topic:** Optimization of an image-based recognition and evaluation method using computer vision for analyzing and detecting the cage dynamics of angular contact ball bearings in motor spindles.  
 
-Two replacement algorithms for the Holland algorithm (MATLAB, ~3h/3000 images, ~0.5 - 2px accuracy):
+Replacement algorithm for the Holland algorithm (MATLAB, ~3h/3000 images, ~0.5 - 2px accuracy):
 
-This thesis develops faster alternatives that match or exceed Holland's accuracy. Two replacement algorithms are implemented and validated against Holland as ground-truth:
+This thesis develops a faster alternative that matches or exceeds Holland's accuracy, validated against Holland as ground-truth:
 
-1. **Yang_Algorithmus** – Deep-learning segmentation (SAM-UNet) based on Yang et al. (2026).  
+**Yang_Algorithmus** – Deep-learning segmentation (SAM-UNet) based on Yang et al. (2026), with APMT domain adaptation.  
    Flow: `.tif` RGB images → binary ring mask (from Holland) → U-Net training → segmentation → ellipse fit → centroid [px].
 
-2. **Ouellet_Algorithmus** – Classical CV ellipse detector based on Ouellet & Hébert (2007).  
-   Flow: `.tif` RGB images → ROI definition → preprocessing → gradient lines → dual conic fit → ellipse parameters (x, y, a, b, θ) [px].
+**Ouellet_Algorithmus (verworfen, Code gelöscht in U1):** War ursprünglich als zweite, klassische CV-Methode (Ouellet & Hébert 2007, Ellipsendetektor über Dual-Conic-Fit) implementiert und ist noch in Design Decisions 8–13 sowie mehreren Data-Flow-Abschnitten unten dokumentiert. Wurde vor Übergabe/Abschluss aus dem Arbeits-Scope genommen; der Code existiert nicht mehr. Die Arbeit vergleicht seither nur noch Holland vs. Yang.
 
 **Holland = Ground Truth.** Output stored in `evalParam.mat`. Never modify.
+
+**Code-Struktur seit dem Repo-Umbau (U0–U7, siehe `claude_log.md` für die Details):** Der produktive Code liegt in `kaefigdynamik/` (Package) + `scripts/{prepare,apply,train}/` (dünne CLI-Einstiegspunkte); `config/paths.yaml` ersetzt fest kodierte Pfade. **`README.md` ist die aktuelle Referenz** für Installation, Nutzung (Anwenden-Pfad zuerst) und die vollständige Mapping-Tabelle alt→neu (dortiger Abschnitt 8). Die untenstehenden Abschnitte „Directory Structure", „Data Flow", „Key Configuration" und „Running the Pipelines" beschreiben den historischen Stand **vor** dem Umbau (Pfade wie `Yang_Algorithmus/`, `mat_loader/`, root-level Skripte) — sie bleiben als Design-Historie erhalten (siehe Design Decisions, die diese Pfade referenzieren), sind aber **keine aktuelle Anleitung mehr**.
 
 ---
 
@@ -41,6 +42,8 @@ This thesis develops faster alternatives that match or exceed Holland's accuracy
 ---
 
 ## Directory Structure
+
+> **Historischer Stand (vor Repo-Umbau U0–U7, eingefroren zum Tag `abgabe-2026-08-31`).** Der Baum unten existiert im aktuellen `main` nicht mehr. Aktuelle Struktur: `kaefigdynamik/` (Package) + `scripts/{prepare,apply,train}/` (Einstiegspunkte) + `tests/{unit,verification}/` + `diagnostics/` + `config/`; `Yang_Algorithmus/`, `mat_loader/`, `Validierung/`, `Ouellet_Algorithmus/` sowie alle root-level Skripte (`datensplit.py`, `build_registry.py`, `run_apmt_eval.py`, `run_mixed_apmt.py`, `validate_mat.py`, `paths.py`) sind gelöscht bzw. nach `kaefigdynamik/`/`scripts/` verschoben. Siehe `README.md` Abschnitt 8 für die vollständige 1:1-Zuordnung alt→neu. Dieser Baum bleibt als Referenz für die Design Decisions weiter unten erhalten, die noch auf diese alten Pfade verweisen.
 
 ```
 almahalli_thesis/
@@ -162,6 +165,8 @@ FAG_M_7.5krpm_203NPL_stable_noAir_001
 
 ## Recording Letter Mapping (T1/T7)
 
+> **Legacy-Konvention, aus dem Code entfernt (U3, siehe DD#79).** `RECORDINGS`/`RECORDING_LETTERS`/`letter_to_path()` existieren nicht mehr in `kaefigdynamik/paths.py` — abgelöst durch die Registry-basierte `kurz_id`-Konvention (A–O, `aufnahmen_registry.csv`, siehe DD#61ff.). Die Aufnahmen A–G selbst existieren weiterhin; die Tabelle bleibt als Referenz für ältere Design Decisions (z.B. DD#45–49), die diese Buchstaben noch im Code-Kontext verwenden.
+
 Buchstaben-Kürzel für Ordnernamen und CLI-Eingaben (`RECORDING_LETTERS`/`RECORDINGS` in `paths.py`, DD siehe T1/T2). Verwendet u.a. in `Yang_Algorithmus/run.py` (`--source`/`--target` für `--mode apmt/wsmt`, T4).
 
 | Buchstabe | Voller Name | Klasse (S/L) | Rolle |
@@ -178,6 +183,8 @@ Klasse (S/L) = Führungsspiel, abgeleitet aus dem `GMNS`/`GMNL`-Präfix (`paths.
 
 ---
 ## roi_cache.json File Structure
+
+> **Archiviert: `Ouellet_Algorithmus/` wurde in U1 gelöscht.** Dieser Abschnitt beschreibt eine Datei, die im Repo nicht mehr existiert — rein historisch, siehe Design Decisions 8–13.
 
 Einziges Persistenz-Medium für alle ROI- und Außenring-Parameter des Ouellet-Algorithmus. Wird von `roi_selector.py` geschrieben und liegt im Aufnahme-Ausgabeverzeichnis als `{folder.name}_roi_cache.json`. **Wichtig:** Geladen per `glob("*_roi_cache.json")`, nicht per exaktem Namen (siehe Design-Entscheidung #14).
 
@@ -231,11 +238,13 @@ Einziges Persistenz-Medium für alle ROI- und Außenring-Parameter des Ouellet-A
 
 
 ### Central Dataclass
-`mat_loader/eval_params.py` provides `EvalParams` and `BearingInfo` dataclasses. Load with `EvalParams.from_mat(mat_path)`. Both methods should import from here instead of extracting fields manually.
+`kaefigdynamik/io/eval_params.py` (Historisch: `mat_loader/eval_params.py`, verschoben in U2) provides `EvalParams` and `BearingInfo` dataclasses. Load with `EvalParams.from_mat(mat_path)`. Import from here instead of extracting fields manually.
 
 ---
 
 ## Data Flow
+
+> **Historischer Stand (Modulpfade wie zum Tag `abgabe-2026-08-31`: `Yang_Algorithmus/pipeline/...`, `tools/...`, `Validierung/...`, root-level Skripte).** Nach dem Repo-Umbau (U0–U7) läuft derselbe Ablauf über `kaefigdynamik/` + `scripts/{prepare,apply,train}/` — siehe `README.md` Abschnitt 3 (Pfad „Anwenden") und Abschnitt 5 (Pfad „Trainieren") für die aktuellen Befehle, Abschnitt 8 für die 1:1-Pfad-Zuordnung. Der Ouellet-Datenfluss unten ist zusätzlich vollständig obsolet (Methode gelöscht, U1). Die Diagramme bleiben erhalten, weil mehrere Design Decisions (z.B. DD#51–58, #61–76) konkrete Funktionsnamen daraus referenzieren.
 
 ### Yang_Algorithmus – supervised (Baseline)
 
@@ -358,6 +367,8 @@ roi_cache.json[outer_ring_result] + *.npz + *_ergebnisse.csv
 
 ## Shared Dependencies
 
+> **Historisch** (Pfade wie zum Abgabestand). Aktuell: `kaefigdynamik/paths.py`, `kaefigdynamik/io/eval_params.py`, `kaefigdynamik/io/frame_alignment.py`. Die Ouellet-Zeile ist obsolet (Methode gelöscht, U1); es gibt seither nur noch eine Methode (Yang), daher ist "beide Methoden teilen sich" nicht mehr zutreffend — die Module sind trotzdem weiterhin zentral für alle `kaefigdynamik`-Unterpakete.
+
 Both methods share these modules — changes here affect everything:
 
 | Module | Used by |
@@ -371,6 +382,8 @@ For method-internal import trees: read the source files directly.
 ---
 
 ## Key Configuration (`paths.py`)
+
+> **Historisch — beschreibt `paths.py` vor U4.** Feste `D:/`-Pfade und das `RECORDINGS`-Dict gibt es nicht mehr. Aktuell liest `kaefigdynamik/paths.py` `BASE_DIR` etc. lazy aus `config/paths.yaml` (DD#78); `RECORDINGS`/`RECORDING_LETTERS`/`ALL_RECORDINGS`/`letter_to_path()` wurden in U3 entfernt (DD#79). Aktuelle Schlüssel: siehe `config/paths.example.yaml`.
 
 | Variable | Value |
 |----------|-------|
@@ -394,6 +407,8 @@ get_output_dir(method: str, aufnahme: str) -> Path  # OUTPUT_DIR / method / aufn
 ---
 
 ## Running the Pipelines
+
+> **Historisch — diese Befehle funktionieren nicht mehr 1:1.** Module wie `Yang_Algorithmus.run`, `Yang_Algorithmus.tools.mittelpunkt_csv`, `Validierung.run_yang_eval`/`aggregate_yang` und root-level `run_apmt_eval.py`/`run_mixed_apmt.py` existieren nicht mehr (siehe Directory-Structure-Hinweis oben). **Aktuelle Befehle: `README.md` Abschnitt 3 (Pfad „Anwenden") und Abschnitt 5 (Pfad „Trainieren").** Dieser Abschnitt bleibt als Referenz für historische CLI-Flags, die einzelne Design Decisions erwähnen (z.B. DD#41–47, #57).
 
 ### Yang_Algorithmus
 
@@ -490,6 +505,8 @@ python Validierung/validierung_holland_ouellet.py
 
 ## Design Decisions (Non-negotiable)
 
+> **Hinweis (27.09.2026, U8):** Design Decisions 1–76 stammen aus der Zeit vor dem Repo-Umbau (U0–U7) und referenzieren teils gelöschte oder verschobene Pfade/Symbole: `Yang_Algorithmus/`, `mat_loader/`, `tools/mittelpunkt_csv.py`, `tools/eval_full_recording.py`, `Validierung/`, root-level `run_apmt_eval.py`/`run_mixed_apmt.py`/`datensplit.py`/`build_registry.py`/`validate_mat.py`/`paths.py`, `RECORDINGS`/`RECORDING_LETTERS` sowie die komplette `Ouellet_Algorithmus/`-Sektion (DD#8–13). Sie bleiben unverändert stehen, weil die fachliche/algorithmische Begründung (das WARUM) weiterhin gilt — nur der Dateipfad hat sich geändert. Aktuelle Adresse eines referenzierten Moduls: `README.md` Abschnitt 8 (Mapping-Tabelle alt→neu). Design Decisions ab **#77** (Abschnitt „Repo-Umbau Variante B") beschreiben den aktuellen Stand.
+
 ### Cross-cutting (both methods)
 
 1. **`paths.py` is the single source of truth for all paths.** Every module imports from `paths.py`. Never hardcode paths elsewhere.
@@ -514,7 +531,7 @@ NIE auf globale CHECK_POINT_PATH. Erststart jedes Laufs = OHNE --resume
 (frische Init, Epoch 0). --resume nur zur Fortsetzung nach Unterbrechung
 innerhalb desselben Lauf-Ordners. Sonst bricht die Unabhängigkeit der 3 Läufe.
 
-### Ouellet_Algorithmus specific
+### Ouellet_Algorithmus specific — ARCHIVIERT (Methode + Code vollständig gelöscht in U1, siehe Project Overview)
 
 8. **One-time preprocessing** crops TIF to ROI bounding box → `.npz` for speed.
 
@@ -550,11 +567,11 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 
 21. **`visualisierung_komplett.py`: Holland-Ellipsen-Overlay via Auto-Mat-Detect.** Mat wird automatisch aus `<tif_dir>/Evaluation/Data/*.mat` geladen (kein dritter Dialog). `load_holland` ruft `build_frame_alignment(mat_data, tif_dir)` auf und konvertiert valide Frames in `dict[frame_nr → {'outer': (cx,cy,a,b,ang_deg), 'inner': tuple|None}]` für `render_frame`. Video wird auf Holland-valide Frames gefiltert. `C_HOLLAND = (0,0,255)` (rot BGR) für `cage_outer` + `cage_inner`; Ouellet-Ellipse bleibt orange (`C_CAGE`). `cage_inner` ist `None` wenn nicht in mat vorhanden.
 
-22. **`paths.py` stellt `find_mat_file()` und `load_mat_from_data_subfolder()` als zentrale Loader-Helfer bereit.** `find_mat_file(recording_dir)` sucht `*.mat` in `<recording_dir>/Evaluation/Data/` (gibt `None` zurück wenn nicht gefunden). `load_mat_from_data_subfolder(recording_dir)` kombiniert find + `EvalParams.from_mat()` und wirft `FileNotFoundError` bei fehlendem `.mat`. Alle Skripte die Holland-Daten laden importieren diese Funktionen aus `paths`. Kein direktes Suchen nach `.mat`-Dateien außerhalb von `paths.py`.
+22. *(→ `mat_loader/` seit U2 unter `kaefigdynamik/io/`; `find_mat_file()`/`load_mat_from_data_subfolder()` sind DEPRECATED, siehe DD#63.)* **`paths.py` stellt `find_mat_file()` und `load_mat_from_data_subfolder()` als zentrale Loader-Helfer bereit.** `find_mat_file(recording_dir)` sucht `*.mat` in `<recording_dir>/Evaluation/Data/` (gibt `None` zurück wenn nicht gefunden). `load_mat_from_data_subfolder(recording_dir)` kombiniert find + `EvalParams.from_mat()` und wirft `FileNotFoundError` bei fehlendem `.mat`. Alle Skripte die Holland-Daten laden importieren diese Funktionen aus `paths`. Kein direktes Suchen nach `.mat`-Dateien außerhalb von `paths.py`.
 
-23. **`mask_generator.py:load_from_mat(recording_dir)` ist Dialog-frei.** Einziger Dialog: `get_recording_dir()` in `main()`. `.mat` via `load_mat_from_data_subfolder()`. Frame-Matching via `build_frame_alignment(params, recording_dir)` + `get_valid_frames(alignment)` aus `mat_loader.frame_alignment`. `HollandResult` wird direkt aus `entry["cage_outer/inner"]` befüllt. Keine CSV-Abhängigkeit.
+23. *(→ `mask_generator.py` seit U2 `kaefigdynamik/data/masks.py`.)* **`mask_generator.py:load_from_mat(recording_dir)` ist Dialog-frei.** Einziger Dialog: `get_recording_dir()` in `main()`. `.mat` via `load_mat_from_data_subfolder()`. Frame-Matching via `build_frame_alignment(params, recording_dir)` + `get_valid_frames(alignment)` aus `mat_loader.frame_alignment`. `HollandResult` wird direkt aus `entry["cage_outer/inner"]` befüllt. Keine CSV-Abhängigkeit.
 
-24. **`mat_loader.frame_alignment` ist Single Point of Truth für Holland ↔ Frame-Mapping.** Zwei öffentliche Builder: `build_frame_alignment(eval_params, tif_dir)` für TIF-basiertes Mapping (mask_generator, visualisierung); `build_alignment_from_frame_nrs(eval_params, frame_nrs_sorted)` für CSV-basiertes Mapping (Validierungsskripte ohne TIF-Verzeichnis). `get_valid_frames(alignment)` gibt nur `is_valid=True`-Einträge zurück. Alignment-Dict: `alignment[fnr]["holland_raw_idx"]` = roher Holland-Index (für `LazyEdgeMasks`-Zugriff via `outer_cage_edge[raw_idx]`); `alignment[fnr]["cage_outer/inner"]` = `dict(cx, cy, a, b, alpha)` mit alpha in rad, oder `None`. Kein Downstream-Skript sortiert TIF-Dateien selbst oder baut einen eigenen Holland-Index-Lookup. `mat_loader/__init__.py` exportiert alle drei Funktionen.
+24. *(→ `mat_loader.frame_alignment` seit U2 `kaefigdynamik.io.frame_alignment`.)* **`mat_loader.frame_alignment` ist Single Point of Truth für Holland ↔ Frame-Mapping.** Zwei öffentliche Builder: `build_frame_alignment(eval_params, tif_dir)` für TIF-basiertes Mapping (mask_generator, visualisierung); `build_alignment_from_frame_nrs(eval_params, frame_nrs_sorted)` für CSV-basiertes Mapping (Validierungsskripte ohne TIF-Verzeichnis). `get_valid_frames(alignment)` gibt nur `is_valid=True`-Einträge zurück. Alignment-Dict: `alignment[fnr]["holland_raw_idx"]` = roher Holland-Index (für `LazyEdgeMasks`-Zugriff via `outer_cage_edge[raw_idx]`); `alignment[fnr]["cage_outer/inner"]` = `dict(cx, cy, a, b, alpha)` mit alpha in rad, oder `None`. Kein Downstream-Skript sortiert TIF-Dateien selbst oder baut einen eigenen Holland-Index-Lookup. `mat_loader/__init__.py` exportiert alle drei Funktionen.
 
 25. **SAM SpatialAttention: α auf Gate-Auflösung berechnen, dann hochsampeln (T1).** `SpatialAttention(F_l, F_g, F_int)`: `W_x = Conv2d(F_l, F_int, 1, bias=False)`, `W_g = Conv2d(F_g, F_int, 1, bias=True)`, `F_int = F_l // 2`. Im `forward`: `x_ds = F.max_pool2d(x, 2)` → `alpha_low = sigmoid(psi(relu(W_x(x_ds) + W_g(g))))` auf `[B,1,H/2,W/2]` → `alpha = F.interpolate(alpha_low, size=x.shape[2:], mode='bilinear')`. Gate `g` ist immer das **rohe (NICHT upgesampelte)** tiefere Feature, `F_g = 2·F_l`. ChannelAttention bleibt auf vollaufgelöstem `x`. SAM-Instanzen: `sam4(F_l=128,F_g=256)`, `sam3(F_l=64,F_g=128)`, `sam2(F_l=32,F_g=64)`, `sam1(F_l=16,F_g=32)`. Thesis-Annahmen: Downsampling=MaxPool2d(2), Upsampling=bilinear.
 
@@ -568,7 +585,7 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 
 ### APMT-spezifisch
 
-30. **`_load_model_from_checkpoint(path, device)` in `mittelpunkt_csv.py` erkennt Checkpoint-Typ per `'teacher_state_dict'`-Key.** APMT-Checkpoint: liest Architekturparameter aus `ckpt['config']` (`n_classes`, `base_channels`, `use_sam`) und lädt `ckpt['teacher_state_dict']` in frisches `SAMUNet`. Supervised Checkpoint (kein Teacher-Key): lädt `ckpt['model']` (oder `'student_state_dict'`) mit `training.TrainConfig()`-Defaults (base_channels=16). Beide Pfade setzen `model.eval()`. Info-String enthält 'APMT Teacher' bzw. 'Supervised' für Logging.
+30. *(→ `mittelpunkt_csv.py` in U3 gelöscht; `_load_model_from_checkpoint()` unverändert übernommen nach `kaefigdynamik/inference/model_loading.py`, siehe DD#77 und README.md Abschnitt 8.)* **`_load_model_from_checkpoint(path, device)` in `mittelpunkt_csv.py` erkennt Checkpoint-Typ per `'teacher_state_dict'`-Key.** APMT-Checkpoint: liest Architekturparameter aus `ckpt['config']` (`n_classes`, `base_channels`, `use_sam`) und lädt `ckpt['teacher_state_dict']` in frisches `SAMUNet`. Supervised Checkpoint (kein Teacher-Key): lädt `ckpt['model']` (oder `'student_state_dict'`) mit `training.TrainConfig()`-Defaults (base_channels=16). Beide Pfade setzen `model.eval()`. Info-String enthält 'APMT Teacher' bzw. 'Supervised' für Logging.
 
 31. **`validate_apmt_preconditions(source_dir, target_dir, cfg, mask_root=None)` in `run.py` läuft VOR `APMTTrainer`-Instanziierung (vor GPU-Allokation).** Abbruch mit `SystemExit(1)` wenn source `.mat` fehlt. Setzt `cfg.eval_mode = 'quantitative'` wenn target `.mat` vorhanden, sonst `'qualitative'`. `mask_root`-Parameter (Default: `MASK_DIR` aus paths.py) ermöglicht Tests ohne echte Daten. Kein zweiter Dialog — `.mat`-Suche via `find_mat_file()` aus `paths.py`.
 
@@ -578,7 +595,7 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 
 34. **GT-Centroid für Centroid-Abweichung = `cage_outer.cx/cy` (Holland outer ring center).** Nicht avg(inner, outer). Begründung: `extract_centroid_from_mask()` verwendet `RETR_EXTERNAL` → findet die äußere Kontur des Rings → entspricht dem äußeren Rand. Ouellet fittet ebenfalls die äußere Ellipse. Holland `cage_outer` ist der konsistente Referenzpunkt für alle drei Methoden in der Bewertungsmatrix. `metadata.csv` verwendet avg(inner, outer) als Trainingssupervisions-Centroid — das ist ein separates Konzept. `evaluate_recording_cross_domain()` und `evaluate_model()` joinen immer auf `cage_outer`.
 
-35. **`mittelpunkt_csv.py` Output-CSV: Dateiname kodiert Methode und Lauf-Nummer.** Format: `{recording_name}_{method}_run_{run_index}.csv`. `--method` (choices: `'sup'`|`'apmt'`) und `--run_index` (int) sind Pflichtargumente — kein Default, kein Raten. `run.py` ruft nach erfolgreichem supervised Training automatisch `mittelpunkt_csv.main()` mit `--method sup --run_index {run_index} --eval_frame_set @test_split --skip-crop-confirm` auf, sodass jeder Lauf eine eindeutig benannte CSV erzeugt. Verhindert gegenseitiges Überschreiben bei Run1/2/3.
+35. *(→ `mittelpunkt_csv.py` in U3 gelöscht; äquivalente CSV-Namenskonvention jetzt in `scripts/apply/predict_centroids.py`/`scripts/train/evaluate.py`.)* **`mittelpunkt_csv.py` Output-CSV: Dateiname kodiert Methode und Lauf-Nummer.** Format: `{recording_name}_{method}_run_{run_index}.csv`. `--method` (choices: `'sup'`|`'apmt'`) und `--run_index` (int) sind Pflichtargumente — kein Default, kein Raten. `run.py` ruft nach erfolgreichem supervised Training automatisch `mittelpunkt_csv.main()` mit `--method sup --run_index {run_index} --eval_frame_set @test_split --skip-crop-confirm` auf, sodass jeder Lauf eine eindeutig benannte CSV erzeugt. Verhindert gegenseitiges Überschreiben bei Run1/2/3.
 
 36. **`inference_ms` = Forward-Pass-Zeit + Ellipsenfit-Zeit, exkl. Preprocessing.** Entscheidung 13.07.2026 (revidiert eine zwischenzeitliche „reiner Forward-Pass"-Definition). Timing = per-Bild-Forward (Batch-Zeit / B, `torch.cuda.synchronize()` vor/nach) **plus** `extract_centroid_from_mask`-Laufzeit. Preprocessing (Resize/Normalisierung im DataLoader) ist **ausgeschlossen**. Gilt konsistent für per-Frame-CSV (`frame_nr, x_center, y_center, inference_ms`) und Summary-Mittel (`inference_ms_mean`). Umgesetzt in `evaluate_recording_cross_domain()` (B5-Pfad in `evaluate.py`) und `mittelpunkt_csv.run_inference()`.
 
@@ -598,15 +615,15 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 
 44. **Labeled-Daten-Zyklus in `training_apmt.py` (`itertools.cycle(train_dl_l)`, T-APMT-09) mischt nur EINMAL zu Trainingsbeginn, nicht pro Epoche — bewusst so belassen (18.07.2026).** `itertools.cycle` iteriert den DataLoader (`shuffle=True`) genau einmal vollständig, cached alle Batches und wiederholt danach exakt dieselbe Reihenfolge endlos (kein Reshuffle pro Epoche). Da `n_iter` jetzt exakt `n_labeled_train/batch_size` entspricht (DD#40, keine krumme Division), deckt der erste — einzige gemischte — Durchlauf bereits exakt eine komplette Epoche ab; jede weitere Epoche wiederholt dieselbe (einmal zufällige) Reihenfolge 1:1, was der Yang-Semantik entspricht (1 Epoch = 1 exakter Pass). Kein Fix nötig, solange `n_iter × batch_size == n_labeled_train` gilt. Das Target/Unlabeled-DataLoader (`train_dl_u`) ist davon nicht betroffen — dort wird pro Epoche ein neuer, frisch gemischter Iterator erzeugt (`for batch_u in train_dl_u:`).
 
-45. **`RECORDING_LETTERS`/`RECORDINGS` in `paths.py`: Buchstaben-Kürzel als SSOT für Aufnahme-Metadaten (T1/T2, 19.07.2026).** `RECORDING_LETTERS` (`{Buchstabe: voller Name}`, A=Source, B–G=Targets) ist die Basis; `RECORDINGS` (`{Buchstabe: {name, path, class, mat_path, role}}`) wird daraus abgeleitet — `class` (S/L) aus dem `GMNS`/`GMNL`-Präfix (`_recording_class()`), `role` (`"source"`/`"target"`) aus Buchstabe A vs. B–G, `mat_path` via `find_mat_file()`. `RECORDINGS_BY_NAME` (`{voller Name: Eintrag}`) ist der Reverse-Lookup für Skripte, die mit Namen statt Buchstaben arbeiten (z.B. Domain-Erkennung über `RECORDINGS_BY_NAME[name]['role']`). `letter_to_path(letter)` löst direkt zum Pfad auf; unbekannte Buchstaben werfen `KeyError` mit Klartext-Meldung. Mapping-Tabelle: siehe [Recording Letter Mapping](#recording-letter-mapping-t1t7).
+45. *(→ `RECORDINGS`/`RECORDING_LETTERS`/`RECORDINGS_BY_NAME`/`letter_to_path()` in U3 ersatzlos aus `paths.py` entfernt, siehe DD#79.)* **`RECORDING_LETTERS`/`RECORDINGS` in `paths.py`: Buchstaben-Kürzel als SSOT für Aufnahme-Metadaten (T1/T2, 19.07.2026).** `RECORDING_LETTERS` (`{Buchstabe: voller Name}`, A=Source, B–G=Targets) ist die Basis; `RECORDINGS` (`{Buchstabe: {name, path, class, mat_path, role}}`) wird daraus abgeleitet — `class` (S/L) aus dem `GMNS`/`GMNL`-Präfix (`_recording_class()`), `role` (`"source"`/`"target"`) aus Buchstabe A vs. B–G, `mat_path` via `find_mat_file()`. `RECORDINGS_BY_NAME` (`{voller Name: Eintrag}`) ist der Reverse-Lookup für Skripte, die mit Namen statt Buchstaben arbeiten (z.B. Domain-Erkennung über `RECORDINGS_BY_NAME[name]['role']`). `letter_to_path(letter)` löst direkt zum Pfad auf; unbekannte Buchstaben werfen `KeyError` mit Klartext-Meldung. Mapping-Tabelle: siehe [Recording Letter Mapping](#recording-letter-mapping-t1t7).
 
-46. **`SOURCE_RECORDING`/`TARGET_RECORDINGS` existieren seit T3 (19.07.2026) nicht mehr — vollständig durch `RECORDINGS`/`ALL_RECORDINGS` ersetzt, keine deprecated Views.** `ALL_RECORDINGS` (Namensliste, Source zuerst dann Targets, abgeleitet aus `RECORDINGS`) ersetzt das vormals 4× duplizierte lokale `_ALL_RECORDINGS`-Pattern in `aggregate_yang.py`, `aggregate_ouellet.py`, `plot_results.py`, `confirm_crop_all.py`. Domain-/Source-Erkennung (vormals `rec == SOURCE_RECORDING`) läuft jetzt über `RECORDINGS_BY_NAME[rec]['role'] == 'source'` (`plot_results.py`, `validierung_drei_methoden.py`, DD#39). `run_yang_eval.py` iteriert direkt über `RECORDINGS.values()` (ein gemeinsamer Loop für K1 Source + K3 Targets statt vormals zwei getrennten Codepfaden).
+46. *(→ `RECORDINGS`/`ALL_RECORDINGS` selbst sind seit U3 ebenfalls entfernt, siehe DD#79 — dieser Eintrag beschreibt nur den Zwischenschritt T3.)* **`SOURCE_RECORDING`/`TARGET_RECORDINGS` existieren seit T3 (19.07.2026) nicht mehr — vollständig durch `RECORDINGS`/`ALL_RECORDINGS` ersetzt, keine deprecated Views.** `ALL_RECORDINGS` (Namensliste, Source zuerst dann Targets, abgeleitet aus `RECORDINGS`) ersetzt das vormals 4× duplizierte lokale `_ALL_RECORDINGS`-Pattern in `aggregate_yang.py`, `aggregate_ouellet.py`, `plot_results.py`, `confirm_crop_all.py`. Domain-/Source-Erkennung (vormals `rec == SOURCE_RECORDING`) läuft jetzt über `RECORDINGS_BY_NAME[rec]['role'] == 'source'` (`plot_results.py`, `validierung_drei_methoden.py`, DD#39). `run_yang_eval.py` iteriert direkt über `RECORDINGS.values()` (ein gemeinsamer Loop für K1 Source + K3 Targets statt vormals zwei getrennten Codepfaden).
 
 47. **`run.py` `--mode apmt/wsmt`: `--source`/`--target` (Buchstaben, T4, 19.07.2026) ersetzen `--source_recording`/`--target_recording` für diese Modi.** `--source_recording` bleibt ausschließlich für `--mode supervised` gültig. `experiment_name` trägt für apmt/wsmt zusätzlich die Source/Target-Buchstaben: `f"{arch}_{mode}/{source}_nach_{target}"` → `experiments/sam_unet_apmt/A_nach_B/run<k>_seed<s>/` (verhindert Kollisionen zwischen mehreren Transfer-Tasks mit unterschiedlichem Target; ergänzt das Pfadschema aus DD#20). `resolve_source_dir(args)` in `run.py` kapselt die modusabhängige Pfad-Auflösung (supervised: `BASE_TIF_DIR / args.source_recording`; apmt/wsmt: `RECORDINGS[args.source]['path']`, `None` bei fehlendem/unbekanntem Buchstaben) — wird sowohl von `main()` (Crop-Konfiguration) als auch von `test_run.py` genutzt.
 
 48. **`write_run_config()` (`training_utils.py`, T5, 19.07.2026) schreibt eine menschenlesbare `config.json` in jeden Run-Ordner.** Serialisiert die komplette `TrainConfig`-Instanz per `dataclasses.asdict()` (funktioniert für beide `TrainConfig`-Varianten: supervised aus `pipeline/training.py` und APMT/WSMT aus `config.py`; `Path`-Felder werden über `json.dump(..., default=str)` serialisiert). `mode` wird immer explizit gesetzt/überschrieben, da die supervised-`TrainConfig` kein eigenes `mode`-Feld besitzt. `run_supervised()` schreibt direkt nach `cfg`-Erstellung (mit `extra={'source_recording': ...}`, da das dort kein Dataclass-Feld ist); `run_apmt()` schreibt NACH `validate_apmt_preconditions()`, damit der Snapshot den tatsächlich ermittelten `eval_mode` zeigt statt nur den Dataclass-Default. Zielordner: `cfg.checkpoint_dir.parent` (der Run-Ordner selbst, nicht `checkpoints/`).
 
-49. **`get_transfer_output_dir(source_letter, target_letter)` (`paths.py`, T6, 19.07.2026) ist der zentrale Pfad-Helfer für APMT-Transfer-Task-Ergebnisse.** Löst zu `MASK_DIR/Transfer_Aufgaben/<SOURCE>_nach_<TARGET>/` auf (Buchstaben aus `RECORDINGS`, `KeyError` bei unbekanntem Buchstaben). `mittelpunkt_csv.py` erhält `--source`/`--target` (müssen zusammen angegeben werden, sonst `ValueError`) und routet die Per-Frame-CSV dann nach `{transfer_dir}/{Buchstabe}_{method}_run_{run_index}.csv` statt nach `MASK_DIR/<aufnahme>/...` — `out_dir` (für `metadata.csv`/`crop_config.json`) bleibt davon unberührt, nur das Ziel der Ergebnis-CSV wechselt. `evaluate.py` liefert `SUMMARY_COLS` + `append_summary_row()` (Format identisch zu `run_yang_eval.py`s Summary, DD#43) für die wachsende `eval_summary_{source}_nach_{target}.csv`. **Update (T18, 29.07.2026):** Das automatische Aufrufen nach einem APMT-Run auf den ALTEN Transfer-Task-Pfad (`RECORDINGS`/`get_transfer_output_dir`) ist weiterhin nicht verdrahtet, aber der Eval-Runner selbst existiert jetzt für den neuen Split-Kontrakt — `run_apmt_eval.py` nutzt dieselben `SUMMARY_COLS`/`append_summary_row()`, liest jedoch Test-Frames aus `split_manifest.csv` statt aus `get_transfer_output_dir()`. Siehe DD#68.
+49. *(→ `get_transfer_output_dir()` in U3 zusammen mit `RECORDINGS` aus `paths.py` entfernt, siehe DD#79; `run_apmt_eval.py` selbst existiert seit U5 als `scripts/train/evaluate.py`.)* **`get_transfer_output_dir(source_letter, target_letter)` (`paths.py`, T6, 19.07.2026) ist der zentrale Pfad-Helfer für APMT-Transfer-Task-Ergebnisse.** Löst zu `MASK_DIR/Transfer_Aufgaben/<SOURCE>_nach_<TARGET>/` auf (Buchstaben aus `RECORDINGS`, `KeyError` bei unbekanntem Buchstaben). `mittelpunkt_csv.py` erhält `--source`/`--target` (müssen zusammen angegeben werden, sonst `ValueError`) und routet die Per-Frame-CSV dann nach `{transfer_dir}/{Buchstabe}_{method}_run_{run_index}.csv` statt nach `MASK_DIR/<aufnahme>/...` — `out_dir` (für `metadata.csv`/`crop_config.json`) bleibt davon unberührt, nur das Ziel der Ergebnis-CSV wechselt. `evaluate.py` liefert `SUMMARY_COLS` + `append_summary_row()` (Format identisch zu `run_yang_eval.py`s Summary, DD#43) für die wachsende `eval_summary_{source}_nach_{target}.csv`. **Update (T18, 29.07.2026):** Das automatische Aufrufen nach einem APMT-Run auf den ALTEN Transfer-Task-Pfad (`RECORDINGS`/`get_transfer_output_dir`) ist weiterhin nicht verdrahtet, aber der Eval-Runner selbst existiert jetzt für den neuen Split-Kontrakt — `run_apmt_eval.py` nutzt dieselben `SUMMARY_COLS`/`append_summary_row()`, liest jedoch Test-Frames aus `split_manifest.csv` statt aus `get_transfer_output_dir()`. Siehe DD#68.
 
 50. **Finale Segmentierungsmaske wird per Arg-Max über die 2 Ausgabekanäle bestimmt, nicht per festem 0.5-Threshold auf dem Käfig-Kanal (20.07.2026, Korrektur vorheriger Praxis).** `SAMUNet.forward()` liefert pro Kanal unabhängige Sigmoid-Werte (DD#33) — `(cage_prob > 0.5)` ignorierte dabei den Hintergrund-Kanal vollständig. Korrekt: `pred.argmax(dim=1)` vergleicht beide Kanäle pixelweise; da Sigmoid streng monoton ist, liefert das dasselbe Ergebnis wie Arg-Max auf den rohen Logits oder auf softmax-normierten Werten (Algorithm 1, `training_apmt.py` Gl. 16 `yhat = argmax(q, dim=1)`) — kein separater Softmax-Schritt nötig. Umgesetzt in: `mittelpunkt_csv.py::run_inference()`, `evaluate.py::evaluate_model()` + `evaluate_recording_cross_domain()`, `training.py::validate_one_epoch()`, `training_apmt.py::_validate_model()`, `tools/visualisierung.py`, `tools/analyze_inference_ellipsefit.py`. Der dadurch funktionslos gewordene `threshold`-Parameter (inkl. CLI-Flag `--threshold` in `mittelpunkt_csv.py`) wurde komplett entfernt statt nur ungenutzt belassen. **Unberührt:** `training_utils.py::compute_seg_loss()` (BCE+Dice rechnet weiterhin auf dem kontinuierlichen Sigmoid-Kanal `pred[:, 1, :, :]`, nie auf der binarisierten Maske) und die Pseudo-Label-Generierung in `training_apmt.py` (nutzte bereits vorher `argmax` auf softmax-normierten Werten mit adaptivem `τ^c_t`-Confidence-Gating, DD#33/#7 — ein separater Mechanismus, keine einfache Maskenbinarisierung). Kein Einfluss auf Modellgewichte oder bereits trainierte Checkpoints, da alle betroffenen Stellen unter `@torch.no_grad()`/`model.eval()` liegen — Arg-Max ist zudem nicht differenzierbar und fließt nirgends in `.backward()` ein.
 
@@ -694,7 +711,7 @@ Architektur/Methode gehört. config.py braucht experiment_name-Feld.
 - **Do not split metadata into multiple CSVs.**
 - ~~Do not implement Phase 7 (domain adaptation) before baseline validation.~~ **Aufgehoben (30.07.2026):** Baseline mit Christiane abgestimmt; Phase 7 (APMT-Domänenadaption) ist implementiert (Yang-Reproduktion T1–T10, Mixed-Ansatz T11–T18).
 - ~~Do not modify Yang/Ouellet algorithms before as-is validation.~~ **Aufgehoben (30.07.2026):** Baseline as-is validiert und mit Christiane abgestimmt. Weiterhin gilt: Kernalgorithmen (SAM-UNet-Architektur, Ouellet-Detektor) nicht ohne triftigen Grund verändern — nur nicht mehr als hartes Gate vor jeder Änderung.
-- **Do not import `mat_loader.py` directly.** Use `EvalParams.from_mat()` from `eval_params.py`.
+- **Do not read `.mat` files by hand (h5py/scipy.io) outside `kaefigdynamik/io/eval_params.py`.** Use `EvalParams.from_mat()`. *(Historisch hieß das Modul `mat_loader.py`/`eval_params.py` unter `mat_loader/`; seit U2 ist der Low-Level-Reader direkt in `kaefigdynamik/io/eval_params.py` integriert, `mat_loader.py` als eigene Datei existiert nicht mehr.)*
 
 ---
 
