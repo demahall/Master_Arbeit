@@ -114,6 +114,10 @@ Schritt: `x_center_mm = x_center_px * UmrechenfaktorPx2mm` (Faktor aus der
 # Käfigorbit über die Zeit, gegen Holland-Referenz (falls .mat vorhanden):
 python -m scripts.apply.plot_orbit --recording <Name> --yang-csv ergebnis.csv --mat-file <evalParam.mat> --output orbit.svg
 
+# Ohne .mat (neue Aufnahme ohne Holland-Referenz): --mat-file einfach weglassen -
+# kein Dialog, nur die reine Vorhersage-Punktwolke ohne grauen Holland-Kontext:
+python -m scripts.apply.plot_orbit --recording <Name> --yang-csv ergebnis.csv --output orbit.svg
+
 # Einzelframe-Diagnose ohne Ground-Truth (Maske, Außenkontur, Ellipsenfit, Winkelprofil):
 python -m scripts.apply.check_contour --tif_dir <TIF-Ordner> --checkpoint <best_model.pt> --out_dir <Ausgabeordner>
 ```

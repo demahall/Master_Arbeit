@@ -51,6 +51,12 @@ Verwendung (aus Projektstamm):
         --mat-file D:/Masterthesis/Ausgewertete_Bilder/GMNS_.../Evaluation/Data/....mat \\
         --output D:/Masterthesis/Output_Data/Ergebnisse/orbit_B.svg
 
+    # full OHNE Holland-Referenz - neue Aufnahme ohne .mat (Anwenden-Pfad):
+    # --mat-file einfach weglassen, kein Dialog, keine graue Referenz-
+    # Punktwolke/kein Lagerzentrum-Marker, nur die Vorhersage-Punktwolke.
+    python -m kaefigdynamik.visualization.plot_orbit --recording NeueAufnahme \\
+        --yang-csv ergebnis.csv --output orbit_neu.svg
+
     # test - Supervised vs. APMT, nur Test-Split-Frames (T18/T19)
     python -m kaefigdynamik.visualization.plot_orbit --mode test --kurz-id C \\
         --sup-csv D:/Masterthesis/Output_Data/Yang_Algorithmus/Mixed_Ansatz/split_seed42/C_sup_run1_perframe.csv \\
@@ -150,9 +156,9 @@ def plot_orbit(
     teacher_frame_nrs: np.ndarray,
     teacher_x:         np.ndarray,
     teacher_y:         np.ndarray,
-    holland_x:         np.ndarray,
-    holland_y:         np.ndarray,
-    bearing_center:    tuple[float, float],
+    holland_x:         np.ndarray | None,
+    holland_y:         np.ndarray | None,
+    bearing_center:    tuple[float, float] | None,
     out_path:          Path,
     xlim:              tuple[float, float] | None = None,
     ylim:              tuple[float, float] | None = None,
@@ -162,17 +168,26 @@ def plot_orbit(
     Holland-Referenz (einheitlich grau) + Lagerzentrum-Marker.
     Keine Verbindungslinien, kein Titel.
 
+    holland_x/holland_y/bearing_center : None wenn keine Holland-Referenz
+        vorhanden ist (--mat-file weggelassen, z.B. neue Aufnahme ohne
+        .mat im Anwenden-Pfad) - dann entfallen die graue Referenz-
+        Punktwolke und der Lagerzentrum-Marker, es wird ausschließlich die
+        Teacher-Punktwolke (Farbverlauf über frame_nr) gezeichnet.
+
     xlim/ylim: optionaler manueller Zoom (--xlim/--ylim, main()) - wird VOR
     savefig() gesetzt, damit Ticks/Gitterlinien korrekt für den gezoomten
     Bereich neu berechnet werden (im Unterschied zu nachträglichem SVG-
     viewBox-Zuschneiden in Inkscape). Ohne Angabe: unverändertes
     datalim-Autoscale-Verhalten.
     """
+    has_holland = holland_x is not None and holland_y is not None
+
     fig, ax = plt.subplots(figsize=(8, 8))
 
     # Holland zuerst (Hintergrund-Referenz), zorder niedriger als Teacher
-    ax.scatter(holland_x, holland_y, s=_MS_HOLLAND, alpha=_ALPHA_HOLLAND,
-               color="gray", marker="o", zorder=2, rasterized=True)
+    if has_holland:
+        ax.scatter(holland_x, holland_y, s=_MS_HOLLAND, alpha=_ALPHA_HOLLAND,
+                   color="gray", marker="o", zorder=2, rasterized=True)
 
     # Teacher-Punkte: Farbverlauf über frame_nr, fixer Bereich [-1500, 1500]
     sc = ax.scatter(teacher_x, teacher_y, c=teacher_frame_nrs, cmap=_CMAP,
@@ -180,22 +195,33 @@ def plot_orbit(
                      s=_MS_TEACHER, zorder=3, rasterized=True)
 
     # Lagerzentrum: großer schwarzer Marker, größer als Scatter-Punkte
-    ax.scatter(*bearing_center, s=_MS_BEARING, color="black", marker="+",
-               linewidths=2.5, zorder=5)
+    # (kommt aus Holland x_bearing_center/y_bearing_center - ohne .mat gibt
+    # es keinen bekannten Koordinatenursprung, Marker entfällt).
+    if bearing_center is not None:
+        ax.scatter(*bearing_center, s=_MS_BEARING, color="black", marker="+",
+                   linewidths=2.5, zorder=5)
 
     cbar = fig.colorbar(sc, ax=ax)
     cbar.set_label("frame_nr")
 
     # Legende über Proxy-Handles: Teacher hat variable Farbe (Farbverlauf),
     # ein reales Scatter-Handle liefert dafür kein einheitliches Swatch.
-    legend_handles = [
-        Line2D([], [], marker="o", linestyle="none", color="gray",
-               alpha=min(_ALPHA_HOLLAND + 0.3, 1.0), label="Referenz (Holland)"),
+    # Nur Handles für tatsächlich gezeichnete Elemente aufnehmen.
+    legend_handles = []
+    if has_holland:
+        legend_handles.append(
+            Line2D([], [], marker="o", linestyle="none", color="gray",
+                   alpha=min(_ALPHA_HOLLAND + 0.3, 1.0), label="Referenz (Holland)")
+        )
+    legend_handles.append(
         Line2D([], [], marker="o", linestyle="none",
-               color=plt.get_cmap(_CMAP)(0.5), label="Teacher (Mixed)"),
-        Line2D([], [], marker="+", linestyle="none", color="black",
-               markeredgewidth=2.5, label="Lagerzentrum"),
-    ]
+               color=plt.get_cmap(_CMAP)(0.5), label="Teacher (Mixed)")
+    )
+    if bearing_center is not None:
+        legend_handles.append(
+            Line2D([], [], marker="+", linestyle="none", color="black",
+                   markeredgewidth=2.5, label="Lagerzentrum")
+        )
     ax.legend(handles=legend_handles, loc="upper right", fontsize=8)
 
     if xlim is not None and ylim is not None:
@@ -396,8 +422,11 @@ def main(args_list=None) -> None:
     # ── gemeinsam ────────────────────────────────────────────────────────────
     parser.add_argument(
         "--mat-file", type=str, default=None, dest="mat_file",
-        help="Pfad zur evalParam.mat (Holland-Referenz). Optional - ohne Flag "
-             "öffnet sich ein Datei-Dialog.",
+        help="Pfad zur evalParam.mat (Holland-Referenz). [--mode test] "
+             "Pflicht - ohne Flag öffnet sich ein Datei-Dialog. [--mode full] "
+             "Echt optional - ohne Flag entfällt die Holland-Referenz "
+             "vollständig (kein Dialog), für neue Aufnahmen ohne .mat "
+             "(Anwenden-Pfad, keine mm-Umrechnung möglich).",
     )
     parser.add_argument(
         "--output", type=str, required=True,
@@ -419,15 +448,17 @@ def main(args_list=None) -> None:
     xlim = tuple(args.xlim) if args.xlim else None
     ylim = tuple(args.ylim) if args.ylim else None
 
-    mat_file = Path(args.mat_file) if args.mat_file else _pick_file(
-        "Holland .mat auswählen", _MAT_FILETYPES,
-    )
-    if not mat_file.exists():
-        raise FileNotFoundError(f"evalParam.mat nicht gefunden: {mat_file}")
-
     if args.mode == "full":
         if args.recording is None:
             parser.error("--mode full benötigt --recording.")
+
+        # --mat-file ist hier echt optional: ohne Flag KEIN Dialog, sondern
+        # bewusst keine Holland-Referenz (neue Aufnahme ohne .mat).
+        mat_file = None
+        if args.mat_file:
+            mat_file = Path(args.mat_file)
+            if not mat_file.exists():
+                raise FileNotFoundError(f"evalParam.mat nicht gefunden: {mat_file}")
 
         yang_csv = Path(args.yang_csv) if args.yang_csv else _pick_file(
             "Yang-CSV auswählen (perframe.csv, scripts/train/evaluate.py)", _CSV_FILETYPES,
@@ -438,19 +469,30 @@ def main(args_list=None) -> None:
         print(f"  Modus:        full (alle validen Frames)")
         print(f"  Aufnahme:     {args.recording}")
         print(f"  Teacher-CSV:  {yang_csv}")
-        print(f"  Holland .mat: {mat_file}")
+        print(f"  Holland .mat: {mat_file if mat_file else '(keine - reine Vorhersage)'}")
 
         t_fnr, t_x, t_y = load_teacher_points(yang_csv)
         print(f"  Teacher: {len(t_fnr)} Frames mit Mittelpunkt")
 
-        h_x, h_y, bearing_center = load_holland_points(mat_file)
-        print(f"  Holland: {len(h_x)} valide Frames (kein Split)")
+        if mat_file is not None:
+            h_x, h_y, bearing_center = load_holland_points(mat_file)
+            print(f"  Holland: {len(h_x)} valide Frames (kein Split)")
+        else:
+            h_x, h_y, bearing_center = None, None, None
 
         plot_orbit(t_fnr, t_x, t_y, h_x, h_y, bearing_center, output, xlim=xlim, ylim=ylim)
 
     else:  # args.mode == "test"
         if args.kurz_id is None:
             parser.error("--mode test benötigt --kurz-id.")
+
+        # --mat-file bleibt hier Pflicht (Holland ist der ganze Zweck von
+        # --mode test) - Dialog-Fallback unverändert.
+        mat_file = Path(args.mat_file) if args.mat_file else _pick_file(
+            "Holland .mat auswählen", _MAT_FILETYPES,
+        )
+        if not mat_file.exists():
+            raise FileNotFoundError(f"evalParam.mat nicht gefunden: {mat_file}")
 
         sup_csv = Path(args.sup_csv) if args.sup_csv else _pick_file(
             "Supervised Per-Frame-CSV auswählen ({kurz_id}_sup_run{k}_perframe.csv)",

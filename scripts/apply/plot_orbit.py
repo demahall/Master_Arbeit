@@ -12,6 +12,12 @@ Verwendung
         --mat-file <evalParam.mat> \\
         --output <orbit.svg>
 
+    # Neue Aufnahme OHNE .mat (Anwenden-Pfad ohne Holland-Referenz):
+    # --mat-file einfach weglassen - kein Dialog, nur die reine
+    # Vorhersage-Punktwolke, kein grauer Holland-Kontext/Lagerzentrum.
+    python -m scripts.apply.plot_orbit \\
+        --recording <Name> --yang-csv <ergebnis.csv> --output <orbit.svg>
+
 Siehe kaefigdynamik/visualization/plot_orbit.py --help für alle Optionen
 (--xlim/--ylim für manuellen Zoom, --recording nur für Konsolen-Logging).
 
